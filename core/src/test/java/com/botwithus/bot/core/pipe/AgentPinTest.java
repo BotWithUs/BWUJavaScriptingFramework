@@ -140,6 +140,20 @@ class AgentPinTest {
     // ------------------------------------------------------- the auto-connect scanner
 
     @Test
+    void listFilter_allowsOnlyTheListedPids() {
+        LongPredicate listed = AgentPin.listFilter(" 4100, 4200 ,x,");
+        assertTrue(listed.test(4100));
+        assertTrue(listed.test(4200));
+        assertFalse(listed.test(4300));
+    }
+
+    @Test
+    void listFilter_nothingValid_allowsNothing() {
+        assertFalse(AgentPin.listFilter("").test(HARNESS_PID));
+        assertFalse(AgentPin.listFilter("a,b").test(HARNESS_PID));
+    }
+
+    @Test
     void pinFilter_absent_allowsEveryPid() {
         assertTrue(AgentPin.pinFilter(null).test(HARNESS_PID));
         assertTrue(AgentPin.pinFilter(null).test(OTHER_PID));
