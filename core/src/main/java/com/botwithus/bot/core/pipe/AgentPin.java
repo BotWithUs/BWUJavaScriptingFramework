@@ -2,6 +2,10 @@ package com.botwithus.bot.core.pipe;
 
 import com.botwithus.bot.core.shm.SharedRegion;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.List;
 import java.util.OptionalLong;
 import java.util.function.Function;
@@ -44,6 +48,22 @@ public final class AgentPin {
 
     /** Names the one client a harness run, or a pinned developer run, is scoped to. */
     public static final String PID_PROPERTY = "botwithus.harness.pid";
+
+    /**
+     * A comma-separated list of client pids the host's auto-connect may attach to, for one host
+     * driving several clients it launched (headless runs). Read only by {@link #scannerFromEnvironment()};
+     * {@value #PID_PROPERTY} wins when both are set.
+     */
+    public static final String PIDS_PROPERTY = "botwithus.harness.pids";
+
+    /**
+     * A file holding a {@value #PIDS_PROPERTY}-style list, re-read on every scan, so clients can be
+     * added to a running host. Used when neither pid property is set.
+     */
+    public static final String PIDS_FILE_PROPERTY = "botwithus.harness.pidsFile";
+
+    /** Separates the pids in {@value #PIDS_PROPERTY}. */
+    private static final String PID_LIST_SEPARATOR = ",";
 
     private AgentPin() {
     }
@@ -88,10 +108,42 @@ public final class AgentPin {
     /**
      * The scanner the host's auto-connect uses: every pipe the prefix finds when
      * {@value #PID_PROPERTY} is absent, exactly as before; only that pid's pipe
-     * when it names one; nothing when it is present but blank or not a pid.
+     * when it names one; nothing when it is present but blank or not a pid. With only
+     * {@value #PIDS_PROPERTY} set, the pipes of the pids it lists.
      */
     public static Function<String, List<String>> scannerFromEnvironment() {
-        return keeping(pinFilter(System.getProperty(PID_PROPERTY)), PipeClient::scanPipes);
+        String pinned = System.getProperty(PID_PROPERTY);
+        String listed = System.getProperty(PIDS_PROPERTY);
+        String listFile = System.getProperty(PIDS_FILE_PROPERTY);
+        if (pinned == null && listed == null && listFile != null) {
+            Path path = Path.of(listFile);
+            return prefix -> keeping(listFilter(readList(path)), PipeClient::scanPipes).apply(prefix);
+        }
+        LongPredicate allowed = pinned == null && listed != null ? listFilter(listed) : pinFilter(pinned);
+        return keeping(allowed, PipeClient::scanPipes);
+    }
+
+    /** The file's text with line breaks as separators; empty (allowing nothing) when it cannot be read. */
+    private static String readList(Path path) {
+        try {
+            return Files.readString(path).replaceAll("\\s+", PID_LIST_SEPARATOR);
+        } catch (IOException e) {
+            return "";
+        }
+    }
+
+    /**
+     * Which pids a scanner may report for a {@value #PIDS_PROPERTY} value: exactly the listed
+     * pids that parse; entries that do not parse are dropped, so a list of nothing valid allows none.
+     */
+    public static LongPredicate listFilter(String listedPids) {
+        long[] pids = Arrays.stream(listedPids.split(PID_LIST_SEPARATOR))
+                .map(String::strip)
+                .map(AgentPin::parsePin)
+                .filter(OptionalLong::isPresent)
+                .mapToLong(OptionalLong::getAsLong)
+                .toArray();
+        return pid -> Arrays.stream(pids).anyMatch(listed -> listed == pid);
     }
 
     /**
