@@ -29,6 +29,20 @@ public class ScreenshotCommand implements Command {
     private static final DateTimeFormatter FILE_TIMESTAMP =
             DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss");
 
+    /** Where screenshots go by default, relative to the working directory. */
+    private static final Path DEFAULT_SCREENSHOTS_DIR = Path.of("screenshots");
+
+    private final Path screenshotsDir;
+
+    public ScreenshotCommand() {
+        this(DEFAULT_SCREENSHOTS_DIR);
+    }
+
+    /** Writes under {@code screenshotsDir} instead of the default; for tests. */
+    ScreenshotCommand(Path screenshotsDir) {
+        this.screenshotsDir = screenshotsDir;
+    }
+
     @Override
     public void execute(ParsedCommand parsed, CliContext ctx) {
         Connection conn = ctx.getActiveConnection();
@@ -101,8 +115,8 @@ public class ScreenshotCommand implements Command {
     }
 
     /** Returns the path written, or null on failure (error already reported). */
-    private static Path writeScreenshotFile(String fileArg, byte[] pngBytes, CliContext ctx,
-                                            CliContext.ProgressDisplay progress, Object progressHandle) {
+    private Path writeScreenshotFile(String fileArg, byte[] pngBytes, CliContext ctx,
+                                     CliContext.ProgressDisplay progress, Object progressHandle) {
         try {
             Path outPath = resolveOutputPath(fileArg);
             if (outPath == null) {
@@ -119,17 +133,16 @@ public class ScreenshotCommand implements Command {
     }
 
     /** Returns null when a user-supplied path escapes the screenshots/ sandbox. */
-    private static Path resolveOutputPath(String fileArg) throws IOException {
+    private Path resolveOutputPath(String fileArg) throws IOException {
         if (fileArg != null) {
-            Path screenshotsDir = Path.of("screenshots").toAbsolutePath();
-            Path requested = screenshotsDir.resolve(fileArg).normalize();
-            if (!requested.startsWith(screenshotsDir)) {
+            Path sandbox = screenshotsDir.toAbsolutePath();
+            Path requested = sandbox.resolve(fileArg).normalize();
+            if (!requested.startsWith(sandbox)) {
                 return null;
             }
             Files.createDirectories(requested.getParent());
             return requested;
         }
-        Path screenshotsDir = Path.of("screenshots");
         Files.createDirectories(screenshotsDir);
         return screenshotsDir.resolve("screenshot_" + LocalDateTime.now().format(FILE_TIMESTAMP) + ".png");
     }
