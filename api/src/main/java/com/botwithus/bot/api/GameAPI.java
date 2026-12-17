@@ -498,8 +498,8 @@ public interface GameAPI extends SystemAPI, ActionAPI, NavigationAPI, VariableAP
     void loginToLobby();
 
     /**
-     * Schedules a break (action-queue gate) for the given duration and fires a
-     * {@link com.botwithus.bot.api.event.BreakStartedEvent}.
+     * Schedules a break (action-queue gate) for the given duration and, for a positive duration,
+     * the agent emits a {@link com.botwithus.bot.api.event.BreakStartedEvent}.
      *
      * @param durationMs the break duration in milliseconds; zero or less schedules nothing
      */
