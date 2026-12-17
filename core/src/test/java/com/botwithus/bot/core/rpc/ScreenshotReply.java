@@ -13,16 +13,25 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * The success reply of {@code take_screenshot}, checked against its contract
  * as it is read: {@code data} is a msgpack bin that surfaces as {@code byte[]}
- * and starts with the PNG signature, {@code format} is {@code "png"}, and the
- * reported dimensions are positive.
+ * and starts with the PNG signature, {@code format} is {@code "png"}, the
+ * reported dimensions are positive, and the encoded size is the captured size
+ * halved some whole number of times, at most {@link #MAX_HALVINGS}.
  *
- * <p>Shared by the live tests so the shape is written down once.</p>
+ * <p>Shared by the live tests so the shape is written down once. The record
+ * holds a {@code byte[]}, so its {@code equals}/{@code hashCode} compare the
+ * array by identity; nothing compares replies, and none should.</p>
  */
 record ScreenshotReply(byte[] png, String format, int width, int height,
                        int sourceWidth, int sourceHeight) {
 
     static final String METHOD = "take_screenshot";
     static final String FORMAT_PNG = "png";
+
+    /**
+     * How many times the agent may halve an image that does not fit the reply
+     * frame before it answers {@code too_large} instead.
+     */
+    static final int MAX_HALVINGS = 3;
 
     /** The eight bytes every PNG file starts with. */
     private static final byte[] PNG_SIGNATURE = {
@@ -58,7 +67,25 @@ record ScreenshotReply(byte[] png, String format, int width, int height,
                 "data does not start with the PNG signature");
         assertEquals(FORMAT_PNG, format, "format");
         assertTrue(width > 0 && height > 0, "encoded size must be positive: " + width + "x" + height);
-        assertTrue(sourceWidth >= width && sourceHeight >= height,
-                "the encoded image is never larger than the captured client area: " + describe());
+        assertTrue(isSourceHalved(), "the encoded size is not the source halved 0.."
+                + MAX_HALVINGS + " times: " + describe());
+    }
+
+    /** Whether width x height is the source size after 0..MAX_HALVINGS halvings, each floored at 1. */
+    private boolean isSourceHalved() {
+        int w = sourceWidth;
+        int h = sourceHeight;
+        for (int halvings = 0; halvings <= MAX_HALVINGS; halvings++) {
+            if (w == width && h == height) {
+                return true;
+            }
+            w = halve(w);
+            h = halve(h);
+        }
+        return false;
+    }
+
+    private static int halve(int side) {
+        return Math.max(1, side / 2);
     }
 }
