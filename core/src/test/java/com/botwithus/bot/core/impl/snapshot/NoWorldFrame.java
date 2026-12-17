@@ -118,6 +118,8 @@ public enum NoWorldFrame {
         seg.set(ValueLayout.JAVA_INT, Layout.SNAP_ROOTIFACEID_OFFSET, NO_INDEX);
         seg.set(ValueLayout.JAVA_INT, Layout.SNAP_SERVERTICK_OFFSET, NO_INDEX);
         seg.set(ValueLayout.JAVA_INT, selfField(Layout.LP_SERVERINDEX_OFFSET), NO_INDEX);
+        // v26: a current agent writes followingIndex -1 out of the world (an older one wrote 0).
+        seg.set(ValueLayout.JAVA_INT, selfField(Layout.LP_FOLLOWINGINDEX_OFFSET), NO_INDEX);
         seg.set(ValueLayout.JAVA_SHORT, selfField(Layout.LP_SERVERTILEX_OFFSET), (short) NO_INDEX);
         seg.set(ValueLayout.JAVA_SHORT, selfField(Layout.LP_SERVERTILEY_OFFSET), (short) NO_INDEX);
         seg.set(ValueLayout.JAVA_BYTE, selfField(Layout.LP_SERVERPLANE_OFFSET), (byte) NO_INDEX);
