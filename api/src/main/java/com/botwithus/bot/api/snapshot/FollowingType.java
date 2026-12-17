@@ -15,7 +15,7 @@ import java.util.Optional;
  */
 public enum FollowingType {
 
-    /** The follow target is an NPC; its index can be anywhere in {@code 0..65534}. */
+    /** The follow target is an NPC; its index can be anywhere in {@code 0..65535}. */
     NPC,
     /** The follow target is a player. */
     PLAYER;

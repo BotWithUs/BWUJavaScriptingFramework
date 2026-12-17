@@ -66,8 +66,11 @@ class GameSnapshotV26FollowingTest {
 
     /** Above {@code Short.MAX_VALUE}: an i16 read sign-wraps it to -25536. */
     private static final int HIGH_NPC_INDEX = 40000;
-    /** The top of the NPC range; its low 16 bits are {@code 0xFFFE}. */
-    private static final int MAX_NPC_INDEX = 65534;
+    /**
+     * The top of the NPC range, {@code 0xFFFF}: the bit pattern v25 used for "none". A reader that
+     * decodes the low 16 bits with that sentinel turns a real follow target into -1.
+     */
+    private static final int MAX_NPC_INDEX = 65535;
     private static final int PLAYER_INDEX = 325;
     private static final int EAST = 12288;
     private static final int WEST = 4096;
@@ -128,8 +131,39 @@ class GameSnapshotV26FollowingTest {
 
             Npc npc = new GameSnapshotImpl(new SnapshotView(seg)).npcs().at(0);
 
-            assertEquals(MAX_NPC_INDEX, npc.followingIndex(), "an i16 read gives -2");
+            assertEquals(MAX_NPC_INDEX, npc.followingIndex(), "an i16 or u16-with-sentinel read gives -1");
+            assertTrue(npc.isFollowing());
             assertTrue(npc.isFollowingNpc());
+        }
+    }
+
+    @Test
+    void playerRow_followingTheTopNpcIndex_isAnIndexNotNone() {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment seg = arena.allocate(Layout.SNAPSHOT_SIZE, Long.BYTES);
+            seg.set(ValueLayout.JAVA_INT, PLAYER_COUNT, 1);
+            writePlayer(seg, 0, FLAG_FOLLOWING_NPC, MAX_NPC_INDEX, EAST);
+
+            Player player = new GameSnapshotImpl(new SnapshotView(seg)).players().at(0);
+
+            assertEquals(MAX_NPC_INDEX, player.followingIndex(), "an i16 or u16-with-sentinel read gives -1");
+            assertTrue(player.isFollowing());
+            assertTrue(player.isFollowingNpc());
+        }
+    }
+
+    @Test
+    void self_followingTheTopNpcIndex_isAnIndexNotNone() {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment seg = inWorld(arena);
+            seg.set(ValueLayout.JAVA_BYTE, SELF + SELF_FLAGS, (byte) FLAG_FOLLOWING_NPC);
+            seg.set(ValueLayout.JAVA_INT, SELF + SELF_FOLLOWING, MAX_NPC_INDEX);
+
+            LocalPlayer self = new GameSnapshotImpl(new SnapshotView(seg)).self();
+
+            assertEquals(MAX_NPC_INDEX, self.followingIndex(), "an i16 or u16-with-sentinel read gives -1");
+            assertTrue(self.isFollowing());
+            assertTrue(self.isFollowingNpc());
         }
     }
 

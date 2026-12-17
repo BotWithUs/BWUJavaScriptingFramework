@@ -31,7 +31,7 @@ public final class Layout {
      *  orientation slot plus the pad after it, and orientation takes the old i16 slot. NpcEntry:
      *  orientation 36 to 14, followingIndex 14 to 36. PlayerEntry: orientation 28 to 10,
      *  followingIndex 10 to 28. LocalPlayer: orientation 32 to 14, followingIndex 14 to 32.
-     *  {@code -1} is still "none"; NPC indices up to 65534 are legitimate and no longer wrap.
+     *  {@code -1} is still "none"; NPC indices up to 65535 are legitimate and no longer wrap.
      *  The flags byte gained {@link #FLAG_FOLLOWING_NPC} and {@link #FLAG_FOLLOWING_PLAYER}.
      *  v25 added the server tile, where the server has told the client the entity is going, as
      *  opposed to the visual {@code tileX}/{@code tileY}. PlayerEntry 48 to 56:
