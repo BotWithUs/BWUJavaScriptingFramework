@@ -43,9 +43,10 @@ class ProducerHeaderDriftTest {
     /** Which producer revision to read; defaults to {@link #BOUND_PRODUCER_SHA}. */
     static final String REV_PROPERTY = "botwithus.producer.rev";
     /**
-     * The producer revision this host's {@link Layout} is bound to: the NXTLibrary PR #54 head.
+     * The producer revision this host's {@link Layout} is bound to: the NXTLibrary PR #162 head
+     * (wire v26). Move it if that PR's head moves before it merges.
      */
-    static final String BOUND_PRODUCER_SHA = "412510a5bd307e3249941cb75e6f728ca5ebde86";
+    static final String BOUND_PRODUCER_SHA = "de729052082643f4f4cbc7491e2a33d52876917a";
     private static final String HEADER_PATH = "src/ipc/SharedLayout.h";
 
     // The literal must END the comparison (followed by ',', ')' or '&&'). Many asserts compare
@@ -80,12 +81,20 @@ class ProducerHeaderDriftTest {
         m.put("kProtocolVersion", Layout.PROTOCOL_VERSION);
         m.put("kPlayerNameCap", Layout.PLAYER_NAME_CAP);
         m.put("kFlagNameTruncated", Layout.FLAG_NAME_TRUNCATED);
+        m.put("kFlagFollowingNpc", Layout.FLAG_FOLLOWING_NPC);
+        m.put("kFlagFollowingPlayer", Layout.FLAG_FOLLOWING_PLAYER);
         m.put("kOpenIfaceCap", Layout.OPEN_IFACE_CAP);
         m.put("kDynChunkCap", Layout.DYN_CHUNK_CAP);
         m.put("sizeof(Snapshot)", Layout.SNAPSHOT_SIZE);
         m.put("sizeof(NpcEntry)", Layout.NPC_ENTRY_SIZE);
         m.put("sizeof(PlayerEntry)", Layout.PLAYER_ENTRY_SIZE);
         m.put("sizeof(LocalPlayer)", Layout.LOCAL_PLAYER_SIZE);
+        m.put("offsetof(NpcEntry,orientation)", Layout.NPC_ORIENTATION_OFFSET);
+        m.put("offsetof(NpcEntry,followingIndex)", Layout.NPC_FOLLOWINGINDEX_OFFSET);
+        m.put("offsetof(PlayerEntry,orientation)", Layout.PLAYER_ORIENTATION_OFFSET);
+        m.put("offsetof(PlayerEntry,followingIndex)", Layout.PLAYER_FOLLOWINGINDEX_OFFSET);
+        m.put("offsetof(LocalPlayer,orientation)", Layout.LP_ORIENTATION_OFFSET);
+        m.put("offsetof(LocalPlayer,followingIndex)", Layout.LP_FOLLOWINGINDEX_OFFSET);
         m.put("offsetof(NpcEntry,activeTypeId)", Layout.NPC_ACTIVETYPEID_OFFSET);
         m.put("offsetof(NpcEntry,combatLevel)", Layout.NPC_COMBATLEVEL_OFFSET);
         m.put("offsetof(PlayerEntry,name)", Layout.PLAYER_NAME_OFFSET);
