@@ -1,6 +1,7 @@
 package com.botwithus.bot.cli.command.impl;
 
 import com.botwithus.bot.api.GameAPI;
+import com.botwithus.bot.api.snapshot.FollowingType;
 import com.botwithus.bot.api.snapshot.GameSnapshot;
 import com.botwithus.bot.api.snapshot.LocalPlayer;
 import com.botwithus.bot.api.snapshot.Skill;
@@ -79,7 +80,7 @@ public class PlayerCommand implements Command {
         out.println(String.format("  Flags: 0x%X", self.flags()));
         out.println(String.format("  Animation: %d", self.animationId()));
         out.println(String.format("  Stance: %d", self.stanceId()));
-        out.println(String.format("  Following: %d", self.followingIndex()));
+        out.println("  Following: " + followingLabel(self));
         out.println(String.format("  Target: %d (type %d)", self.targetIndex(), self.targetType()));
         out.println(String.format("  Member: %b", self.isMember()));
         out.println(String.format("  Skills: %d tracked, total level %d",
@@ -108,6 +109,26 @@ public class PlayerCommand implements Command {
             total += skill.actualLevel();
         }
         return total;
+    }
+
+    /**
+     * "none", "npc 40000", "player 325", or the bare index with "kind unknown" when the producer
+     * named no single kind. Package-private so the label can be tested without a snapshot.
+     */
+    static String followingLabel(LocalPlayer self) {
+        if (!self.isFollowing()) {
+            return "none";
+        }
+        return self.followingType()
+                .map(type -> kindLabel(type) + " " + self.followingIndex())
+                .orElse(self.followingIndex() + " (kind unknown)");
+    }
+
+    private static String kindLabel(FollowingType type) {
+        return switch (type) {
+            case NPC -> "npc";
+            case PLAYER -> "player";
+        };
     }
 
     private static String gameStateLabel(int gameState) {

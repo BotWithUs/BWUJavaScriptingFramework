@@ -1,5 +1,7 @@
 package com.botwithus.bot.api.snapshot;
 
+import java.util.Optional;
+
 /**
  * Snapshot of one player at the producer's current tick.
  *
@@ -7,8 +9,11 @@ package com.botwithus.bot.api.snapshot;
  * @param tileX          absolute world tile X
  * @param tileY          absolute world tile Y
  * @param plane          {@code 0..3}
- * @param flags          bitset; bit 0 = moving (see {@link #isMoving()})
- * @param followingIndex server index of the follow target, or {@code -1}
+ * @param flags          bitset; bit 0 = moving (see {@link #isMoving()}), bits 2 and 3 = the kind
+ *                       of follow target (see {@link #followingType()})
+ * @param followingIndex server index of the follow target, or {@code -1} when none. An NPC index
+ *                       can be anything in {@code 0..65534}; {@link #followingType()} says
+ *                       whether it is an NPC or a player index
  * @param animationId    current animation id, or {@code -1}
  * @param stanceId       current stance id
  * @param combatLevel    combat level, or {@code 0} if not computed
@@ -116,5 +121,30 @@ public record Player(
 
     public boolean isMoving() {
         return (flags & FLAG_MOVING) != 0;
+    }
+
+    /** True when this player is following something: {@link #followingIndex()} is not {@code -1}. */
+    public boolean isFollowing() {
+        return followingIndex != FollowingType.NO_TARGET;
+    }
+
+    /**
+     * The kind of entity this player is following (wire v26), or empty when it follows nothing.
+     * {@link #followingIndex()} is an NPC index for {@link FollowingType#NPC} and a player
+     * index for {@link FollowingType#PLAYER}. Empty while {@link #isFollowing()} is true only
+     * when the producer named no single kind; see {@link FollowingType#of}.
+     */
+    public Optional<FollowingType> followingType() {
+        return FollowingType.of(flags, followingIndex);
+    }
+
+    /** True when this player is following an NPC; {@link #followingIndex()} is then an NPC index. */
+    public boolean isFollowingNpc() {
+        return followingType().filter(FollowingType.NPC::equals).isPresent();
+    }
+
+    /** True when this player is following a player; {@link #followingIndex()} is then a player index. */
+    public boolean isFollowingPlayer() {
+        return followingType().filter(FollowingType.PLAYER::equals).isPresent();
     }
 }
