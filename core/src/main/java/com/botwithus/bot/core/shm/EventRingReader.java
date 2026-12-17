@@ -359,7 +359,8 @@ public final class EventRingReader {
     }
 
     private BreakStartedEvent decodeBreakStarted(long off, int len) {
-        // Layout: i32 duration, u32 _pad, f64 fatigue, f64 risk.
+        // Layout: i32 duration, u32 _pad, f64 fatigue, f64 risk. fatigue and risk are reserved:
+        // the agent always sends 0.0 for both.
         if (len < 24) {
             return null;
         }

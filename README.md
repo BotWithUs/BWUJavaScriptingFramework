@@ -79,7 +79,7 @@ Key packages:
 - **`entities`** — Fluent query builders and `EntityContext` wrapper with lazy-cached info, distance calculations, health/animation/combat state
 - **`isc`** — Inter-script communication (`MessageBus` with request/response, `SharedState` thread-safe key-value store)
 - **`log`** — Structured logging API (`BotLogger` → SLF4J delegation, `LoggerFactory`, `LogLevel`)
-- **`model`** — Domain models including `Personality` (humanizer profile with live session stats)
+- **`model`** — Domain models: records and enums for game data such as `ItemType`, `NpcType`, `GameAction`, `ChatMessage` and `GeOffer`
 - **`script`** — `ManagementScript` SPI, `ScriptScheduler`, `TaskScript`, `ClientOrchestrator`
 - **`ui`** — `ScriptUI` interface for custom ImGui-based script UIs
 - **`util`** — Timing helpers (`Timing.gaussianRandom`, `Conditions.waitForAnimation`, `Humanize`)
@@ -371,19 +371,6 @@ public void onConfigUpdate(ScriptConfig config) {
 2. **At runtime** — every time the user clicks "Apply" in the config inspector. The script keeps running; treat this as a hot reload of your tuning knobs.
 
 Persistence: configs are written to `~/.botwithus/config/<scriptName>.json` after every "Apply". The same file is read at script start. Editing the JSON by hand works — the change picks up on next start. Delete the file to reset to declared defaults.
-
-## Personality & Humanization
-
-The `Personality` profile provides per-user behavioral characteristics and live session stats. Scripts can use this to adapt timing, click precision, and break scheduling for more human-like behavior.
-
-```java
-Personality p = api.getPersonality();
-double reactionMultiplier = p.timing().reactionSpeed(); // 0.7–1.5
-double fatigue = p.session().fatigueLevel();            // 0.0–1.0
-String risk = p.session().riskLevel();                  // "low", "moderate", "high", "critical"
-```
-
-Personality traits include speed, path curvature, precision, tremor, timing, fatigue resistance, and camera movement characteristics.
 
 ## Build Commands
 
