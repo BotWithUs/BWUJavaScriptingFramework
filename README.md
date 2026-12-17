@@ -79,7 +79,7 @@ Key packages:
 - **`entities`** — Fluent query builders and `EntityContext` wrapper with lazy-cached info, distance calculations, health/animation/combat state
 - **`isc`** — Inter-script communication (`MessageBus` with request/response, `SharedState` thread-safe key-value store)
 - **`log`** — Structured logging API (`BotLogger` → SLF4J delegation, `LoggerFactory`, `LogLevel`)
-- **`model`** — Domain models including `Personality` (humanizer profile with live session stats)
+- **`model`** — Domain models: records and enums for game data such as `ItemType`, `NpcType`, `GameAction`, `ChatMessage` and `GeOffer`
 - **`script`** — `ManagementScript` SPI, `ScriptScheduler`, `TaskScript`, `ClientOrchestrator`
 - **`ui`** — `ScriptUI` interface for custom ImGui-based script UIs
 - **`util`** — Timing helpers (`Timing.gaussianRandom`, `Conditions.waitForAnimation`, `Humanize`)
