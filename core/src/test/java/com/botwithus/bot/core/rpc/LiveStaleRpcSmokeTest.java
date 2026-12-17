@@ -8,6 +8,10 @@ import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import javax.imageio.ImageIO;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -21,7 +25,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * <p>Opens the agent {@link LiveAgent} selects and exercises
  * the five handlers that were previously stale on the C++ side:
  * {@code get_account_info}, {@code get_current_world},
- * {@code take_screenshot}, {@code start_stream}, {@code stop_stream}.</p>
+ * {@code take_screenshot}, {@code start_stream}, {@code stop_stream}.
+ * {@code take_screenshot} now answers a PNG; the two stream methods are
+ * still stubs.</p>
  *
  * <p>Disabled by default — opt in with {@code -Dbotwithus.smoke.live=true}.
  * Requires the rebuilt NXTLibrary DLL injected into a running game client.</p>
@@ -35,7 +41,7 @@ class LiveStaleRpcSmokeTest {
 
     @Test
     @EnabledIfSystemProperty(named = "botwithus.smoke.live", matches = "true")
-    void exercisesNewlyRegisteredHandlers() {
+    void exercisesNewlyRegisteredHandlers() throws IOException {
         try (PipeClient pipe = new PipeClient(LiveAgent.attachOrFail().pipeName())) {
             RpcClient rpc = new RpcClient(pipe);
 
@@ -58,10 +64,7 @@ class LiveStaleRpcSmokeTest {
                 assertTrue(worldId > 0, "logged_in but world_id=" + worldId);
             }
 
-            Map<String, Object> ss = rpc.callSync("take_screenshot", Map.of());
-            log.info("take_screenshot: {}", ss);
-            assertEquals(NOT_IMPLEMENTED, ss.get("error"),
-                    "stub must respond with error=not_implemented");
+            assertScreenshotDecodes(rpc);
 
             Map<String, Object> startResp = rpc.callSync("start_stream", Map.of());
             log.info("start_stream: {}", startResp);
@@ -84,5 +87,19 @@ class LiveStaleRpcSmokeTest {
                         "in-game -> non-empty display_name");
             }
         }
+    }
+
+    /**
+     * {@code take_screenshot} answers a real PNG now, no longer the stub's
+     * {@code not_implemented}: the reply's shape is checked by
+     * {@link ScreenshotReply}, and the bytes must decode to the size it reports.
+     */
+    private static void assertScreenshotDecodes(RpcClient rpc) throws IOException {
+        ScreenshotReply reply = ScreenshotReply.take(rpc);
+        log.info("{}", reply.describe());
+        BufferedImage image = ImageIO.read(new ByteArrayInputStream(reply.png()));
+        assertNotNull(image, "ImageIO could not decode the take_screenshot data");
+        assertEquals(reply.width(), image.getWidth(), "decoded width vs reply width");
+        assertEquals(reply.height(), image.getHeight(), "decoded height vs reply height");
     }
 }

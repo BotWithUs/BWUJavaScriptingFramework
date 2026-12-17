@@ -73,6 +73,12 @@ public final class TestContexts {
         return conn;
     }
 
+    /** Registers {@code conn} as the host does on connect, which also makes it the active client. */
+    public static void register(CliContext ctx, Connection conn) {
+        assertTrue(ctx.registerConnection(conn), "pipe already registered: " + conn.getName());
+        flush(ctx);
+    }
+
     /** Creates an empty group called {@code name}. */
     public static GroupId createGroup(CliContext ctx, String name) {
         return ctx.getGroupStore().create(name, Optional.empty()).orElseThrow().id();
