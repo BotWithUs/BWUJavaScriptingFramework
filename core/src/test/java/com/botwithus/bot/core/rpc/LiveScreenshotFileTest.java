@@ -20,18 +20,20 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Live proof that the host turns a {@code take_screenshot} reply into a PNG
- * file that opens.
+ * Live proof that a real {@code take_screenshot} reply, read the way the host
+ * reads it, round-trips through a file into a non-blank image.
  *
- * <p>It follows the CLI {@code screenshot} command's path step by step:
- * {@code MapHelper.getBytes(reply, "data")}, then {@code Files.write}, then
- * {@code ImageIO.read} from the <em>file</em> rather than from the bytes in
- * hand, so a write that truncated or mangled them would fail here. The decoded
- * image must match the reported size and must not be blank: a sample grid
- * across it has to hold more than one distinct colour, which a black or
- * single-colour capture does not.</p>
+ * <p>It makes the same three calls the CLI {@code screenshot} command makes
+ * ({@code MapHelper.getBytes(reply, "data")}, {@code Files.write},
+ * {@code ImageIO.read}), reading the image back from the <em>file</em> rather
+ * than from the bytes in hand. It does not run the command; that is
+ * {@code ScreenshotCommandTest}'s job, offline, in the {@code cli} module. The
+ * decoded image must match the reported size and must not be blank: a sample
+ * grid across it has to hold at least {@link #MIN_DISTINCT_COLOURS} distinct
+ * colours, which a black, single-colour or near-flat capture does not.</p>
  *
- * <p>The file is kept under {@code build/live-screenshots/} for inspection.</p>
+ * <p>The file is {@code build/live-screenshots/latest.png}, overwritten on
+ * every run, so it can be inspected without piling up.</p>
  *
  * <p>Disabled by default — opt in with {@code -Dbotwithus.smoke.live=true}
  * ({@code :core:harnessTest} sets it). Requires an injected agent.</p>
@@ -40,43 +42,46 @@ class LiveScreenshotFileTest {
 
     private static final Logger log = LoggerFactory.getLogger(LiveScreenshotFileTest.class);
 
-    private static final Path OUTPUT_DIR = Path.of("build", "live-screenshots");
+    private static final Path OUTPUT_FILE = Path.of("build", "live-screenshots", "latest.png");
 
     /** Samples per axis; the grid spans the whole image edge to edge. */
     private static final int SAMPLE_GRID = 16;
+
+    /** Fewest distinct sampled colours a real game frame is accepted with. */
+    private static final int MIN_DISTINCT_COLOURS = 8;
 
     /** Bits of a packed ARGB pixel that carry colour; alpha is not part of the comparison. */
     private static final int RGB_MASK = 0x00FF_FFFF;
 
     @Test
     @EnabledIfSystemProperty(named = "botwithus.smoke.live", matches = "true")
-    void aScreenshotIsWrittenToAFileThatDecodesToANonBlankImage() throws IOException {
+    void aRealReplyRoundTripsThroughAFileIntoANonBlankImage() throws IOException {
         ScreenshotReply reply;
         try (PipeClient pipe = new PipeClient(LiveAgent.attachOrFail().pipeName())) {
             reply = ScreenshotReply.take(new RpcClient(pipe));
         }
         log.info("{}", reply.describe());
 
-        Path file = writeLikeTheCli(reply.png());
+        Path file = write(reply.png());
+        assertEquals(reply.png().length, Files.size(file), "file size differs from the reply's data");
+
         BufferedImage image = ImageIO.read(file.toFile());
         assertNotNull(image, "ImageIO could not decode the written file " + file.toAbsolutePath());
         log.info("wrote {} ({} bytes), decoded {}x{}", file.toAbsolutePath(), Files.size(file),
                 image.getWidth(), image.getHeight());
-
-        assertEquals(reply.png().length, Files.size(file), "file size differs from the reply's data");
         assertEquals(reply.width(), image.getWidth(), "decoded width vs reply width");
         assertEquals(reply.height(), image.getHeight(), "decoded height vs reply height");
 
         int colours = distinctSampledColours(image);
-        assertTrue(colours > 1, "the screenshot is blank: one colour across a "
-                + SAMPLE_GRID + "x" + SAMPLE_GRID + " grid in " + file.toAbsolutePath());
+        assertTrue(colours >= MIN_DISTINCT_COLOURS, "the screenshot looks blank: " + colours
+                + " distinct colours across a " + SAMPLE_GRID + "x" + SAMPLE_GRID + " grid in "
+                + file.toAbsolutePath());
     }
 
-    private static Path writeLikeTheCli(byte[] png) throws IOException {
-        Files.createDirectories(OUTPUT_DIR);
-        Path file = OUTPUT_DIR.resolve("take_screenshot_" + System.currentTimeMillis() + ".png");
-        Files.write(file, png);
-        return file;
+    private static Path write(byte[] png) throws IOException {
+        Files.createDirectories(OUTPUT_FILE.getParent());
+        Files.write(OUTPUT_FILE, png);
+        return OUTPUT_FILE;
     }
 
     private static int distinctSampledColours(BufferedImage image) {
