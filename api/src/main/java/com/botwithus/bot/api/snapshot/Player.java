@@ -12,7 +12,7 @@ import java.util.Optional;
  * @param flags          bitset; bit 0 = moving (see {@link #isMoving()}), bits 2 and 3 = the kind
  *                       of follow target (see {@link #followingType()})
  * @param followingIndex server index of the follow target, or {@code -1} when none. An NPC index
- *                       can be anything in {@code 0..65534}; {@link #followingType()} says
+ *                       can be anything in {@code 0..65535}; {@link #followingType()} says
  *                       whether it is an NPC or a player index
  * @param animationId    current animation id, or {@code -1}
  * @param stanceId       current stance id
