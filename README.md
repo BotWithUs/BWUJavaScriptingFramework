@@ -372,19 +372,6 @@ public void onConfigUpdate(ScriptConfig config) {
 
 Persistence: configs are written to `~/.botwithus/config/<scriptName>.json` after every "Apply". The same file is read at script start. Editing the JSON by hand works — the change picks up on next start. Delete the file to reset to declared defaults.
 
-## Personality & Humanization
-
-The `Personality` profile provides per-user behavioral characteristics and live session stats. Scripts can use this to adapt timing, click precision, and break scheduling for more human-like behavior.
-
-```java
-Personality p = api.getPersonality();
-double reactionMultiplier = p.timing().reactionSpeed(); // 0.7–1.5
-double fatigue = p.session().fatigueLevel();            // 0.0–1.0
-String risk = p.session().riskLevel();                  // "low", "moderate", "high", "critical"
-```
-
-Personality traits include speed, path curvature, precision, tremor, timing, fatigue resistance, and camera movement characteristics.
-
 ## Build Commands
 
 ```bash

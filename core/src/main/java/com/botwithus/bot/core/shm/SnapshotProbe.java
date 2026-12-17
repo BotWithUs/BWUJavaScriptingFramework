@@ -139,7 +139,7 @@ public final class SnapshotProbe {
             case ActionExecutedEvent e ->
                     "action=" + e.actionId();
             case BreakStartedEvent e ->
-                    "duration=" + e.durationSeconds() + "s fatigue=" + e.fatigue() + " risk=" + e.risk();
+                    "duration=" + e.durationSeconds() + "s";
             case BreakEndedEvent ignored ->
                     "";
             case WalkArrivedEvent e ->
