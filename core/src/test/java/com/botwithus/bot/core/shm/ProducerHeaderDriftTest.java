@@ -46,7 +46,7 @@ class ProducerHeaderDriftTest {
      * The producer revision this host's {@link Layout} is bound to: the NXTLibrary PR #162 head
      * (wire v26). Move it if that PR's head moves before it merges.
      */
-    static final String BOUND_PRODUCER_SHA = "d62d98b653648b8a2c0b3e0a6092d0b871e089a3";
+    static final String BOUND_PRODUCER_SHA = "dedade1dcb6aceb94046788689e793c943592203";
     private static final String HEADER_PATH = "src/ipc/SharedLayout.h";
 
     // The literal must END the comparison (followed by ',', ')' or '&&'). Many asserts compare
