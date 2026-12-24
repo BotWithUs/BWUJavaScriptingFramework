@@ -1,5 +1,8 @@
 package com.botwithus.bot.core.impl;
 
+import com.botwithus.bot.api.model.WalkResult;
+
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -37,13 +40,16 @@ import java.util.concurrent.atomic.AtomicReference;
  * @param worker  the executor thread, once built
  * @param targetX goal world tile X, reported back through {@code getWalkStatus}
  * @param targetY goal world tile Y, reported back through {@code getWalkStatus}
+ * @param ended   how this walk ended, completed once and by the first to report it. A blocking
+ *                {@link Walker} call waits on it: the walk events name only a destination, so
+ *                they cannot tell this walk from the one it replaced
  */
 record WalkLease(String owner, long seq, AtomicBoolean cancel, AtomicReference<Thread> worker,
-                 int targetX, int targetY) {
+                 int targetX, int targetY, CompletableFuture<WalkResult> ended) {
 
     /** A fresh, uncancelled lease with no worker attached yet. */
     static WalkLease forOwner(String owner, long seq, int targetX, int targetY) {
         return new WalkLease(owner, seq, new AtomicBoolean(false), new AtomicReference<>(),
-                targetX, targetY);
+                targetX, targetY, new CompletableFuture<>());
     }
 }

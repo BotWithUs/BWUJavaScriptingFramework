@@ -88,6 +88,7 @@ import com.botwithus.bot.api.model.VarbitType;
 import com.botwithus.bot.api.model.VarbitValue;
 import com.botwithus.bot.api.model.VarpRead;
 import com.botwithus.bot.api.model.VarbitRead;
+import com.botwithus.bot.api.model.WalkResult;
 import com.botwithus.bot.api.model.WalkStatus;
 import com.botwithus.bot.api.model.WorldPathConfig;
 import com.botwithus.bot.api.model.ComponentChild;
@@ -1532,6 +1533,9 @@ public class GameAPIImpl implements GameAPI {
             if (incumbent == null) {
                 WalkLease lease = WalkLease.forOwner(owner, walkSeq.incrementAndGet(), x, y);
                 if (activeWalk.compareAndSet(null, lease)) {
+                    if (Walker.GRANTED_LEASE.isBound()) {
+                        Walker.GRANTED_LEASE.get().set(lease);
+                    }
                     return lease;
                 }
                 continue;
@@ -1596,12 +1600,25 @@ public class GameAPIImpl implements GameAPI {
             // its cancel-join window must not clobber the state of whoever took
             // the lease next.
             releaseWalkLease(lease, terminalState(status));
-            switch (status) {
-                case ARRIVED   -> publisher.accept(new WalkArrivedEvent(x, y));
-                case CANCELLED -> publisher.accept(new WalkCancelledEvent(x, y));
-                default        -> publisher.accept(new WalkFailedEvent(x, y));
+            try {
+                switch (status) {
+                    case ARRIVED   -> publisher.accept(new WalkArrivedEvent(x, y));
+                    case CANCELLED -> publisher.accept(new WalkCancelledEvent(x, y));
+                    default        -> publisher.accept(new WalkFailedEvent(x, y));
+                }
+            } finally {
+                // After the event, so a blocking caller returns once the script's listeners ran.
+                lease.ended().complete(blockingResult(status));
             }
         }
+    }
+
+    private static WalkResult blockingResult(WwStatus status) {
+        return switch (status) {
+            case ARRIVED   -> WalkResult.ARRIVED;
+            case CANCELLED -> WalkResult.CANCELLED;
+            default        -> WalkResult.FAILED;
+        };
     }
 
     private static WalkState terminalState(WwStatus status) {
@@ -1879,6 +1896,8 @@ public class GameAPIImpl implements GameAPI {
             }
         }
         releaseWalkLease(lease, WalkState.CANCELLED);
+        // For the walks whose executor never started, or did not stop in time to say so itself.
+        lease.ended().complete(WalkResult.CANCELLED);
     }
 
     /**
