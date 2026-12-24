@@ -251,11 +251,13 @@ final class WorldWalkerCallbackBridge implements WwCallbacks {
     private static final int VARP_FREMENNIK_TRIALS   = 2262;  // fairy ring CIP, 10
     private static final int VARP_LEGENDS_QUEST      = 2265;  // fairy ring CJS, 75
     private static final int VARP_THRONE_OF_MISCELLANIA = 2236;  // Luck of the Dwarves teleport, 100
+    private static final int VARP_LOST_CITY          = 2551;  // Cosmic altar entrances, 6
     static final List<Integer> REQUIREMENT_VARPS = List.of(
             VARP_TREE_GNOME_VILLAGE, VARP_THE_GRAND_TREE, VARP_CABIN_FEVER, VARP_REGICIDE,
             VARP_ONE_SMALL_FAVOUR, VARP_QUEST_POINTS, VARP_HEROES_QUEST, VARP_KEY_RING, VARP_PRIEST_IN_PERIL,
             VARP_SEARCH_OF_MYREQUE, VARP_SHILO_VILLAGE, VARP_FISHING_CONTEST, VARP_NATURE_SPIRIT,
-            VARP_FREMENNIK_TRIALS, VARP_LEGENDS_QUEST, VARP_THRONE_OF_MISCELLANIA);
+            VARP_FREMENNIK_TRIALS, VARP_LEGENDS_QUEST, VARP_THRONE_OF_MISCELLANIA,
+            VARP_LOST_CITY);
 
     private final GameAPI api;
     private final Supplier<GameSnapshot> snapshotSource;
