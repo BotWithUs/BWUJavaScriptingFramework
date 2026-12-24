@@ -148,6 +148,19 @@ class BlockingWalkReplacementTest {
         assertEquals(WalkResult.CANCELLED, replaced.get(WALK_TIMEOUT_MS, TimeUnit.MILLISECONDS));
     }
 
+    /** A walk cancelled while the pathfinder is still opening never runs, so it publishes no event. */
+    @Test
+    void blockingWalk_cancelledBeforeItsExecutorStarted_returnsCancelled() {
+        doAnswer(call -> {
+            WalkLease lease = api.acquireWalkLease(api.callerOwner(), call.getArgument(0), call.getArgument(1));
+            api.walkCancel();
+            assertFalse(api.startWalkWorker(lease, Thread.ofPlatform().unstarted(() -> { })));
+            return null;
+        }).when(scriptApi).walkWorldPathAsync(anyInt(), anyInt(), anyInt());
+
+        assertEquals(WalkResult.CANCELLED, navigation.walkWorldPath(NEW_X, Y, PLANE, SHORT_TIMEOUT_MS));
+    }
+
     @Test
     void blockingWalk_returnsAfterTheScriptsOwnListenersHeardTheEvent() {
         AtomicBoolean hasHeard = new AtomicBoolean();
