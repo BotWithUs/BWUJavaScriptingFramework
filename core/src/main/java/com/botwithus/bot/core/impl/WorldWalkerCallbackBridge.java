@@ -227,12 +227,14 @@ final class WorldWalkerCallbackBridge implements WwCallbacks {
     // STAND-IN: the executor batches every varbit and item id its artifact's
     // requirements reference, but it has no way to name varps to the host --
     // it learns them only from readCapability, and an absent varp reads 0, so
-    // every varp gate is denied. Until the walker exports the artifact's
-    // requirement varp ids (see the WorldWalker datasets README, "A varp gate
-    // is denied by the live bot today"), the host supplies the ones the
-    // shipped dataset uses. Replace this list with the artifact's own once
-    // that export exists; a varp gate added to the dataset without a matching
-    // id here stays denied, which is the safe direction.
+    // every varp gate is denied (see the WorldWalker datasets README, "A varp
+    // gate is denied by the live bot today"). The host therefore supplies the
+    // ones the shipped dataset uses. The walker can now describe each
+    // transition's requirements (ww_transition_describe), which this host does
+    // not bind yet; once it does, replace this list with the artifact's own ids.
+    // Until then, a gate the dataset adds without a matching id here is refused
+    // for everyone, including players who meet it. If the transition was
+    // ungated before, scripts lose a route that used to work.
     private static final int VARP_TREE_GNOME_VILLAGE = 2661;  // spirit trees, complete at 9
     private static final int VARP_THE_GRAND_TREE     = 2740;  // Gnome Stronghold tree, 160
     private static final int VARP_CABIN_FEVER        = 2326;  // Mos Le'Harmless charter, 140
@@ -244,10 +246,16 @@ final class WorldWalkerCallbackBridge implements WwCallbacks {
     private static final int VARP_PRIEST_IN_PERIL    = 2171;  // Paterdomus passage, complete at 60
     private static final int VARP_SEARCH_OF_MYREQUE  = 2696;  // Canifis tavern trapdoor, 105
     private static final int VARP_SHILO_VILLAGE      = 2793;  // Shilo gates + Hajedy's cart, 15
+    private static final int VARP_FISHING_CONTEST    = 2331;  // White Wolf Mountain tunnel, 5
+    private static final int VARP_NATURE_SPIRIT      = 2355;  // Mort Myre swamp boat, 110
+    private static final int VARP_FREMENNIK_TRIALS   = 2262;  // fairy ring CIP, 10
+    private static final int VARP_LEGENDS_QUEST      = 2265;  // fairy ring CJS, 75
+    private static final int VARP_THRONE_OF_MISCELLANIA = 2236;  // Luck of the Dwarves teleport, 100
     static final List<Integer> REQUIREMENT_VARPS = List.of(
             VARP_TREE_GNOME_VILLAGE, VARP_THE_GRAND_TREE, VARP_CABIN_FEVER, VARP_REGICIDE,
             VARP_ONE_SMALL_FAVOUR, VARP_QUEST_POINTS, VARP_HEROES_QUEST, VARP_KEY_RING, VARP_PRIEST_IN_PERIL,
-            VARP_SEARCH_OF_MYREQUE, VARP_SHILO_VILLAGE);
+            VARP_SEARCH_OF_MYREQUE, VARP_SHILO_VILLAGE, VARP_FISHING_CONTEST, VARP_NATURE_SPIRIT,
+            VARP_FREMENNIK_TRIALS, VARP_LEGENDS_QUEST, VARP_THRONE_OF_MISCELLANIA);
 
     private final GameAPI api;
     private final Supplier<GameSnapshot> snapshotSource;
