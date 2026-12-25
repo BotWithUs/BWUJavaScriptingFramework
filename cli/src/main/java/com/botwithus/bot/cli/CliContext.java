@@ -1570,7 +1570,9 @@ public class CliContext {
                 .map(conn -> new ReloadTarget(conn.getName(), conn.getRuntime()))
                 .toList();
         synchronized (reloadLock) {
-            return newReloader().reload(targets, after);
+            Supplier<ReloadSummary> reload = () -> newReloader().reload(targets, after);
+            AutoStartManager autoStart = autoStartManager;
+            return autoStart == null ? reload.get() : autoStart.whileReloading(connections, reload);
         }
     }
 

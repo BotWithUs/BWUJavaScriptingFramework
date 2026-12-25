@@ -66,6 +66,8 @@ public class ScriptRuntime {
     private volatile String accountUuid;
     private Runnable onStateChange;
     private volatile Consumer<String> onScriptStarted = name -> { };
+    private volatile Consumer<String> onStopAsked = name -> { };
+    private volatile Supplier<PipeLink> pipeLink = () -> PipeLink.UNWIRED;
     private Function<String, ScriptContextPublisher> publisherFactory;
     private ScriptGate scriptGate;
     /** Written under {@link #registrationLock}. */
@@ -190,11 +192,29 @@ public class ScriptRuntime {
         this.onScriptStarted = Objects.requireNonNull(callback, "callback");
     }
 
-    private void fireScriptStarted(String name) {
+    /**
+     * Sets what is told a script's name each time {@link #stopScript} is asked to stop
+     * it, after it was stopped and before {@link #setOnStateChange} is told. A script
+     * that ends or stops by itself is not reported here. Must be quick.
+     */
+    public void setOnStopAsked(Consumer<String> callback) {
+        this.onStopAsked = Objects.requireNonNull(callback, "callback");
+    }
+
+    /**
+     * Sets where the state of the client's pipe is read, so a runner can tell a run the
+     * broken pipe ended ({@link ScriptRunner#isCutOff}). Read on every loop of every
+     * script, so it must only read fields already in memory. Applies to every runner.
+     */
+    public void setPipeLink(Supplier<PipeLink> pipeLink) {
+        this.pipeLink = Objects.requireNonNull(pipeLink, "pipeLink");
+    }
+
+    private static void tell(Consumer<String> callback, String name) {
         try {
-            onScriptStarted.accept(name);
+            callback.accept(name);
         } catch (RuntimeException e) {
-            log.error("Script start callback error for {}", name, e);
+            log.error("Script start or stop callback error for {}", name, e);
         }
     }
 
@@ -394,7 +414,8 @@ public class ScriptRuntime {
                     (owner, run) -> gameUiLifecycle.opened().accept(owner, run),
                     (owner, run) -> gameUiLifecycle.released().accept(owner, run)));
             runner.setWatchdogArmer(this::ensureWatchdog);
-            runner.setStartHook(() -> fireScriptStarted(name));
+            runner.setStartHook(() -> tell(onScriptStarted, name));
+            runner.setPipeLink(() -> pipeLink.get());
             if (connectionName != null) {
                 runner.setConnectionName(connectionName);
             }
@@ -581,8 +602,23 @@ public class ScriptRuntime {
         return null;
     }
 
+    /**
+     * Stops a running script because someone asked for it.
+     *
+     * @return whether it was running. One the broken pipe had already ended was not, but
+     *         the callbacks are still told, since it is now not wanted either
+     */
     public boolean stopScript(String name) {
-        return stopRunner(findRunner(name));
+        ScriptRunner runner = findRunner(name);
+        if (runner == null) {
+            return false;
+        }
+        boolean isStopped = stopRunner(runner);
+        if (isStopped || runner.isCutOff()) {
+            tell(onStopAsked, runner.getScriptName());
+            fireStateChange();
+        }
+        return isStopped;
     }
 
     /**
@@ -600,21 +636,23 @@ public class ScriptRuntime {
     private void stopOwnRun(String name, RunnerLiveness liveness) {
         ScriptRunner runner = findRunner(name);
         if (runner != null && runner.livenessState() == liveness) {
-            stopRunner(runner);
+            runner.noteIfCutOff();
+            if (stopRunner(runner)) {
+                fireStateChange();
+            }
             return;
         }
         log.warn("Ignoring stopSelf() from a retired run of {}: the name now "
                 + "belongs to a different runner", name);
     }
 
-    /** Stops a runner that is actually running, and reports whether it did. */
-    private boolean stopRunner(ScriptRunner runner) {
-        if (runner == null || !runner.isRunning()) {
+    /** Stops a runner that is actually running, and reports whether it did. Tells no callback. */
+    private static boolean stopRunner(ScriptRunner runner) {
+        if (!runner.isRunning()) {
             return false;
         }
         runner.stop();
         log.info("Stopped script: {}", runner.getScriptName());
-        fireStateChange();
         return true;
     }
 

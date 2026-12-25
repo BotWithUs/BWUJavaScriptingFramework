@@ -18,10 +18,13 @@ import org.slf4j.LoggerFactory;
 import java.io.PrintStream;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
+import java.util.function.Predicate;
+import java.util.function.Supplier;
 import java.util.stream.Stream;
 
 /**
@@ -51,6 +54,11 @@ public class AutoStartManager {
      * account's next connection reads the list.
      */
     private final Object savedListLock = new Object();
+    /**
+     * The connections whose scripts are being reloaded, by identity, and whether their
+     * scripts changed meanwhile. Guarded by {@link #savedListLock}.
+     */
+    private final Map<Connection, Boolean> reloading = new IdentityHashMap<>();
     private final Object scanLock = new Object();
     // Guarded by scanLock.
     private Subscription autoConnectSubscription;
@@ -199,6 +207,7 @@ public class AutoStartManager {
             storeWaits.drop(conn, name);
             addStarted(conn, name);
         });
+        conn.getRuntime().setOnStopAsked(name -> removeStopped(conn, name));
 
         boolean isAutoStart;
         List<String> scriptNames;
@@ -301,25 +310,72 @@ public class AutoStartManager {
      */
     public void saveState(Connection conn) {
         synchronized (savedListLock) {
-            if (isOnHost(conn)) {
-                write(conn, runningOn(conn));
+            List<String> names = toSave(conn);
+            if (isOnHost(conn) && !reloading.containsKey(conn)) {
+                write(conn, names);
             }
         }
     }
 
     /**
      * The scripts on {@code conn} started or stopped: its account's list follows them,
-     * while the client is there. Scripts also end because their pipe broke or their
-     * connection was closed, and the list must outlive both: it is what the account's
-     * next connection starts.
+     * while the client is there. Scripts also end because their pipe broke, their
+     * connection was closed or they are being reloaded, and the list must outlive all
+     * three: it is what the account's next connection starts.
      */
     public void onScriptsChanged(Connection conn) {
         synchronized (savedListLock) {
-            List<String> running = runningOn(conn);
-            // Asked after reading: a pipe is closed before any script sees it fail, so if
-            // it is still open none of them had ended for want of it.
+            if (reloading.replace(conn, true) != null) {
+                return;
+            }
+            // Read before asking: a connection leaves the host before its close stops the
+            // scripts, so if it is still there they had not been stopped by a close.
+            List<String> names = toSave(conn);
             if (isFollowed(conn)) {
-                write(conn, running);
+                write(conn, names);
+            }
+        }
+    }
+
+    /**
+     * Runs {@code reload}, which stops every script on {@code connections} and starts
+     * them again, as one change to each account's list. Until it is done the list holds
+     * what ran before, for a connection that is lost or a host that ends meanwhile. A
+     * reload that throws leaves it so.
+     */
+    <T> T whileReloading(List<Connection> connections, Supplier<T> reload) {
+        Map<Connection, List<String>> cutOff = new IdentityHashMap<>();
+        synchronized (savedListLock) {
+            for (Connection conn : connections) {
+                cutOff.put(conn, namesOf(conn, ScriptRunner::isCutOff));
+                reloading.put(conn, false);
+            }
+        }
+        T result;
+        try {
+            result = reload.get();
+            cutOff.forEach(AutoStartManager::carryCutOff);
+        } catch (RuntimeException | Error e) {
+            endReload(connections);
+            throw e;
+        }
+        endReload(connections).forEach(this::onScriptsChanged);
+        return result;
+    }
+
+    /** Follows {@code connections} again, and returns those whose scripts changed meanwhile. */
+    private List<Connection> endReload(List<Connection> connections) {
+        synchronized (savedListLock) {
+            return connections.stream().filter(conn -> Boolean.TRUE.equals(reloading.remove(conn))).toList();
+        }
+    }
+
+    /** A script the broken pipe had ended is still wanted if the reload found it again. */
+    private static void carryCutOff(Connection conn, List<String> names) {
+        for (String name : names) {
+            ScriptRunner reloaded = conn.getRuntime().findRunner(name);
+            if (reloaded != null) {
+                reloaded.carryCutOff();
             }
         }
     }
@@ -349,8 +405,28 @@ public class AutoStartManager {
         }
         synchronized (savedListLock) {
             List<String> saved = profileStore.getAccountScripts(uuid);
-            if (isFollowed(conn) && saved.stream().noneMatch(name::equalsIgnoreCase)) {
+            // It may have been stopped since, and that saved before this could.
+            boolean isWanted = isFollowed(conn) && !reloading.containsKey(conn) && runningOn(conn).contains(name);
+            if (isWanted && saved.stream().noneMatch(name::equalsIgnoreCase)) {
                 profileStore.setAccountScripts(uuid, Stream.concat(saved.stream(), Stream.of(name)).toList());
+            }
+        }
+    }
+
+    /**
+     * Takes a script someone stopped off the account's list, also while the pipe is down,
+     * when nothing else on the connection changes the list.
+     */
+    private void removeStopped(Connection conn, String name) {
+        String uuid = conn.getAccountUuid();
+        if (uuid == null || uuid.isBlank()) {
+            return;
+        }
+        synchronized (savedListLock) {
+            List<String> saved = profileStore.getAccountScripts(uuid);
+            List<String> kept = saved.stream().filter(listed -> !listed.equalsIgnoreCase(name)).toList();
+            if (isOnHost(conn) && kept.size() < saved.size()) {
+                profileStore.setAccountScripts(uuid, kept);
             }
         }
     }
@@ -374,33 +450,44 @@ public class AutoStartManager {
     }
 
     private static List<String> runningOn(Connection conn) {
+        return namesOf(conn, ScriptRunner::isRunning);
+    }
+
+    private static List<String> namesOf(Connection conn, Predicate<ScriptRunner> filter) {
         return conn.getRuntime().getRunners().stream()
-                .filter(ScriptRunner::isRunning)
+                .filter(filter)
                 .map(ScriptRunner::getScriptName)
                 .toList();
     }
 
     /** Caller holds {@link #savedListLock}. */
-    private void write(Connection conn, List<String> runningScripts) {
+    private void write(Connection conn, List<String> names) {
         String uuid = conn.getAccountUuid();
         if (uuid == null || uuid.isBlank()) {
             return;
         }
-        profileStore.setAccountScripts(uuid, withAwaited(conn, uuid, runningScripts));
+        profileStore.setAccountScripts(uuid, names);
         String displayName = conn.getAccountName();
         if (displayName != null && !displayName.isBlank()) {
             profileStore.setDisplayName(uuid, displayName);
         }
     }
 
-    /** {@code running}, then each name saved for {@code uuid} that still waits for the Store on {@code conn}. */
-    private List<String> withAwaited(Connection conn, String uuid, List<String> running) {
-        List<String> awaited = storeWaits.awaited(conn);
-        if (awaited.isEmpty()) {
+    /**
+     * What runs on {@code conn}, then each name its account's list has that is not running
+     * for no fault of the user: it still waits for the Store, or the broken pipe ended it.
+     */
+    private List<String> toSave(Connection conn) {
+        // Running first: a script that ends in between is then in both, not in neither.
+        List<String> running = runningOn(conn);
+        List<String> excused = Stream.concat(storeWaits.awaited(conn).stream(),
+                namesOf(conn, ScriptRunner::isCutOff).stream()).toList();
+        String uuid = conn.getAccountUuid();
+        if (excused.isEmpty() || uuid == null || uuid.isBlank()) {
             return running;
         }
         Stream<String> kept = profileStore.getAccountScripts(uuid).stream()
-                .filter(awaited::contains)
+                .filter(name -> excused.stream().anyMatch(name::equalsIgnoreCase))
                 .filter(name -> running.stream().noneMatch(name::equalsIgnoreCase));
         return Stream.concat(running.stream(), kept).toList();
     }
