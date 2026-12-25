@@ -10,9 +10,9 @@ Group: `com.botwithus` | Gradle 9.5 (Kotlin DSL) | Java 25 toolchain (auto-provi
 
 ## This repository is public
 
-`BotWithUs/BWUJavaScriptingFramework` is a **public** GitHub repo, and it is the
-only public repo in the workspace — every sibling project (`NXTLibrary`,
-`BotWithUs-Launcher`, `BotWithUs-Heartbeat`, the runtime forks) is private.
+`BotWithUs/BWUJavaScriptingFramework` is a **public** GitHub repo. Some sibling
+projects are public too, but `NXTLibrary`, `BotWithUs-Launcher`,
+`BotWithUs-Heartbeat` and the runtime forks are private.
 Anything committed here is world-readable and stays reachable in history even
 after deletion. Before adding a file, check it is none of the following:
 
@@ -166,26 +166,32 @@ Three rulesets apply, all with an empty bypass list, so they bind org admins too
 
 `ci.yml` provides the required `build` check. **Its job must stay named `build`** — the required-check context is matched by job name, so renaming the job blocks every merge to `develop` and to `master` until both rulesets are updated to match.
 
-**CI does not run `./gradlew build`.** It builds `:api :core :test-support :quest-core :skilling-core` and runs `:cli:check` (the `cli` tests, plus compiling the `preview` source set). `cli` needs nothing from `local.properties` to configure or test — every key it reads is optional and used only by `run` and the jlink/jpackage tasks — so keep it that way: a key that becomes required at configuration time breaks CI. The preview renders (`:cli:renderPreviews`, `:cli:previewSmokeTest`) need a desktop with OpenGL and are not run in CI. CI runs on Ubuntu, so a `cli` test that loads LWJGL natives needs the Linux classifier at test runtime — `cli/build.gradle.kts` adds it as a `testRuntimeOnly` `natives-linux` dependency, leaving the shipped runtime classpath Windows-only; without it the test passes locally and fails only in CI. `example-script` and `sdn-test-script` stay out: they reference quest constants that `quest-core` only generates when `quest.research.dir` points at the research data, and emits as a stub otherwise. Pull requests run CI whatever branch they target, so stacked PRs are checked too.
+**CI does not run `./gradlew build`.** It builds `:api :core :test-support :quest-core :skilling-core` and runs `:cli:check` (the `cli` tests, plus compiling the `preview` source set). `cli` needs nothing from `local.properties` to configure or test — every key it reads is optional and used only by `run` and the jlink/jpackage tasks — so keep it that way: a key that becomes required at configuration time breaks CI. The preview renders (`:cli:renderPreviews`, `:cli:previewSmokeTest`) need a desktop with OpenGL and are not run in CI. CI runs on Ubuntu, so a `cli` test that loads LWJGL natives needs the Linux classifier at test runtime — `cli/build.gradle.kts` adds it as a `testRuntimeOnly` `natives-linux` dependency, leaving the shipped runtime classpath Windows-only; without it the test passes locally and fails only in CI. `example-script` stays out: it references quest constants that `quest-core` only generates when `quest.research.dir` points at the research data, and emits as a stub otherwise. `sdn-test-script` and `sdn-live-fixture` are not built in CI either. Pull requests run CI whatever branch they target, so stacked PRs are checked too.
 
 ### Machine-specific paths (`local.properties`)
 
-Absolute paths that differ per developer must **not** be committed. They live in `local.properties` at the project root (git-ignored); copy `local.properties.example` to start. The `Project.localProperty(key, envVar?)` helper in `buildSrc` resolves each key in order: Gradle project property (`-Pkey=` / `gradle.properties`) → `local.properties` → environment variable. Supported keys: `nxtcache.dll`, `nxtcache.path`, `worldwalker.dll`, `worldwalker.artifact`, `jlink.javaHome`, `navDataDir`. Use forward slashes in `.properties` files — a backslash is an escape char.
+Absolute paths that differ per developer must **not** be committed. They live in `local.properties` at the project root (git-ignored); copy `local.properties.example` to start. The `Project.localProperty(key, envVar?)` helper in `buildSrc` resolves each key in order: Gradle project property (`-Pkey=` / `gradle.properties`) → `local.properties` → environment variable. Common keys: `nxtcache.dll`, `nxtcache.path`, `worldwalker.dll`, `worldwalker.artifact`, `jlink.javaHome`, `navDataDir`; `local.properties.example` describes these and others. Use forward slashes in `.properties` files — a backslash is an escape char.
 
 ## Module Architecture
 
-Five Gradle subprojects with strict dependency layering:
+Nine Gradle subprojects with strict dependency layering:
 
 ```
 api                 (slf4j-api)                — Public interfaces, models, snapshot view, query filters
   ↑ required by
-core                (api + msgpack + logback   — Pipe + SHM transport, RPC client, script runtime,
-                     + bouncycastle + panama)    Maven resolver, cache + pathfinder bridges
+quest-core          (api)                      — Quest script DSL + generated quest constants
+skilling-core       (api + gson + sqlite-jdbc) — Skilling script bases + Atlas data reader
+  ↑ required by
+core                (api + quest-core +        — Pipe + SHM transport, RPC client, script runtime,
+                     skilling-core + msgpack     cache + pathfinder bridges
+                     + gson + logback
+                     + sqlite-jdbc + panama)
   ↑ required by                                ↑
 cli                 (api + core + imgui)       test-support  (api)
                                                — Mocks for scripts: MockGameAPI, MockScriptContext,
                                                  CannedSnapshot, InMemoryEventBus
-example-script      (api only)                 — Reference BotScripts; auto-installs to scripts/
+example-script      (api + quest-core)         — Reference BotScripts; auto-installs to scripts/
+sdn-test-script, sdn-live-fixture              — Test payload scripts, not shipped
 ```
 
 ### api (`com.botwithus.bot.api`)
@@ -194,14 +200,19 @@ Pure interface module (sole runtime dependency: `slf4j-api`, exposed transitivel
 
 - **`BotScript`** — SPI scripts implement: `onStart` / `onLoop` / `onStop`, plus default `getConfigFields` / `onConfigUpdate` / `getUI` hooks.
 - **`Client` / `ClientProvider`** — One `Client` per connected game process; gives the script a `GameAPI`, an `EventBus`, and a per-tick `GameSnapshot`. A `BotScript` sees only its own bound `Client` (through `ScriptContext.getGameAPI()` / `getEventBus()`); cross-client visibility is reserved for `ManagementScript` via `ManagementContext.getClientProvider()` and `ClientOrchestrator`.
-- **`GameAPI`** — Slim RPC surface (post-rewrite, mid-2026). Composed of three domain mixins in `api/domain/`:
+- **`GameAPI`** — The script-facing surface. Composed of eight domain mixins in `api/domain/`:
   - `SystemAPI` — pipe ping / introspection
   - `ActionAPI` — action queue, behavior modifiers
-  - `NavigationAPI` — walker, pathfinder, nav-graph CRUD, teleport registry
+  - `NavigationAPI` — walker, pathfinder, reachability, region cache
+  - `VariableAPI` — varp / varbit / varc reads (see *Varp state* below)
+  - `DrawAPI` — debug drawing, behind `api.draw()`
+  - `GameUiAPI` — plugin UI, behind `api.gameUi()`
+  - `ClientStateAPI` — world list and world change, Grand Exchange offers, target mode, world-to-screen
+  - `KeyboardAPI` — real key presses and the focus mode they need
 
-  Plus mutations, login/break controls, client-script execution, interface tree walks, and slice-5 cache-type stubs. **Reads of live game state (local player, NPCs, players, locations, inventories, components) are NOT here** — they go through `GameSnapshot` (obtained from `Client.snapshot()` or `GameAPI.snapshot()`) or via the `EventBus`.
+  Plus mutations, login/break controls, client-script execution, component reads and interface tree walks (over the pipe), and cache-type lookups (`getItemType` and friends, answered from the local cache). **Per-tick reads of live game state (local player, NPCs, players, locations, ground items, inventories) come from `GameSnapshot`** (obtained from `Client.snapshot()` or `GameAPI.snapshot()`), and changes arrive via the `EventBus`. The `GameAPI` facades for those (`npcs()`, `players()`, `objects()`, `groundItems()`, `backpack()`, …) read the snapshot too.
 - **`snapshot/GameSnapshot`** — Tick-scoped read view backed by the SHM mapping. Exposes `self()`, `npcs()`, `players()`, `locations()`, `inventories()`, `serverTick()`, `gameCycle()`, `publishSeq()`, `gameState()`, `sceneVersion()`. Not safe to cache across ticks.
-- **`entities/`** — Fluent query facades (`Npcs`, `Players`, `SceneObjects`, `GroundItems`, `WorldMapElements`) that wrap the snapshot tables with chainable filters.
+- **`entities/`** — Fluent query facades with chainable filters: `Npcs`, `Players`, `SceneObjects`, `GroundItems` over the snapshot tables, `WorldMapElements` over the local cache.
 - **`inventory/`** — `Backpack`, `Bank`, `Equipment` facades.
 - **`gameval/`** — Contract for gameval name → id lookup (`GamevalIndex`, `GamevalType`, `GamevalEntry`). See *Gameval names* below.
 - **`draw/`** — Debug drawing over the client (`api.draw()`). `Draw` is the facade, `DrawFrame` is the batching one a script should reach for, `DrawCommand` is a sealed hierarchy so the encoder dispatches exhaustively, and `DrawLimits` mirrors the producer's caps. See the *Debug drawing* coupling bullet above before changing any of it.
@@ -226,14 +237,13 @@ Runtime, transports, RPC, script discovery, native bridges:
   **A loaded script JAR can never be released, so nothing is loaded from `scripts/` directly.** `defineModulesWithOneLoader` makes the layer's internal `jdk.internal.loader.Loader` open a module reader — a `JarFile` — on the first class it loads, and that reader has no public close; closing the `URLClassLoader` passed alongside it does nothing, because that is only the layer's *parent* and never opened the JAR. The handle goes away solely when GC collects the layer, its loader, its classes **and every instance of them** — so one lingering reference (a quarantined runner, a pinned loader) keeps it open for the life of the process, and on Windows an open handle denies the delete that Gradle's `Copy` performs to install a rebuilt JAR. `ScriptJarStaging` therefore copies every JAR into `~/.botwithus/staged-scripts/<label>-<pid>-<generation>/` and the layer is defined over the copy, leaving `scripts/` writable at all times. Consequences to keep in mind when editing this package: paths reported to the user must be mapped back through `Staged.sourceOf` (a staged path means nothing to a scripter); staged generations are swept on a later run by dead pid, not deterministically; and `registerScript` must keep ignoring quarantined runners, or a zombie shadows the rebuilt script of the same name forever.
 - **`util/NativeCache`** — Path-only resolver for the `~/.botwithus/native/` directory where the NXTCache and WorldWalker DLLs and the gameval index live. Populated by a separate loader (out-of-band from the host); dev work can bypass with `-Dnxtcache.dll=…` / `-Dworldwalker.dll=…` / `-Dbotwithus.gameval=…` overrides.
 - **`gameval/`** — `SqliteGamevalIndex`, the read-only reader over `gameval.sqlite` behind the api's `GamevalIndex`. See *Gameval names* below.
-- **`resolver/`** — Maven-coordinate script installer: discovers versions via `maven-metadata.xml`, fetches JAR + `.sha1`/`.sha256`/`.asc` sidecars, optional PGP verification, writes to `scripts/`, tracks installs in `~/.botwithus/installed-scripts.json`. Repository drivers are plugged in via `RepositoryDriver` ServiceLoader SPI.
 - **`crypto/`** — `SdnLoader` reflects into a JVM-injected `jdk.internal.sdn.SdnClassLoader` for signed scripts (see *Java rules exceptions* below).
 - **`cache/`** — Lazy NXT cache reader for cache-resident asset queries.
 - **`voice/`** — `VoiceInputService`, the host's `VoiceInput` over the speech engine Windows ships (SAPI 5.4, in-process recogniser), bound through FFM COM vtable calls (`Com`, with every slot, GUID and struct layout cited to `sapi.h` in `Sapi`). Off until the first `listen`; the engine and microphone are released when no session is open. `ScopedVoiceInput` closes a script's sessions when it stops, and is also the consent gate. See *Microphone consent* below. `SapiVoiceLiveTest` (harness) runs the native path against TTS-rendered WAVs; `:core:voiceDemo` listens on the real microphone.
 
 ### cli (`com.botwithus.bot.cli`)
 
-ImGui-based GUI + interactive command system (`JBotApplication`, `gui/ImGuiApp`). The full command list, repository management, auto-start, blueprint editor, streaming, and script UI features are documented in the [README](README.md).
+ImGui-based GUI + interactive command system (`gui/ImGuiApp`, `command/`). Most commands, auto-start, and script UI features are documented in the [README](README.md); `ImGuiApp` registers the full command set. The headless entry point, `JBotApplication`, lives in `core`.
 
 The CLI run task places the API JAR on the **module path** (not classpath) so `LocalScriptLoader` can build child `ModuleLayer`s that reference the API module.
 
@@ -415,13 +425,13 @@ that heavier file.
 
 **Script SPI**: scripts must be Java modules that declare `provides com.botwithus.bot.api.BotScript with <ClassName>` in their `module-info.java`. Each script JAR is loaded in its own child `ModuleLayer` so module-info `requires` are isolated per script. `onLoop()` returns the next delay in ms, or `-1` to stop.
 
-**What scripts can see**: scripts resolve against the boot layer, which also holds the host's own modules, so the host's descriptors are the script boundary. `core` exports every package `to com.botwithus.bot.cli` and nothing unqualified; `cli` exports nothing and requires nothing transitively. A package the front-end needs is exported to it in the same change; a type a script needs belongs in `api`. `HostModuleExportsTest` and `FrontEndModuleExportsTest` pin the descriptors, and `ScriptModuleBoundaryTest` checks the boundary in a JVM that runs `core` from the module path. A script JAR whose module carries the name of a host module is refused at load (`StagedModules`).
+**What scripts can see**: scripts resolve against the boot layer, which also holds the host's own modules, so the host's descriptors are the script boundary. `core` exports packages only `to com.botwithus.bot.cli`, never unqualified; `cli` exports nothing and requires nothing transitively. A package the front-end needs is exported to it in the same change; a type a script needs belongs in `api`. `HostModuleExportsTest` and `FrontEndModuleExportsTest` pin the descriptors, and `ScriptModuleBoundaryTest` checks the boundary in a JVM that runs `core` from the module path. A script JAR whose module carries the name of a host module is refused at load (`StagedModules`).
 
-**Script installation**: drop JARs in `scripts/` at the project root, **or** install by Maven coordinate via the `scripts install` CLI command (see the README's "Script Repositories" section for the resolver pipeline).
+**Script installation**: drop JARs in the scripts directory (next paragraph). Scripts from the BotWithUs store are installed through the launcher, from the GUI's Script Store page or Normal mode's script picker.
 
 **Scripts directory discovery**: `LocalScriptLoader.resolveScriptsDir()` checks `-Dbotwithus.scripts.dir` first, then `scripts/` in the working directory, then falls back to `~/.botwithus/scripts`. If a script JAR isn't being picked up, the loader writes the resolved path to the log — check there before guessing. It deliberately does **not** search parent directories: every JAR found is loaded as fully-trusted code with no signature check, so a parent-walk let anyone able to create a directory in an ancestor of the CWD replace the entire script set. Running from a subdirectory means passing `-Dbotwithus.scripts.dir` explicitly.
 
-**Logging**: use `private static final Logger log = LoggerFactory.getLogger(ClassName.class);` (from `org.slf4j`). Never use `System.out/err.println` for logging. Scripts get SLF4J transitively from the API module. The MDC keys `script.name` and `connection.name` are set automatically by `ScriptRunner` / `RpcClient`.
+**Logging**: use `private static final Logger log = LoggerFactory.getLogger(ClassName.class);` (from `org.slf4j`). Never use `System.out/err.println` for logging. Scripts get SLF4J transitively from the API module. The MDC key `script.name` is set automatically by `ScriptRunner` and `ManagementScriptRunner`; `connection.name` by `ScriptRunner`.
 
 ## Java rules exceptions
 
