@@ -732,23 +732,39 @@ tasks.named("jpackage").configure { finalizedBy(renameMsi) }
 // Within the merged module the filter is by extension rather than by path, so a
 // future dependency bump cannot quietly reintroduce a foreign binary — this is a
 // Windows-only product, so a Linux or macOS library in its runtime image is dead
-// weight whoever adds it. It is scoped to the merged module, which holds only the
-// non-modular GUI dependencies, so it cannot reach sqlite-jdbc's own bundled
-// natives (that module links as itself, and trimming it is a separate question).
+// weight whoever adds it.
+//
+// sqlite-jdbc needs its own rule. It links as its own module, so the merged-module
+// filter never sees its jar, and that jar bundles 24 natives, three of them Windows
+// DLLs for other architectures that an extension filter would keep. Its rule is by
+// path instead: of everything under `org/sqlite/native/`, only the Windows x86_64
+// library the driver loads at runtime stays.
 val foreignNativeExtensions = setOf("so", "dylib")
 val mergedModuleMarker = ".merged.module"
 val imguiWindowsNative = "io/imgui/java/native-bin/imgui-java64.dll"
+val sqliteJarPrefix = "sqlite-jdbc-"
+val sqliteNativeRoot = "org/sqlite/native/"
+val sqliteWindowsNativeDir = "${sqliteNativeRoot}Windows/x86_64/"
+val sqliteWindowsNative = "${sqliteWindowsNativeDir}sqlitejdbc.dll"
 
-/** Rewrites [jar] without its non-Windows native entries; returns the bytes dropped. */
-fun stripForeignNatives(jar: File): Long {
+/** Whether [entryName] is a Linux or macOS library, wherever it sits in its jar. */
+fun hasForeignNativeExtension(entryName: String): Boolean =
+    entryName.substringAfterLast('.', "") in foreignNativeExtensions
+
+/** Whether [entryName] is in sqlite-jdbc's native tree but not for Windows x86_64. */
+fun isUnusedSqliteNative(entryName: String): Boolean =
+    entryName.startsWith(sqliteNativeRoot) && !entryName.startsWith(sqliteWindowsNativeDir)
+
+/** Rewrites [jar] without the entries whose name [isUnwanted]; returns the bytes dropped. */
+fun stripNatives(jar: File, isUnwanted: (String) -> Boolean): Long {
     val rewritten = File(jar.parentFile, "${jar.name}.stripped")
     var dropped = 0L
     ZipFile(jar).use { source ->
         ZipOutputStream(rewritten.outputStream().buffered()).use { out ->
             for (entry in source.entries()) {
-                if (entry.name.substringAfterLast('.', "") in foreignNativeExtensions) {
+                if (isUnwanted(entry.name)) {
                     dropped += entry.size
-                    logger.info("merged module: dropping non-Windows native {}", entry.name)
+                    logger.info("{}: dropping unused native {}", jar.name, entry.name)
                     continue
                 }
                 out.putNextEntry(ZipEntry(entry.name))
@@ -760,7 +776,7 @@ fun stripForeignNatives(jar: File): Long {
     if (dropped == 0L) {
         rewritten.delete()
     } else {
-        check(jar.delete()) { "cannot replace $jar while stripping non-Windows natives" }
+        check(jar.delete()) { "cannot replace $jar while stripping unused natives" }
         check(rewritten.renameTo(jar)) { "cannot rename $rewritten to $jar" }
     }
     return dropped
@@ -770,7 +786,7 @@ fun stripForeignNatives(jar: File): Long {
 fun verifyWindowsOnlyNatives(jar: File) {
     ZipFile(jar).use { merged ->
         val names = merged.entries().toList().map { it.name }
-        val foreign = names.filter { it.substringAfterLast('.', "") in foreignNativeExtensions }
+        val foreign = names.filter(::hasForeignNativeExtension)
         check(foreign.isEmpty()) {
             "$jar still carries non-Windows natives after stripping: $foreign"
         }
@@ -780,20 +796,53 @@ fun verifyWindowsOnlyNatives(jar: File) {
     }
 }
 
+/**
+ * Fails the build unless the Windows x86_64 library is the only native left in [jar].
+ * A native is anything in sqlite-jdbc's native tree, or a library anywhere else in the
+ * jar, so one that a later version moves out of that tree is caught as well.
+ */
+fun verifyOnlySqliteWindowsNative(jar: File) {
+    ZipFile(jar).use { sqlite ->
+        val natives = sqlite.entries().toList().filterNot { it.isDirectory }.map { it.name }
+            .filter {
+                it.startsWith(sqliteNativeRoot) || it.endsWith(".dll") || hasForeignNativeExtension(it)
+            }
+        val unused = natives - sqliteWindowsNative
+        check(unused.isEmpty()) {
+            "$jar still carries natives this product never loads after stripping: $unused"
+        }
+        check(natives.contains(sqliteWindowsNative)) {
+            "$jar lost $sqliteWindowsNative — the host cannot open any SQLite file without it"
+        }
+    }
+}
+
 tasks.named("prepareModulesDir") {
     doLast {
         val linkedJars = layout.buildDirectory.dir("jlinkbase/jlinkjars").get().asFile
-        val mergedModules = (linkedJars.listFiles { file: File -> file.extension == "jar" }
-            ?: emptyArray()).filter { it.name.contains(mergedModuleMarker) }
+        val jars = linkedJars.listFiles { file: File -> file.extension == "jar" } ?: emptyArray()
+        val mergedModules = jars.filter { it.name.contains(mergedModuleMarker) }
         check(mergedModules.isNotEmpty()) {
             "no merged module jar in $linkedJars — the jlink plugin's layout changed, " +
                     "and the non-Windows natives this strips would otherwise ship unnoticed"
         }
         mergedModules.forEach { merged ->
-            val dropped = stripForeignNatives(merged)
+            val dropped = stripNatives(merged, ::hasForeignNativeExtension)
             verifyWindowsOnlyNatives(merged)
             logger.lifecycle("merged module: dropped {} bytes of non-Windows natives from {}",
                 dropped, merged.name)
+        }
+
+        val sqliteJars = jars.filter { it.name.startsWith(sqliteJarPrefix) }
+        check(sqliteJars.isNotEmpty()) {
+            "no $sqliteJarPrefix*.jar in $linkedJars — sqlite-jdbc was renamed, merged or " +
+                    "dropped, and the unused natives this strips would otherwise ship unnoticed"
+        }
+        sqliteJars.forEach { sqlite ->
+            val dropped = stripNatives(sqlite, ::isUnusedSqliteNative)
+            verifyOnlySqliteWindowsNative(sqlite)
+            logger.lifecycle("sqlite-jdbc: dropped {} bytes of unused natives from {}",
+                dropped, sqlite.name)
         }
     }
 }
