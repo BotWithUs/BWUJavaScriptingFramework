@@ -196,7 +196,7 @@ public class AutoStartManager {
         conn.getRuntime().setOnStateChange(() -> onScriptsChanged(conn));
         // However a script is started, it has arrived: from then on the user decides whether it runs.
         conn.getRuntime().setOnScriptStarted(name -> {
-            storeWaits.scriptStarted(conn, name);
+            storeWaits.drop(conn, name);
             addStarted(conn, name);
         });
 
@@ -228,6 +228,10 @@ public class AutoStartManager {
      * @return the names nothing was found for, in order
      */
     private List<String> startConfigured(Connection conn, List<String> scriptNames, String displayName) {
+        if (conn.getIdentifiedUuid().filter(profileStore::isAutoStart).isEmpty()) {
+            // Turned off since the wait began, so nothing is wanted and nothing is missing.
+            return List.of();
+        }
         ScriptRuntime runtime = conn.getRuntime();
         List<BotScript> available = ctx.clientScripts();
         List<BotScript> blueprints = ctx.loadBlueprints();
@@ -266,6 +270,26 @@ public class AutoStartManager {
      */
     void onConnectionClosed(Connection conn) {
         storeWaits.forget(conn);
+    }
+
+    /**
+     * The user took every script off the account's list: none still waiting for the Store
+     * starts when it arrives. Not inferred from the list itself, which a second client of
+     * the same account may save without the name.
+     */
+    public void stopWaiting(String accountUuid) {
+        connectionsOf(accountUuid).forEach(storeWaits::clear);
+    }
+
+    /** As {@link #stopWaiting(String)}, for one script the user took off the list. */
+    public void stopWaiting(String accountUuid, String scriptName) {
+        connectionsOf(accountUuid).forEach(conn -> storeWaits.drop(conn, scriptName));
+    }
+
+    private List<Connection> connectionsOf(String accountUuid) {
+        return ctx.getConnections().stream()
+                .filter(conn -> accountUuid.equals(conn.getAccountUuid()))
+                .toList();
     }
 
     /**

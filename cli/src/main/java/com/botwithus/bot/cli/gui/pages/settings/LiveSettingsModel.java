@@ -32,6 +32,7 @@ import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import java.util.function.IntSupplier;
 import java.util.function.Supplier;
 
@@ -71,10 +72,20 @@ public final class LiveSettingsModel implements SettingsModel {
      * @param microphone   the remembered microphone decisions per script
      * @param autoConnectForcedOff whether this process keeps auto-connect off
      *                     whatever the setting says (a developer run)
+     * @param stopWaiting  told an account's UUID when its saved scripts are forgotten, so
+     *                     none still on its way from the Store starts
      */
     public record Host(HostSettings settings, Optional<ScriptProfileStore> profiles,
                        Supplier<List<Connection>> connections, Supplier<Optional<Integrations>> integrations,
-                       MicrophoneDecisions microphone, BooleanSupplier autoConnectForcedOff) {
+                       MicrophoneDecisions microphone, BooleanSupplier autoConnectForcedOff,
+                       Consumer<String> stopWaiting) {
+
+        /** A host with no auto-start waits to end. */
+        public Host(HostSettings settings, Optional<ScriptProfileStore> profiles,
+                    Supplier<List<Connection>> connections, Supplier<Optional<Integrations>> integrations,
+                    MicrophoneDecisions microphone, BooleanSupplier autoConnectForcedOff) {
+            this(settings, profiles, connections, integrations, microphone, autoConnectForcedOff, uuid -> { });
+        }
 
         /** A host that uses its saved auto-connect setting. */
         public Host(HostSettings settings, Optional<ScriptProfileStore> profiles,
@@ -172,6 +183,7 @@ public final class LiveSettingsModel implements SettingsModel {
 
     @Override
     public void forgetScripts(String accountUuid) {
+        host.stopWaiting().accept(accountUuid);
         profiles().ifPresent(store -> store.setAccountScripts(accountUuid, List.of()));
         accountsReadAt = Instant.MIN;
     }

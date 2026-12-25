@@ -142,6 +142,7 @@ public class AutoStartCommand implements Command {
             ctx.out().println("Script '" + scriptName + "' not found in auto-start for " + displayName + ".");
             return;
         }
+        autoStartManager.stopWaiting(uuid, scriptName);
         profileStore.setAccountScripts(uuid, scripts);
         ctx.out().println("Removed '" + scriptName + "' from auto-start for " + displayName + ".");
     }
@@ -211,6 +212,7 @@ public class AutoStartCommand implements Command {
             uuid = resolveUuidFromArg(accountArg);
             label = accountArg;
         }
+        autoStartManager.stopWaiting(uuid);
         if (profileStore.clearAccountProfile(uuid)) {
             ctx.out().println("Cleared profile for " + label + ".");
         } else {

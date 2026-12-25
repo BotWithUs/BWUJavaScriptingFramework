@@ -3,6 +3,8 @@ package com.botwithus.bot.cli;
 import com.botwithus.bot.api.BotScript;
 import com.botwithus.bot.api.ScriptContext;
 import com.botwithus.bot.api.ScriptManifest;
+import com.botwithus.bot.cli.command.CommandParser;
+import com.botwithus.bot.cli.command.impl.AutoStartCommand;
 import com.botwithus.bot.cli.log.LogBuffer;
 import com.botwithus.bot.cli.log.LogCapture;
 import com.botwithus.bot.cli.scripts.AfterReload;
@@ -43,6 +45,7 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BiConsumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
@@ -843,6 +846,79 @@ class StoreInstallsStickTest {
 
         assertTrue(isRunning(conn, SCRIPT_NAME));
         assertEquals(1, linesAbout(SCRIPT_NAME).size(), output());
+    }
+
+    // ── Taken off the list while awaited ────────────────────────────────────
+
+    /** Waits for the woodcutter, runs {@code edit}, then lets the restore deliver it. */
+    private Connection deliveredAfter(BiConsumer<AutoStartCommand, Host> edit) {
+        install(host());
+        Host restarted = host(StoreInstallsStickTest::oneJar, true);
+        ScriptProfileStore profiles = profilesOf(SCRIPT_NAME);
+        AutoStartManager autoStart = autoStartFor(restarted, profiles);
+        Connection conn = closableClient(restarted, "BotWithUs_1");
+        autoStart.onConnectionEstablished(conn, DISPLAY_NAME);
+
+        edit.accept(new AutoStartCommand(profiles, autoStart, settings.getLast()), restarted);
+        restarted.runQueuedRestores();
+
+        storeRunner(conn);
+        assertFalse(output().contains("Script not found"), output());
+        return conn;
+    }
+
+    private static void run(AutoStartCommand command, Host host, String line) {
+        command.execute(CommandParser.parse(line), host.ctx());
+    }
+
+    /** Fails before the fix: the wait still wants it. */
+    @Test
+    void anAwaitedScriptRemovedFromTheList_doesNotStart() {
+        Connection conn = deliveredAfter((command, host) ->
+                run(command, host, "autostart remove \"" + SCRIPT_NAME + "\""));
+
+        assertFalse(isRunning(conn, SCRIPT_NAME));
+    }
+
+    /** As above. */
+    @Test
+    void anAwaitedScriptOfAClearedProfile_doesNotStart() {
+        Connection conn = deliveredAfter((command, host) -> run(command, host, "autostart clear"));
+
+        assertFalse(isRunning(conn, SCRIPT_NAME));
+    }
+
+    /** As above. */
+    @Test
+    void anAwaitedScript_withAutoStartTurnedOff_doesNotStart() {
+        Connection conn = deliveredAfter((command, host) -> run(command, host, "autostart disable"));
+
+        assertFalse(isRunning(conn, SCRIPT_NAME));
+    }
+
+    /** Guard: turning it off and on again before the script arrives loses nothing. */
+    @Test
+    void anAwaitedScript_withAutoStartTurnedOffAndOnAgain_starts() {
+        Connection conn = deliveredAfter((command, host) -> {
+            run(command, host, "autostart disable");
+            run(command, host, "autostart enable");
+        });
+
+        assertTrue(isRunning(conn, SCRIPT_NAME));
+    }
+
+    /**
+     * Guard: another client of the account saves a list without the name, which nobody
+     * took off. Fails if the wait is matched against the saved list.
+     */
+    @Test
+    void anAwaitedScript_thatAnotherClientsSaveLeftOut_stillStarts() {
+        Connection conn = deliveredAfter((command, host) -> {
+            Connection other = closableClient(host, "BotWithUs_2");
+            host.ctx().getAutoStartManager().saveState(other);
+        });
+
+        assertTrue(isRunning(conn, SCRIPT_NAME));
     }
 
     // ── A real close while a script is awaited ──────────────────────────────
