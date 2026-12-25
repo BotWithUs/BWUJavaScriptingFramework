@@ -16,10 +16,10 @@ import java.util.Optional;
  *
  * <p>There is one {@link StoreWait} per {@link Connection} object, so a reconnect under
  * the same pipe name starts afresh. It lasts until the connection leaves the host, to
- * remember what its user was told; its names go sooner, once each has started or
- * nothing is left that could bring it. A missing name cannot be matched to a pending
- * catalogue id, since only a delivered script says what it is called, so any pending
- * id keeps every missing name waiting.
+ * remember what its user was told; its names go sooner, once each has been started, by
+ * auto-start or by the user, or once nothing is left that could bring it. A missing
+ * name cannot be matched to a pending catalogue id, since only a delivered script says
+ * what it is called, so any pending id keeps every missing name waiting.
  *
  * <p>Thread-safe. No lock is held while scripts are loaded, started or reported.
  */
@@ -72,6 +72,11 @@ final class StoreWaits {
         find(conn).ifPresent(StoreWait::clear);
     }
 
+    /** {@code name} was started on {@code conn}, by auto-start or by anyone else, so it is no longer waited for. */
+    void scriptStarted(Connection conn, String name) {
+        find(conn).ifPresent(wait -> wait.drop(name));
+    }
+
     /** {@code conn} has left the host. */
     void forget(Connection conn) {
         Optional<StoreWait> removed;
@@ -114,24 +119,57 @@ final class StoreWaits {
         });
     }
 
-    /** Works on {@code wait} until nothing more is due, unless another thread already is. */
+    /**
+     * Works on {@code wait} until nothing more is due, unless another thread already is.
+     *
+     * <p>A round that throws does not cost a call that arrived meanwhile its own round.
+     * Each such call earns one, so a starter that always throws still ends here. The
+     * first failure is thrown once the claim is released.
+     */
     private void work(StoreWait wait, Connection conn, boolean isLookDue) {
         if (!wait.claim()) {
             return;
         }
+        RuntimeException failure = null;
         boolean isReleased = false;
         try {
             boolean isLook = isLookDue;
             while (!isReleased) {
-                boolean isSettled = round(wait, conn, isLook);
-                isReleased = isSettled && wait.releaseUnlessDue();
+                try {
+                    settleRound(wait, conn, isLook);
+                } catch (RuntimeException e) {
+                    failure = firstOf(failure, e);
+                }
+                isReleased = wait.releaseUnlessDue();
                 isLook = true;
             }
         } finally {
             if (!isReleased) {
+                // An Error: nothing more is tried here, but the wait must stay usable.
                 wait.abandonClaim();
             }
         }
+        if (failure != null) {
+            throw failure;
+        }
+    }
+
+    /** Goes round until no script arrived during the look; the look after the last arrival is final. */
+    private void settleRound(StoreWait wait, Connection conn, boolean isLook) {
+        boolean isSettled = round(wait, conn, isLook);
+        while (!isSettled) {
+            isSettled = round(wait, conn, true);
+        }
+    }
+
+    private static RuntimeException firstOf(RuntimeException first, RuntimeException next) {
+        if (first == null) {
+            return next;
+        }
+        if (first != next) {
+            first.addSuppressed(next);
+        }
+        return first;
     }
 
     /**

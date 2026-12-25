@@ -100,22 +100,38 @@ final class StoreWait {
         }
     }
 
-    /** Keeps only {@code stillWanted}, unless a later call has replaced the round's names. */
+    /** Stops wanting {@code name}, in any letter case, as script names are matched. */
+    void drop(String name) {
+        synchronized (lock) {
+            names = names.stream().filter(wanted -> !wanted.equalsIgnoreCase(name)).toList();
+        }
+    }
+
+    /**
+     * Keeps only {@code stillWanted}, unless a later call has replaced the round's names.
+     * It never adds one back: a name dropped during the round stays dropped.
+     */
     void narrow(Round round, List<String> stillWanted) {
         synchronized (lock) {
             if (generation == round.generation()) {
-                names = List.copyOf(stillWanted);
+                names = names.stream().filter(stillWanted::contains).toList();
             }
         }
     }
 
-    /** Those of {@code candidates} not yet told {@code notice}, now marked told; none for a stale round. */
+    /**
+     * Those of {@code candidates} still wanted and not yet told {@code notice}, now
+     * marked told; none for a stale round.
+     */
     List<String> tellOnce(Round round, Notice notice, List<String> candidates) {
         synchronized (lock) {
             if (generation != round.generation()) {
                 return List.of();
             }
-            return candidates.stream().filter(name -> told.add(new Told(notice, name))).toList();
+            return candidates.stream()
+                    .filter(names::contains)
+                    .filter(name -> told.add(new Told(notice, name)))
+                    .toList();
         }
     }
 

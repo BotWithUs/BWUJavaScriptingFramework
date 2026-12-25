@@ -688,6 +688,71 @@ class StoreInstallsStickTest {
         assertFalse(isRunning(conn, FISHER_NAME), "nobody asked for it");
     }
 
+    // ── A script the user started by hand ───────────────────────────────────
+
+    /**
+     * Everything is refused, then the user installs the woodcutter from the Store and
+     * starts it. The miner has still not arrived, so auto-start has not looked again.
+     */
+    private Connection withTheWoodcutterStartedByHand(Host restarted, FakeStore store, AutoStartManager autoStart) {
+        Connection conn = client(restarted, "BotWithUs_1");
+        when(conn.getAccountUuid()).thenReturn(ACCOUNT);
+        store.refused.addAll(List.of(ENTRY_ID, FISHER_ID, MINER_ID));
+        autoStart.onConnectionEstablished(conn, DISPLAY_NAME);
+        restarted.runQueuedRestores();
+        store.asked = ENTRY_ID;
+        install(restarted);
+        storeRunner(conn).start();
+        return conn;
+    }
+
+    /**
+     * The stopped script leaves the profile; the one that has not arrived stays. Fails
+     * while a name waits until auto-start itself finds it: the profile keeps both.
+     */
+    @Test
+    void aScriptStartedAndStoppedByHand_leavesTheProfile_andOneNotArrivedStays() {
+        FakeStore store = new FakeStore();
+        Host restarted = restartedWith(store);
+        ScriptProfileStore profiles = profilesOf(SCRIPT_NAME, MINER_NAME);
+        AutoStartManager autoStart = autoStartFor(restarted, profiles);
+        Connection conn = withTheWoodcutterStartedByHand(restarted, store, autoStart);
+
+        assertTrue(conn.getRuntime().stopScript(SCRIPT_NAME));
+
+        assertEquals(List.of(MINER_NAME), profiles.getAccountScripts(ACCOUNT));
+    }
+
+    /** As above through stop-all, which forgets its runners before it saves. */
+    @Test
+    void aScriptStartedByHand_thenStopAll_leavesTheProfile() {
+        FakeStore store = new FakeStore();
+        Host restarted = restartedWith(store);
+        ScriptProfileStore profiles = profilesOf(SCRIPT_NAME, MINER_NAME);
+        AutoStartManager autoStart = autoStartFor(restarted, profiles);
+        Connection conn = withTheWoodcutterStartedByHand(restarted, store, autoStart);
+
+        conn.getRuntime().stopAll();
+
+        assertEquals(List.of(MINER_NAME), profiles.getAccountScripts(ACCOUNT));
+    }
+
+    /** A later restore of something else must not restart what the user stopped. The old code did too. */
+    @Test
+    void aScriptStoppedByHand_isNotRestartedByALaterRestore() {
+        FakeStore store = new FakeStore();
+        Host restarted = restartedWith(store);
+        AutoStartManager autoStart = autoStartFor(restarted, SCRIPT_NAME, MINER_NAME);
+        Connection conn = withTheWoodcutterStartedByHand(restarted, store, autoStart);
+        assertTrue(conn.getRuntime().stopScript(SCRIPT_NAME));
+
+        store.refused.remove(MINER_ID);
+        restoreNow(restarted);
+
+        assertTrue(isRunning(conn, MINER_NAME), "the restore did look again");
+        assertFalse(isRunning(conn, SCRIPT_NAME));
+    }
+
     // ── A delivery while auto-start is looking ──────────────────────────────
 
     /** Runs {@code during} once, after auto-start read which scripts exist and before it uses the answer. */

@@ -188,6 +188,8 @@ public class AutoStartManager {
 
         // Wire state change callback to auto-save
         conn.getRuntime().setOnStateChange(() -> saveState(conn));
+        // However a script is started, it has arrived: from then on the user decides whether it runs.
+        conn.getRuntime().setOnScriptStarted(name -> storeWaits.scriptStarted(conn, name));
 
         if (!profileStore.isAutoStart(uuid)) {
             storeWaits.clear(conn);
@@ -256,6 +258,7 @@ public class AutoStartManager {
      * Saves the current running script state for a connection's account. A saved name
      * still waiting for the Store stays saved: it is not running only because it has
      * not arrived, and dropping it would make the next look find nothing to wait for.
+     * One that has been started here no longer waits, so stopping it drops it as usual.
      */
     public void saveState(Connection conn) {
         String uuid = conn.getAccountUuid();

@@ -65,6 +65,7 @@ public class ScriptRuntime {
     /** Written under {@link #registrationLock}; volatile for {@link #getAccountUuid}. */
     private volatile String accountUuid;
     private Runnable onStateChange;
+    private volatile Consumer<String> onScriptStarted = name -> { };
     private Function<String, ScriptContextPublisher> publisherFactory;
     private ScriptGate scriptGate;
     /** Written under {@link #registrationLock}. */
@@ -178,6 +179,23 @@ public class ScriptRuntime {
 
     public void setOnStateChange(Runnable callback) {
         this.onStateChange = callback;
+    }
+
+    /**
+     * Sets what is told a script's name each time it is started here, including by a
+     * caller that starts its runner directly, which {@link #setOnStateChange} does not
+     * report. Called on the starting thread before the script runs, so it must be quick.
+     */
+    public void setOnScriptStarted(Consumer<String> callback) {
+        this.onScriptStarted = Objects.requireNonNull(callback, "callback");
+    }
+
+    private void fireScriptStarted(String name) {
+        try {
+            onScriptStarted.accept(name);
+        } catch (RuntimeException e) {
+            log.error("Script start callback error for {}", name, e);
+        }
     }
 
     /**
@@ -376,6 +394,7 @@ public class ScriptRuntime {
                     (owner, run) -> gameUiLifecycle.opened().accept(owner, run),
                     (owner, run) -> gameUiLifecycle.released().accept(owner, run)));
             runner.setWatchdogArmer(this::ensureWatchdog);
+            runner.setStartHook(() -> fireScriptStarted(name));
             if (connectionName != null) {
                 runner.setConnectionName(connectionName);
             }
