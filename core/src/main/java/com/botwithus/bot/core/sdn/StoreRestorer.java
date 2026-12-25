@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executor;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
@@ -99,6 +100,18 @@ public final class StoreRestorer {
         }
     }
 
+    /** Told each time a restore settles, on the thread that settled it and with no lock held. */
+    @FunctionalInterface
+    public interface SettleListener {
+
+        /**
+         * A restore settled, or the last pending id was delivered some other way.
+         *
+         * @param isAnyRestored whether it brought any script back
+         */
+        void onSettled(boolean isAnyRestored);
+    }
+
     /**
      * How one restore went.
      *
@@ -115,12 +128,11 @@ public final class StoreRestorer {
     }
 
     private final Deps deps;
+    private final CopyOnWriteArrayList<SettleListener> settleListeners = new CopyOnWriteArrayList<>();
     private final Object lock = new Object();
     // Everything below is guarded by lock.
     private final Map<String, String> setAside = new HashMap<>();
     private final Map<String, Integer> refusalsInARow = new HashMap<>();
-    private final List<Runnable> settleWaiters = new ArrayList<>();
-    private final List<Runnable> restoreWaiters = new ArrayList<>();
     private boolean isRunning;
     private boolean hasAttempted;
     private Instant failedAt;
@@ -132,6 +144,8 @@ public final class StoreRestorer {
     private Instant lastAttemptAt;
     /** Whether any restore this run brought a script back, which shows the launcher can deliver. */
     private boolean hasRestoredAny;
+    /** Whether something was pending when last looked at, so its end without a restore is noticed once. */
+    private boolean wasPending;
 
     public StoreRestorer(Deps deps) {
         this.deps = deps;
@@ -175,28 +189,25 @@ public final class StoreRestorer {
     }
 
     /**
-     * Runs {@code then} once the awaited restore settles, however it went, and returns
-     * true; returns false without running it when none is awaited.
+     * Whether a script this PC installed could still arrive: an id is pending, or a
+     * restore is running and may not have handed over everything it was given yet.
      */
-    public boolean whenSettled(Runnable then) {
+    public boolean isMoreToCome() {
         synchronized (lock) {
-            if (!isAwaitedLocked()) {
-                return false;
+            if (isRunning) {
+                return true;
             }
-            settleWaiters.add(then);
-            return true;
         }
+        return !pending().isEmpty();
     }
 
     /**
-     * Runs {@code then} after the next restore that brings any script back, however
-     * many fail before it. This is how a script reported missing after a failed
-     * restore still starts when a later one delivers it.
+     * Tells {@code listener} each time a restore settles, for as long as this restorer
+     * lives. Adding the same listener again does nothing, so a caller can make sure it
+     * is listening without remembering whether it already is.
      */
-    public void whenRestored(Runnable then) {
-        synchronized (lock) {
-            restoreWaiters.add(then);
-        }
+    public void addSettleListener(SettleListener listener) {
+        settleListeners.addIfAbsent(listener);
     }
 
     /** Starts a restore if one is due; otherwise does nothing. Never blocks. The timer's trigger. */
@@ -214,7 +225,7 @@ public final class StoreRestorer {
     }
 
     private void request(boolean isNudge) {
-        if (pending().isEmpty()) {
+        if (!notePending()) {
             return;
         }
         if (!deps.deliveryEnabled().getAsBoolean()) {
@@ -234,6 +245,27 @@ public final class StoreRestorer {
         if (claim(isNudge)) {
             deps.executor().execute(() -> run(catalogue.get()));
         }
+    }
+
+    /**
+     * Whether anything is pending. When the last pending id has gone without a restore,
+     * as when the user installs it from the Store again, tells the listeners once, on
+     * the executor: they would otherwise go on waiting for a restore that never comes.
+     */
+    private boolean notePending() {
+        boolean isPending = !pending().isEmpty();
+        boolean hasJustEnded;
+        synchronized (lock) {
+            if (isRunning) {
+                return isPending;
+            }
+            hasJustEnded = wasPending && !isPending;
+            wasPending = isPending;
+        }
+        if (hasJustEnded) {
+            deps.executor().execute(() -> tellListeners(false));
+        }
+        return isPending;
     }
 
     // ── One restore ────────────────────────────────────────────────────────
@@ -473,14 +505,15 @@ public final class StoreRestorer {
      *                      after it updated itself
      */
     private void settleWithoutRunning(String reason, boolean isLinkFailure) {
-        List<Runnable> toRun;
+        Outcome outcome = Outcome.failed(reason, isLinkFailure);
+        boolean isPending = !pending().isEmpty();
         synchronized (lock) {
             if (isRunning || isWaitingAfterFailure()) {
                 return;
             }
-            toRun = settleLocked(Outcome.failed(reason, isLinkFailure));
+            settleLocked(outcome, isPending);
         }
-        finish(Outcome.failed(reason, isLinkFailure), toRun);
+        finish(outcome);
     }
 
     private static boolean isLauncherSilent(SdnCatalogueResult shown) {
@@ -494,15 +527,15 @@ public final class StoreRestorer {
     }
 
     private void settle(Outcome outcome) {
-        List<Runnable> toRun;
+        boolean isPending = !pending().isEmpty();
         synchronized (lock) {
-            toRun = settleLocked(outcome);
+            settleLocked(outcome, isPending);
         }
-        finish(outcome, toRun);
+        finish(outcome);
     }
 
-    /** The state change of a settle; returns the waiters to run once the lock is released. */
-    private List<Runnable> settleLocked(Outcome outcome) {
+    /** The state change of a settle; {@link #finish} follows it once the lock is released. */
+    private void settleLocked(Outcome outcome, boolean isPending) {
         isRunning = false;
         hasAttempted = true;
         lastFailure = outcome.failure().orElse(null);
@@ -511,18 +544,12 @@ public final class StoreRestorer {
         failuresInARow = isFailure ? failuresInARow + 1 : 0;
         isLinkFailure = outcome.isLinkFailure();
         isNudgeSpent = false;
-        List<Runnable> toRun = new ArrayList<>(settleWaiters);
-        settleWaiters.clear();
-        if (outcome.isAnyRestored()) {
-            toRun.addAll(restoreWaiters);
-            restoreWaiters.clear();
-        }
-        return toRun;
+        wasPending = isPending;
     }
 
-    private static void finish(Outcome outcome, List<Runnable> toRun) {
+    private void finish(Outcome outcome) {
         outcome.failure().ifPresent(reason -> log.warn("SDN: could not restore installed Store scripts: {}", reason));
-        toRun.forEach(StoreRestorer::runQuietly);
+        tellListeners(outcome.isAnyRestored());
     }
 
     /** Called with {@link #lock} held; {@link #pending} takes it again, which is re-entrant. */
@@ -573,11 +600,13 @@ public final class StoreRestorer {
         };
     }
 
-    private static void runQuietly(Runnable waiter) {
-        try {
-            waiter.run();
-        } catch (RuntimeException e) {
-            log.warn("SDN: a caller waiting on the Store restore threw", e);
+    private void tellListeners(boolean isAnyRestored) {
+        for (SettleListener listener : settleListeners) {
+            try {
+                listener.onSettled(isAnyRestored);
+            } catch (RuntimeException e) {
+                log.warn("SDN: a listener on the Store restore threw", e);
+            }
         }
     }
 }

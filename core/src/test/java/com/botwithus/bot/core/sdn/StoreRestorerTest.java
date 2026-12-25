@@ -239,17 +239,73 @@ class StoreRestorerTest {
     }
 
     @Test
-    void waiters_runWhenTheRestoreSettles_andAreRefusedOnceNothingIsAwaited() throws IOException {
-        StoreRestorer restorer = restorer(ledgerWith(ID), List.of(entry(ID)), this::refuse);
-        AtomicBoolean ran = new AtomicBoolean();
+    void aSettleListener_isToldOfEveryRestore_andWhetherItDelivered() throws IOException {
+        AtomicInteger calls = new AtomicInteger();
+        StoreRestorer restorer = restorer(ledgerWith(ID), List.of(entry(ID)),
+                entries -> calls.getAndIncrement() == 0 ? refuse(entries) : deliverEach(entries));
+        List<Boolean> told = new ArrayList<>();
+        StoreRestorer.SettleListener listener = told::add;
+        restorer.addSettleListener(listener);
+        restorer.addSettleListener(listener);
 
-        assertTrue(restorer.whenSettled(() -> ran.set(true)), "nothing tried yet, so a restore is still to come");
         restorer.request();
-        assertFalse(ran.get());
+        assertEquals(List.of(), told, "nothing has settled yet");
+        runQueued();
+        assertEquals(List.of(false), told, "a failed restore, told once though added twice");
+        assertFalse(restorer.isAwaited(), "after a failure nothing is awaited; the caller reports");
+        assertTrue(restorer.isMoreToCome(), "but a later restore may still deliver it");
+        now.set(now.get().plus(StoreRestorer.RETRY_AFTER));
+        restorer.request();
         runQueued();
 
-        assertTrue(ran.get());
-        assertFalse(restorer.whenSettled(() -> { }), "after a failure nothing is awaited; the caller reports");
+        assertEquals(List.of(false, true), told);
+        assertFalse(restorer.isMoreToCome());
+    }
+
+    /** Fails if a listener is told only of failures and deliveries: a set-aside id is neither. */
+    @Test
+    void aRestoreThatOnlySetsAside_tellsTheListener() throws IOException {
+        StoreRestorer restorer = restorer(ledgerWith(ID), List.of(entry(OTHER_ID)), this::deliverEach);
+        List<Boolean> told = new ArrayList<>();
+        restorer.addSettleListener(told::add);
+
+        restorer.request();
+        runQueued();
+
+        assertEquals(List.of(false), told);
+        assertFalse(restorer.isMoreToCome());
+    }
+
+    /** The user installs the pending script from the Store: no restore will settle, so the listener is told, once. */
+    @Test
+    void theLastPendingIdDeliveredAnotherWay_tellsTheListenerOnce() throws IOException {
+        StoreRestorer restorer = restorer(ledgerWith(ID), List.of(entry(ID)), this::refuse);
+        restorer.request();
+        runQueued();
+        List<Boolean> told = new ArrayList<>();
+        restorer.addSettleListener(told::add);
+
+        deliverEach(List.of(entry(ID)));
+        restorer.request();
+        restorer.request();
+        runQueued();
+
+        assertEquals(List.of(false), told);
+    }
+
+    @Test
+    void aListenerThatThrows_doesNotSilenceTheNext() throws IOException {
+        StoreRestorer restorer = restorer(ledgerWith(ID), List.of(entry(ID)), this::deliverEach);
+        List<Boolean> told = new ArrayList<>();
+        restorer.addSettleListener(ignored -> {
+            throw new IllegalStateException("broken listener");
+        });
+        restorer.addSettleListener(told::add);
+
+        restorer.request();
+        runQueued();
+
+        assertEquals(List.of(true), told);
     }
 
     @Test
@@ -408,7 +464,7 @@ class StoreRestorerTest {
             throw new NoClassDefFoundError("com/example/Missing");
         });
         AtomicBoolean settled = new AtomicBoolean();
-        restorer.whenSettled(() -> settled.set(true));
+        restorer.addSettleListener(ignored -> settled.set(true));
 
         restorer.request();
         runQueued();
@@ -416,25 +472,6 @@ class StoreRestorerTest {
         assertTrue(settled.get());
         assertFalse(restorer.isAwaited());
         assertTrue(restorer.lastFailure().orElseThrow().contains("com/example/Missing"));
-    }
-
-    /** S1: a caller told the restore failed is still called back when a later one delivers. */
-    @Test
-    void whenRestored_waitsThroughFailures_andRunsOnTheFirstRestoreThatDelivers() throws IOException {
-        AtomicInteger calls = new AtomicInteger();
-        StoreRestorer restorer = restorer(ledgerWith(ID), List.of(entry(ID)),
-                entries -> calls.getAndIncrement() == 0 ? refuse(entries) : deliverEach(entries));
-        AtomicBoolean restoredCalled = new AtomicBoolean();
-        restorer.whenRestored(() -> restoredCalled.set(true));
-
-        restorer.request();
-        runQueued();
-        assertFalse(restoredCalled.get(), "a failed restore does not call it");
-        now.set(now.get().plus(StoreRestorer.RETRY_AFTER));
-        restorer.request();
-        runQueued();
-
-        assertTrue(restoredCalled.get());
     }
 
     /** S2: an id whose script stalled is set aside with its own message, and the others are still restored. */
