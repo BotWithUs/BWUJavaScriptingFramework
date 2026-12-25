@@ -543,11 +543,11 @@ class StoreInstallsStickTest {
     }
 
     /**
-     * A save keeps a name that still waits, and the close ends the wait at once, with
-     * no restore in between. Fails before the fix at the first assertion.
+     * A save keeps a name that still waits. The close ends the wait at once, with no
+     * restore in between, and the profile keeps the name for the next connection.
      */
     @Test
-    void aSave_keepsAWaitingName_untilItsConnectionCloses() {
+    void aSave_keepsAWaitingName_andSoDoesTheClose() {
         install(host());
         Host restarted = host(StoreInstallsStickTest::oneJar, true);
         ScriptProfileStore profiles = profilesOf(SCRIPT_NAME);
@@ -561,7 +561,9 @@ class StoreInstallsStickTest {
 
         restarted.ctx().handleConnectionError("BotWithUs_1");
         autoStart.saveState(conn);
-        assertEquals(List.of(), profiles.getAccountScripts(ACCOUNT), "the wait ended with the connection");
+        assertEquals(List.of(SCRIPT_NAME), profiles.getAccountScripts(ACCOUNT));
+        restarted.runQueuedRestores();
+        assertFalse(isRunning(conn, SCRIPT_NAME), "the wait ended with the connection");
     }
 
     /**
@@ -841,6 +843,58 @@ class StoreInstallsStickTest {
 
         assertTrue(isRunning(conn, SCRIPT_NAME));
         assertEquals(1, linesAbout(SCRIPT_NAME).size(), output());
+    }
+
+    // ── A real close while a script is awaited ──────────────────────────────
+
+    /** As {@link #client}, but a real {@link Connection}, whose close stops the real runtime. */
+    private Connection closableClient(Host host, String name) {
+        ScriptRuntime runtime = TestContexts.runtime(name);
+        runtimes.add(runtime);
+        Connection conn = new FakeAgent().connection(name, runtime);
+        conn.setAccountInfo(Map.of("account_uuid", ACCOUNT, "display_name", DISPLAY_NAME));
+        assertTrue(host.ctx().registerConnection(conn));
+        return conn;
+    }
+
+    /** Fails before the fix: the close empties the profile, so the new connection wants nothing. */
+    @Test
+    @Timeout(START_TIMEOUT_SECONDS)
+    void aConnectionLostWhileWaiting_theNextOneStartsWhatRanAndWhatWasAwaited() {
+        install(host());
+        Host restarted = host(StoreInstallsStickTest::oneJar, true);
+        doAnswer(ignored -> List.of(new LocalCook())).when(restarted.ctx()).loadScripts();
+        ScriptProfileStore profiles = profilesOf(LOCAL_NAME, SCRIPT_NAME);
+        AutoStartManager autoStart = autoStartFor(restarted, profiles);
+        Connection lost = closableClient(restarted, "BotWithUs_1");
+        autoStart.onConnectionEstablished(lost, DISPLAY_NAME);
+        assertTrue(isRunning(lost, LOCAL_NAME));
+
+        restarted.ctx().handleConnectionError("BotWithUs_1");
+        assertEquals(List.of(LOCAL_NAME, SCRIPT_NAME), profiles.getAccountScripts(ACCOUNT));
+        Connection fresh = closableClient(restarted, "BotWithUs_1");
+        autoStart.onConnectionEstablished(fresh, DISPLAY_NAME);
+        assertTrue(isRunning(fresh, LOCAL_NAME));
+        restarted.runQueuedRestores();
+
+        assertTrue(isRunning(fresh, SCRIPT_NAME));
+        assertFalse(isRunning(lost, SCRIPT_NAME));
+    }
+
+    /** Fails before the fix: the name is saved, then erased by the close. */
+    @Test
+    void aShutdownWhileOnlyWaiting_keepsTheAwaitedName() {
+        install(host());
+        Host restarted = host(StoreInstallsStickTest::oneJar, true);
+        ScriptProfileStore profiles = profilesOf(SCRIPT_NAME);
+        AutoStartManager autoStart = autoStartFor(restarted, profiles);
+        autoStart.onConnectionEstablished(closableClient(restarted, "BotWithUs_1"), DISPLAY_NAME);
+
+        autoStart.saveAllState();
+        restarted.ctx().disconnectAll();
+
+        assertEquals(List.of(), restarted.ctx().getConnections());
+        assertEquals(List.of(SCRIPT_NAME), profiles.getAccountScripts(ACCOUNT));
     }
 
     private AutoStartManager autoStartFor(Host host) {

@@ -1143,6 +1143,13 @@ public class CliContext {
         }
     }
 
+    /** Saves what auto-start should start next time, before {@code conn} is closed on purpose. */
+    private void saveAutoStart(Connection conn) {
+        if (autoStartManager != null) {
+            autoStartManager.saveBeforeClosing(conn);
+        }
+    }
+
     private void publishClosed(String name, CloseCause cause) {
         Instant at = clock.instant();
         clientKeys.publish(name, client -> new ClientClosed(client, cause, at));
@@ -1168,10 +1175,7 @@ public class CliContext {
             out().println("Connection '" + target + "' has running scripts. Use 'disconnect --force' to stop them and disconnect.");
             return;
         }
-        // Save auto-start state before disconnecting
-        if (autoStartManager != null && conn.getAccountName() != null) {
-            autoStartManager.saveState(conn);
-        }
+        saveAutoStart(conn);
         if (target.equals(mountedConnectionName)) {
             unmount();
             out().println("Auto-unmounted — mounted connection was disconnected.");
@@ -1199,6 +1203,8 @@ public class CliContext {
             streamManager.stopAll(connections::get);
         }
         for (Connection conn : connections.values()) {
+            // Also when it is skipped below: the host may be about to exit.
+            saveAutoStart(conn);
             if (conn.hasRunningScripts() && !force) {
                 out().println("Skipping '" + conn.getName() + "' — has running scripts. Use --force to override.");
                 continue;

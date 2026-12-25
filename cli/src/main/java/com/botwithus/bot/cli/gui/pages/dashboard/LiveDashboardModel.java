@@ -523,7 +523,7 @@ public final class LiveDashboardModel implements DashboardModel {
 
         @Override
         public void stop(RunnerRef ref) {
-            runner(ref).ifPresent(ScriptRunner::stop);
+            connectionOf(ref).ifPresent(conn -> conn.getRuntime().stopScript(ref.script()));
         }
 
         @Override

@@ -45,6 +45,12 @@ public class AutoStartManager {
     private final Duration initialScanDelay;
     private final StoreWaits storeWaits;
     private final AtomicBoolean lobbyStubWarned = new AtomicBoolean(false);
+    /**
+     * Held while an account's saved list is read to start scripts or written to follow
+     * them, so a save under way when its connection leaves the host lands before the
+     * account's next connection reads the list.
+     */
+    private final Object savedListLock = new Object();
     private final Object scanLock = new Object();
     // Guarded by scanLock.
     private Subscription autoConnectSubscription;
@@ -187,17 +193,25 @@ public class AutoStartManager {
         }
 
         // Wire state change callback to auto-save
-        conn.getRuntime().setOnStateChange(() -> saveState(conn));
+        conn.getRuntime().setOnStateChange(() -> onScriptsChanged(conn));
         // However a script is started, it has arrived: from then on the user decides whether it runs.
-        conn.getRuntime().setOnScriptStarted(name -> storeWaits.scriptStarted(conn, name));
+        conn.getRuntime().setOnScriptStarted(name -> {
+            storeWaits.scriptStarted(conn, name);
+            addStarted(conn, name);
+        });
 
-        if (!profileStore.isAutoStart(uuid)) {
+        boolean isAutoStart;
+        List<String> scriptNames;
+        synchronized (savedListLock) {
+            isAutoStart = profileStore.isAutoStart(uuid);
+            scriptNames = profileStore.getAccountScripts(uuid);
+        }
+        if (!isAutoStart) {
             storeWaits.clear(conn);
             out().println("[AutoStart] Auto-start disabled for " + displayName + ".");
             return;
         }
 
-        List<String> scriptNames = profileStore.getAccountScripts(uuid);
         if (scriptNames.isEmpty()) {
             storeWaits.clear(conn);
             out().println("[AutoStart] No scripts configured for " + displayName + ".");
@@ -255,22 +269,99 @@ public class AutoStartManager {
     }
 
     /**
-     * Saves the current running script state for a connection's account. A saved name
-     * still waiting for the Store stays saved: it is not running only because it has
-     * not arrived, and dropping it would make the next look find nothing to wait for.
-     * One that has been started here no longer waits, so stopping it drops it as usual.
+     * Saves the current running script state for a connection's account, because the
+     * user asked for it. A saved name still waiting for the Store stays saved: it is not
+     * running only because it has not arrived, and dropping it would make the next look
+     * find nothing to wait for. One that has been started here no longer waits, so
+     * stopping it drops it as usual. A connection that has left the host saves nothing.
      */
     public void saveState(Connection conn) {
+        synchronized (savedListLock) {
+            if (isOnHost(conn)) {
+                write(conn, runningOn(conn));
+            }
+        }
+    }
+
+    /**
+     * The scripts on {@code conn} started or stopped: its account's list follows them,
+     * while the client is there. Scripts also end because their pipe broke or their
+     * connection was closed, and the list must outlive both: it is what the account's
+     * next connection starts.
+     */
+    public void onScriptsChanged(Connection conn) {
+        synchronized (savedListLock) {
+            List<String> running = runningOn(conn);
+            // Asked after reading: a pipe is closed before any script sees it fail, so if
+            // it is still open none of them had ended for want of it.
+            if (isFollowed(conn)) {
+                write(conn, running);
+            }
+        }
+    }
+
+    /**
+     * Saves what runs on {@code conn} before it is closed on purpose; the close itself
+     * saves nothing. Does nothing for a client with no name yet, since auto-start has not
+     * had its turn there, for one whose pipe is down, or while a newer live connection
+     * has the same account, whose list it then is.
+     */
+    void saveBeforeClosing(Connection conn) {
+        if (conn.getAccountName() != null && !hasNewerConnection(conn)) {
+            onScriptsChanged(conn);
+        }
+    }
+
+    /**
+     * Adds a script that was just started to the account's list. A runner started
+     * directly reports no state change, so without this the list would miss the script
+     * until something else saved. Adds only: auto-start itself is often the one starting,
+     * with listed names still to come.
+     */
+    private void addStarted(Connection conn, String name) {
         String uuid = conn.getAccountUuid();
         if (uuid == null || uuid.isBlank()) {
             return;
         }
+        synchronized (savedListLock) {
+            List<String> saved = profileStore.getAccountScripts(uuid);
+            if (isFollowed(conn) && saved.stream().noneMatch(name::equalsIgnoreCase)) {
+                profileStore.setAccountScripts(uuid, Stream.concat(saved.stream(), Stream.of(name)).toList());
+            }
+        }
+    }
 
-        List<String> runningScripts = conn.getRuntime().getRunners().stream()
+    private boolean isFollowed(Connection conn) {
+        return isOnHost(conn) && conn.isAlive();
+    }
+
+    /** Every connection leaves the host's table before it is closed. */
+    private boolean isOnHost(Connection conn) {
+        return ctx.getConnections().contains(conn);
+    }
+
+    /** Whether a live connection that joined the host after {@code conn} has the same account. */
+    private boolean hasNewerConnection(Connection conn) {
+        String uuid = conn.getAccountUuid();
+        List<Connection> oldestFirst = ctx.getConnections();
+        return uuid != null && oldestFirst.stream()
+                .skip(oldestFirst.indexOf(conn) + 1L)
+                .anyMatch(newer -> uuid.equals(newer.getAccountUuid()) && newer.isAlive());
+    }
+
+    private static List<String> runningOn(Connection conn) {
+        return conn.getRuntime().getRunners().stream()
                 .filter(ScriptRunner::isRunning)
                 .map(ScriptRunner::getScriptName)
                 .toList();
+    }
 
+    /** Caller holds {@link #savedListLock}. */
+    private void write(Connection conn, List<String> runningScripts) {
+        String uuid = conn.getAccountUuid();
+        if (uuid == null || uuid.isBlank()) {
+            return;
+        }
         profileStore.setAccountScripts(uuid, withAwaited(conn, uuid, runningScripts));
         String displayName = conn.getAccountName();
         if (displayName != null && !displayName.isBlank()) {
@@ -290,15 +381,9 @@ public class AutoStartManager {
         return Stream.concat(running.stream(), kept).toList();
     }
 
-    /**
-     * Saves state for all active connections.
-     */
+    /** Saves every live connection whose client is known, as if each were about to be closed. */
     public void saveAllState() {
-        for (Connection conn : ctx.getConnections()) {
-            if (conn.isAlive()) {
-                saveState(conn);
-            }
-        }
+        ctx.getConnections().forEach(this::saveBeforeClosing);
     }
 
     /**
