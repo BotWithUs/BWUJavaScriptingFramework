@@ -14,6 +14,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.InOrder;
 
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
@@ -22,6 +24,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.Mockito.inOrder;
@@ -30,7 +33,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-/** The free-to-play routing setting is off by default and reaches every client, now and later. */
+/** The free-to-play routing setting is on by default and reaches every client, now and later. */
 class FreeToPlayRoutingSwitchTest {
 
     private static final Duration DELIVERY = Duration.ofSeconds(5);
@@ -47,12 +50,24 @@ class FreeToPlayRoutingSwitchTest {
     }
 
     @Test
-    void theSetting_isOffByDefault() {
-        assertEquals(FreeToPlayRouting.OFF, HostSettings.open(home).get(SettingKeys.WALK_FREE_TO_PLAY));
+    void theSetting_isOnByDefault() {
+        assertEquals(FreeToPlayRouting.RESTRICT_WHEN_FREE_TO_PLAY,
+                HostSettings.open(home).get(SettingKeys.WALK_FREE_TO_PLAY));
     }
 
     @Test
-    void byDefault_noClientIsEverTurnedOn() {
+    void byDefault_everyClientIsTurnedOn() {
+        GameAPIImpl api = connect("BotWithUs_1");
+
+        new FreeToPlayRoutingSwitch(HostSettings.open(home)).bind(context());
+
+        verify(api).setRestrictFreeToPlay(true);
+        verify(api, never()).setRestrictFreeToPlay(false);
+    }
+
+    @Test
+    void aSavedOff_staysOff() throws IOException {
+        Files.writeString(home.resolve(HostSettings.FILE_NAME), "walking.freeToPlay=OFF\n");
         GameAPIImpl api = connect("BotWithUs_1");
 
         new FreeToPlayRoutingSwitch(HostSettings.open(home)).bind(context());
@@ -62,31 +77,41 @@ class FreeToPlayRoutingSwitchTest {
     }
 
     @Test
+    void savingAnotherSetting_doesNotWriteThisOne() throws IOException {
+        try (HostSettings settings = HostSettings.open(home)) {
+            settings.set(SettingKeys.DRAW_WALKER_PATH, Boolean.TRUE);
+        }
+
+        assertFalse(Files.readString(home.resolve(HostSettings.FILE_NAME))
+                .contains(SettingKeys.WALK_FREE_TO_PLAY.name()));
+    }
+
+    @Test
     void bind_appliesTheCurrentValue_thenFollowsEveryChange() {
         HostSettings settings = HostSettings.open(home);
         GameAPIImpl api = connect("BotWithUs_1");
 
         new FreeToPlayRoutingSwitch(settings).bind(context());
-        settings.set(SettingKeys.WALK_FREE_TO_PLAY, FreeToPlayRouting.RESTRICT_WHEN_FREE_TO_PLAY);
         settings.set(SettingKeys.WALK_FREE_TO_PLAY, FreeToPlayRouting.OFF);
+        settings.set(SettingKeys.WALK_FREE_TO_PLAY, FreeToPlayRouting.RESTRICT_WHEN_FREE_TO_PLAY);
 
         InOrder order = inOrder(api);
-        order.verify(api).setRestrictFreeToPlay(false);
         order.verify(api).setRestrictFreeToPlay(true);
         order.verify(api).setRestrictFreeToPlay(false);
+        order.verify(api).setRestrictFreeToPlay(true);
     }
 
     @Test
     void aClientOpenedLater_getsTheCurrentValue() {
         HostSettings settings = HostSettings.open(home);
-        settings.set(SettingKeys.WALK_FREE_TO_PLAY, FreeToPlayRouting.RESTRICT_WHEN_FREE_TO_PLAY);
+        settings.set(SettingKeys.WALK_FREE_TO_PLAY, FreeToPlayRouting.OFF);
         new FreeToPlayRoutingSwitch(settings).bind(context());
 
         GameAPIImpl later = connect("BotWithUs_2");
         bus.publish(new HostEvent.ClientOpened(new ClientRef("BotWithUs_2"), Instant.now()));
 
         assertTrue(bus.flush(DELIVERY));
-        verify(later).setRestrictFreeToPlay(true);
+        verify(later).setRestrictFreeToPlay(false);
     }
 
     @Test

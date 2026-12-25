@@ -47,6 +47,8 @@ public enum NoWorldFrame {
     private static final int NO_INDEX = -1;
     private static final int STALE_INDEX = 7;
     private static final int STALE_SKILL = 6;
+    private static final int CONSTITUTION = 3;
+    private static final int NEW_ACCOUNT_XP = 1154;
     private static final short ORIENTATION_UNKNOWN = (short) 0xFFFF;
 
     private final Consumer<MemorySegment> shape;
@@ -63,8 +65,8 @@ public enum NoWorldFrame {
     }
 
     /**
-     * A valid in-world frame at own index 0, the index that must still count as a player, with one
-     * NPC and one projectile aimed at {@code projectileTarget}.
+     * A valid in-world frame at own index 0, the index that must still count as a player, with the
+     * stats of a new account, one NPC and one projectile aimed at {@code projectileTarget}.
      */
     public static GameSnapshot inWorldAtIndexZero(int projectileTarget) {
         MemorySegment seg = allocate();
@@ -76,6 +78,7 @@ public enum NoWorldFrame {
         seg.set(ValueLayout.JAVA_BYTE, selfField(Layout.LP_SERVERPLANE_OFFSET), (byte) PLANE);
         seg.set(ValueLayout.JAVA_INT, selfField(Layout.LP_RUNENERGY_OFFSET), RUN_ENERGY);
         seg.set(ValueLayout.JAVA_INT, selfField(Layout.LP_RUNWEIGHT_OFFSET), RUN_WEIGHT);
+        writeStats(seg);
         seg.set(ValueLayout.JAVA_INT, Layout.SNAP_NPCCOUNT_OFFSET, 1);
         seg.set(ValueLayout.JAVA_SHORT, Layout.SNAP_NPCS_OFFSET + Layout.NPC_TILEX_OFFSET, (short) NPC_TILE_X);
         seg.set(ValueLayout.JAVA_SHORT, Layout.SNAP_NPCS_OFFSET + Layout.NPC_TILEY_OFFSET, (short) NPC_TILE_Y);
@@ -83,6 +86,13 @@ public enum NoWorldFrame {
         seg.set(ValueLayout.JAVA_SHORT, Layout.SNAP_PROJECTILES_OFFSET + Layout.PROJECTILE_TARGETINDEX_OFFSET,
                 (short) projectileTarget);
         return read(seg);
+    }
+
+    private static void writeStats(MemorySegment seg) {
+        seg.set(ValueLayout.JAVA_INT, selfField(Layout.LP_SKILLCOUNT_OFFSET), 1);
+        seg.set(ValueLayout.JAVA_INT, selfField(Layout.LP_SKILLS_OFFSET + Layout.SKILL_TYPEID_OFFSET), CONSTITUTION);
+        seg.set(ValueLayout.JAVA_INT, selfField(Layout.LP_SKILLS_OFFSET + Layout.SKILL_EXPERIENCE_OFFSET),
+                NEW_ACCOUNT_XP);
     }
 
     private static void writeZeroSelf(MemorySegment seg, int gameState) {
