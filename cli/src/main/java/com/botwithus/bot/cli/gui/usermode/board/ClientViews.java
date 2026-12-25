@@ -83,9 +83,11 @@ final class ClientViews {
 
     /**
      * The rows a card lists. A connected client lists its runners. A client that
-     * is not answering or has closed lists what it was running, or failing that
-     * what it will resume, all as waiting. A resuming client lists its runners
-     * and, when it resumes on its own, the scripts still to start.
+     * is not answering lists its runners, or failing that what it will resume; one
+     * that has closed lists what it will resume, or failing that its runners. Both
+     * show them as waiting, except a stopped script, which stays stopped. A resuming
+     * client lists its runners and, when it resumes on its own, the scripts still to
+     * start.
      */
     static List<ScriptRow> rowsOf(ClientLifecycle lifecycle, Facts facts) {
         List<ScriptRow> runners = facts.runnerRows();
@@ -101,7 +103,16 @@ final class ClientViews {
     }
 
     private static List<ScriptRow> waiting(List<ScriptRow> rows) {
-        return rows.stream().map(row -> row.withState(new ScriptState.Waiting())).toList();
+        return rows.stream().map(ClientViews::waiting).toList();
+    }
+
+    /** {@code row} as waiting for its client, unless its script is stopped: that one waits for nothing. */
+    private static ScriptRow waiting(ScriptRow row) {
+        return switch (row.state()) {
+            case ScriptState.Stopped _ -> row;
+            case ScriptState.Running _, ScriptState.Stalled _, ScriptState.Crashed _, ScriptState.CutOff _,
+                 ScriptState.Waiting _ -> row.withState(new ScriptState.Waiting());
+        };
     }
 
     /** {@code runners}, then each remembered script none of them is. */
