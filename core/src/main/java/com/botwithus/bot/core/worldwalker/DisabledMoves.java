@@ -73,18 +73,29 @@ public record DisabledMoves(int mask) {
      * The free-to-play part of the mask for a walk starting now.
      *
      * <p>Restricts only when the host setting is on <em>and</em> the snapshot says
-     * the account is not a member. With no local player to read, the membership is
-     * unknown and the walk is planned unrestricted, which is what it was before the
-     * setting existed; a walk cannot start without a position anyway.</p>
+     * the account is not a member. With no local player, or one whose login data has
+     * not arrived ({@link #hasLoginData}), the membership is unknown and the walk is
+     * planned unrestricted, which is what it was before the setting existed: a member
+     * must never be restricted by a value that is late.</p>
      *
      * @param isRestrictionOn the host's free-to-play routing setting
      * @param self            the local player at walk start, or {@code null}
      */
     public static DisabledMoves forWalk(boolean isRestrictionOn, LocalPlayer self) {
-        if (!isRestrictionOn || self == null || self.isMember()) {
+        if (!isRestrictionOn || self == null || self.isMember() || !hasLoginData(self)) {
             return NONE;
         }
         return FREE_TO_PLAY;
+    }
+
+    /**
+     * Whether {@code self} carries what the server sends after a login: a tile, and
+     * experience in some skill, which every account has. Before that, "not a member"
+     * may only mean "not known yet".
+     */
+    private static boolean hasLoginData(LocalPlayer self) {
+        return self.tileX() >= 0 && self.tileY() >= 0 && self.plane() >= 0
+                && self.skills().stream().anyMatch(skill -> skill.experience() > 0);
     }
 
     /**

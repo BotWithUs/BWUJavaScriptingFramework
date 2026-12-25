@@ -3,6 +3,7 @@ package com.botwithus.bot.core.impl;
 import com.botwithus.bot.api.model.WorldPathConfig;
 import com.botwithus.bot.api.snapshot.GameSnapshot;
 import com.botwithus.bot.api.snapshot.LocalPlayer;
+import com.botwithus.bot.api.snapshot.Skill;
 import com.botwithus.bot.core.rpc.RpcClient;
 import com.botwithus.bot.core.worldwalker.DisabledMoves;
 import org.junit.jupiter.api.Test;
@@ -15,17 +16,20 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * The mask a connection hands the walker: off until the host turns the setting
- * on, and then only for an account the snapshot reads as not a member; plus one
+ * The mask a connection hands the walker: off until the host applies its setting,
+ * and then only for an account the snapshot reads as not a member; plus one
  * movement-category bit per {@code allow*} flag the walk's config turns off.
  */
 class WalkMovesTest {
+
+    /** Constitution as a new account has it: the stats of this player have arrived. */
+    private static final Skill CONSTITUTION = new Skill(3, 1154, 10, 10);
 
     private final AtomicReference<GameSnapshot> snapshot = new AtomicReference<>();
     private final GameAPIImpl api = new GameAPIImpl(mock(RpcClient.class), null, snapshot::get);
 
     @Test
-    void byDefault_noWalkIsRestricted() {
+    void beforeTheHostAppliesItsSetting_noWalkIsRestricted() {
         snapshot.set(snapshotOf(self(false)));
 
         assertEquals(DisabledMoves.NONE, api.walkMoves());
@@ -98,6 +102,6 @@ class WalkMovesTest {
 
     private static LocalPlayer self(boolean isMember) {
         return new LocalPlayer(0, 0, 3222, 3218, 0, 0, -1, -1, 0, -1, 0, isMember, -1,
-                LocalPlayer.HEALTH_UNKNOWN, LocalPlayer.HEALTH_UNKNOWN, List.of());
+                LocalPlayer.HEALTH_UNKNOWN, LocalPlayer.HEALTH_UNKNOWN, List.of(CONSTITUTION));
     }
 }
