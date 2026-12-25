@@ -67,12 +67,21 @@ class VirtualThreadSchedulerTest {
         assertTrue(ran.await(WAIT_MS, TimeUnit.MILLISECONDS));
     }
 
+    /**
+     * The task waits on a clock that stands still until after {@code cancel()}, so a
+     * test thread that loses the CPU between the two calls cannot let the moment pass.
+     */
     @Test
     void cancel_beforeTheMoment_stopsTheTask() throws InterruptedException {
         AtomicBoolean ran = new AtomicBoolean();
         CountDownLatch control = new CountDownLatch(1);
 
-        scheduler.schedule(clock.instant().plus(DELAY), () -> ran.set(true)).cancel();
+        ManualClock heldClock = new ManualClock(clock.instant());
+        VirtualThreadScheduler held = new VirtualThreadScheduler(heldClock);
+
+        held.schedule(heldClock.instant().plus(DELAY), () -> ran.set(true)).cancel();
+        heldClock.advance(DELAY);
+        // Fires well after a task that was not cancelled would have seen the moment.
         scheduler.schedule(clock.instant().plus(DELAY.multipliedBy(2)), control::countDown);
 
         assertTrue(control.await(WAIT_MS, TimeUnit.MILLISECONDS));

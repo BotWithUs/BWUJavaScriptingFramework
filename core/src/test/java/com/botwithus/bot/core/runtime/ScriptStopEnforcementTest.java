@@ -19,8 +19,10 @@ import com.botwithus.bot.core.voice.StoredConsent;
 import com.botwithus.bot.core.voice.VoiceConsent;
 import com.botwithus.bot.core.voice.VoiceConsentStore;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -54,6 +56,27 @@ class ScriptStopEnforcementTest {
     private static final String ISC_CHANNEL = "test.isc.teardown";
 
     /**
+     * Script threads run below normal priority, so on a PC whose cores are all busy
+     * they get a turn only every few seconds. A script that takes longer is stuck, or the
+     * PC is busier than any this was measured on.
+     */
+    private static final long SCRIPT_WAIT_MS = 120_000;
+
+    /**
+     * Loads the classes a script run needs at normal priority, which can take minutes on
+     * a starved script thread. Proves nothing by itself: every test starts its own.
+     * Timed, because this script never ends by itself if {@code run()} starts looping.
+     */
+    @BeforeAll
+    @Timeout(120)
+    static void loadRunnerClasses() {
+        ScriptRuntime runtime = new ScriptRuntime(new ScriptContextImpl(
+                mock(GameAPI.class), new EventBusImpl(), new MessageBusImpl())
+                .withVoiceInput(countingListens(new AtomicInteger())));
+        runtime.registerScript(listenOnStart(new CountDownLatch(1))).run();
+    }
+
+    /**
      * A script that ignores both the running flag and interruption — the exact
      * shape the watchdog exists for.
      *
@@ -85,7 +108,7 @@ class ScriptStopEnforcementTest {
         @Override public void onStop() {}
 
         void awaitInLoop() throws InterruptedException {
-            assertTrue(inLoop.await(5, TimeUnit.SECONDS), "script never entered onLoop()");
+            assertTrue(inLoop.await(SCRIPT_WAIT_MS, TimeUnit.MILLISECONDS), "script never entered onLoop()");
         }
 
         void release() {
@@ -139,8 +162,11 @@ class ScriptStopEnforcementTest {
             Spinner spinner = newSpinner();
             ScriptRunner runner = new ScriptRunner(spinner, mockContext());
             runner.start();
-            spinner.awaitInLoop();
             runners.add(runner);
+        }
+        // Waited for only once all are started, so on a busy PC the waits overlap.
+        for (Spinner spinner : spinners) {
+            spinner.awaitInLoop();
         }
 
         CountDownLatch ranAnyway = new CountDownLatch(1);
@@ -154,7 +180,7 @@ class ScriptStopEnforcementTest {
         releaseSpinners();
         for (ScriptRunner runner : runners) {
             runner.stop();
-            assertTrue(runner.awaitStop(5000), "released spinner should drain");
+            assertTrue(runner.awaitStop(SCRIPT_WAIT_MS), "released spinner should drain");
         }
     }
 
@@ -262,7 +288,7 @@ class ScriptStopEnforcementTest {
         });
         runner.start();
         runner.stop();
-        assertTrue(runner.awaitStop(2000));
+        assertTrue(runner.awaitStop(SCRIPT_WAIT_MS));
         assertTrue(runner.isStopRequested());
 
         runner.start();
@@ -272,7 +298,7 @@ class ScriptStopEnforcementTest {
         assertEquals(Liveness.LIVE, runner.liveness(),
                 "a healthy restarted script must not be quarantined");
         runner.stop();
-        assertTrue(runner.awaitStop(2000));
+        assertTrue(runner.awaitStop(SCRIPT_WAIT_MS));
     }
 
     @Test
@@ -286,7 +312,7 @@ class ScriptStopEnforcementTest {
         });
         runner.start();
         runner.stop();
-        assertTrue(runner.awaitStop(2000));
+        assertTrue(runner.awaitStop(SCRIPT_WAIT_MS));
 
         // Even far past every grace window: the thread drained, so there is
         // nothing to escalate. Guards against the watchdog flagging scripts
@@ -355,10 +381,10 @@ class ScriptStopEnforcementTest {
             }
         }, mockContext());
         runner.start();
-        assertTrue(inLoop.await(5, TimeUnit.SECONDS));
+        assertTrue(inLoop.await(SCRIPT_WAIT_MS, TimeUnit.MILLISECONDS));
 
         runner.stop();
-        assertTrue(runner.awaitStop(5000));
+        assertTrue(runner.awaitStop(SCRIPT_WAIT_MS));
 
         assertFalse(interruptSeen.get(), "teardown should not run with the interrupt flag set");
         assertTrue(onStopCompleted.get(), "a blocking call in onStop should not be cut short");
@@ -389,11 +415,11 @@ class ScriptStopEnforcementTest {
             @Override public void onStop() {}
         });
         runner.start();
-        assertTrue(inLoop.await(5, TimeUnit.SECONDS));
+        assertTrue(inLoop.await(SCRIPT_WAIT_MS, TimeUnit.MILLISECONDS));
 
         runner.stop();
 
-        assertTrue(runner.awaitStop(5000), "script polling isStopRequested should exit cleanly");
+        assertTrue(runner.awaitStop(SCRIPT_WAIT_MS), "script polling isStopRequested should exit cleanly");
         assertTrue(sawStopRequest.get());
         assertEquals(Liveness.LIVE, runner.liveness(), "a clean exit is not an escalation");
     }
@@ -427,13 +453,13 @@ class ScriptStopEnforcementTest {
         runner.start();
         // onStart runs on the script's own thread, so publishing before it has
         // subscribed would prove nothing.
-        assertTrue(subscribed.await(5, TimeUnit.SECONDS), "onStart never ran");
+        assertTrue(subscribed.await(SCRIPT_WAIT_MS, TimeUnit.MILLISECONDS), "onStart never ran");
         shared.publish(ISC_CHANNEL, "someone-else", "while-running");
         assertTrue(firstDelivery.await(5, TimeUnit.SECONDS),
                 "a running script must receive ISC messages");
 
         runner.stop();
-        assertTrue(runner.awaitStop(5000));
+        assertTrue(runner.awaitStop(SCRIPT_WAIT_MS));
 
         assertEquals(0, shared.getSubscriptionInfo().getOrDefault(ISC_CHANNEL, 0),
                 "stopping the script must take its handler off the shared bus");
@@ -468,11 +494,11 @@ class ScriptStopEnforcementTest {
 
         ScriptRunner runner = runtime.registerScript(script);
         runner.start();
-        assertTrue(listening.await(5, TimeUnit.SECONDS), "onStart never ran");
+        assertTrue(listening.await(SCRIPT_WAIT_MS, TimeUnit.MILLISECONDS), "onStart never ran");
         assertEquals(0, closed.get(), "a running script's session must stay open");
 
         runner.stop();
-        assertTrue(runner.awaitStop(5000));
+        assertTrue(runner.awaitStop(SCRIPT_WAIT_MS));
 
         assertEquals(1, closed.get(), "stopping the script must close the session it left open");
     }
@@ -490,9 +516,9 @@ class ScriptStopEnforcementTest {
 
         ScriptRunner runner = runtime.registerScript(listenOnStart(listening));
         runner.start();
-        assertTrue(listening.await(5, TimeUnit.SECONDS), "onStart never ran");
+        assertTrue(listening.await(SCRIPT_WAIT_MS, TimeUnit.MILLISECONDS), "onStart never ran");
         runner.stop();
-        assertTrue(runner.awaitStop(5000));
+        assertTrue(runner.awaitStop(SCRIPT_WAIT_MS));
 
         assertEquals(0, listens.get(), "the host's voice input must not be reached without consent");
     }
@@ -511,7 +537,7 @@ class ScriptStopEnforcementTest {
 
         ScriptRunner runner = runtime.registerScript(listenOnStart(listening));
         runner.start();
-        assertTrue(listening.await(5, TimeUnit.SECONDS), "listen blocked the script's onStart");
+        assertTrue(listening.await(SCRIPT_WAIT_MS, TimeUnit.MILLISECONDS), "listen blocked the script's onStart");
         assertEquals(0, listens.get(), "nothing is heard before the user answers");
 
         ConsentRequest asked = consent.current().orElseThrow();
@@ -520,7 +546,7 @@ class ScriptStopEnforcementTest {
         assertEquals(1, listens.get(), "Allow starts the session the script is holding");
 
         runner.stop();
-        assertTrue(runner.awaitStop(5000));
+        assertTrue(runner.awaitStop(SCRIPT_WAIT_MS));
     }
 
     @Test

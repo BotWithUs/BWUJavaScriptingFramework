@@ -5,10 +5,13 @@ import com.botwithus.bot.api.ScriptContext;
 import com.botwithus.bot.api.config.ConfigField;
 import com.botwithus.bot.api.config.ScriptConfig;
 import com.botwithus.bot.api.runtime.Phase;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -16,6 +19,8 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class ScriptRunnerTest {
+
+    private static final long CRASH_TIMEOUT_MS = 120_000;
 
     private static BotScript simpleScript(int loopResult) {
         return new BotScript() {
@@ -27,18 +32,49 @@ class ScriptRunnerTest {
         };
     }
 
+    /**
+     * Script threads run below normal priority, so on a PC whose cores are all busy
+     * they get a turn only every few seconds. A run that takes longer is stuck, or the PC
+     * is busier than any this was measured on.
+     */
+    private static final long SCRIPT_WAIT_MS = 120_000;
+
+    /**
+     * Loads the runner's classes at normal priority, which can take minutes on a starved
+     * script thread. Called directly, {@code run()} never enters {@code onLoop}, so the
+     * crash comes from {@code onStart}. Proves nothing by itself: every test starts its
+     * own script thread.
+     */
+    @BeforeAll
+    static void loadRunnerClasses() {
+        new ScriptRunner(simpleScript(-1), mock(ScriptContext.class)).run();
+        new ScriptRunner(new BotScript() {
+            @Override public void onStart(ScriptContext ctx) { throw new IllegalStateException("warm-up"); }
+            @Override public int onLoop() { return -1; }
+            @Override public void onStop() {}
+        }, mock(ScriptContext.class)).run();
+    }
+
     @Test
     void startAndStop() throws Exception {
-        BotScript script = simpleScript(100);
+        CountDownLatch inLoop = new CountDownLatch(1);
+        BotScript script = new BotScript() {
+            @Override public void onStart(ScriptContext ctx) {}
+            @Override public int onLoop() {
+                inLoop.countDown();
+                return 100;
+            }
+            @Override public void onStop() {}
+        };
         ScriptContext ctx = mock(ScriptContext.class);
         ScriptRunner runner = new ScriptRunner(script, ctx);
 
         runner.start();
         assertTrue(runner.isRunning());
 
-        Thread.sleep(250);
+        assertTrue(inLoop.await(SCRIPT_WAIT_MS, TimeUnit.MILLISECONDS), "the script never looped");
         runner.stop();
-        Thread.sleep(100);
+        assertTrue(runner.awaitStop(SCRIPT_WAIT_MS), "stop ends the run");
         assertFalse(runner.isRunning());
     }
 
@@ -53,8 +89,10 @@ class ScriptRunnerTest {
         assertNotNull(first);
         assertFalse(first.isBefore(before), "stamped at start, not earlier");
 
-        assertTrue(runner.awaitStop(2_000), "onLoop returned -1, so the run ends");
-        Thread.sleep(5);
+        assertTrue(runner.awaitStop(SCRIPT_WAIT_MS), "onLoop returned -1, so the run ends");
+        while (!Instant.now().isAfter(first)) {
+            Thread.onSpinWait();
+        }
         runner.start();
         assertTrue(runner.lastStartedAt().isAfter(first), "a restart restamps");
         runner.stop();
@@ -69,7 +107,7 @@ class ScriptRunnerTest {
         };
         ScriptRunner runner = new ScriptRunner(script, mock(ScriptContext.class));
         runner.start();
-        assertTrue(runner.awaitStop(2_000));
+        assertTrue(runner.awaitStop(SCRIPT_WAIT_MS));
 
         Instant crashed = runner.health().lastCrash().orElseThrow().when();
         assertFalse(crashed.isBefore(runner.lastStartedAt()), "this run's crash is not older than its start");
@@ -82,7 +120,7 @@ class ScriptRunnerTest {
         ScriptRunner runner = new ScriptRunner(script, ctx);
 
         runner.start();
-        Thread.sleep(200);
+        assertTrue(runner.awaitStop(SCRIPT_WAIT_MS), "onLoop returned -1, so the run ends");
         assertFalse(runner.isRunning());
     }
 
@@ -103,7 +141,7 @@ class ScriptRunnerTest {
         runner.setErrorHandler(crash -> errorPhase.set(crash.phase()));
 
         runner.start();
-        Thread.sleep(200);
+        assertTrue(runner.awaitStop(CRASH_TIMEOUT_MS), "a throwing onLoop ends the run");
         assertEquals(Phase.ON_LOOP, errorPhase.get());
         assertTrue(runner.health().lastCrash().isPresent());
         assertEquals(Phase.ON_LOOP, runner.health().lastCrash().get().phase());
@@ -129,7 +167,7 @@ class ScriptRunnerTest {
         ScriptContext ctx = mock(ScriptContext.class);
         ScriptRunner runner = new ScriptRunner(script, ctx);
         runner.start();
-        Thread.sleep(300);
+        assertTrue(runner.awaitStop(SCRIPT_WAIT_MS), "the second loop returned -1, so the run ends");
 
         assertTrue(runner.getProfiler().getLoopCount() >= 1);
     }
