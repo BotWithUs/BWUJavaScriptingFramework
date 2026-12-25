@@ -67,6 +67,15 @@ public final class Shell {
      * @return the mode for the next frame (F12, the switch or an inspector request may have changed it)
      */
     public AppMode render(AppMode mode, ClientBoard board, Consumer<Notification> onToast) {
+        board.beginFrame();
+        try {
+            return draw(mode, board, onToast);
+        } finally {
+            board.endFrame();
+        }
+    }
+
+    private AppMode draw(AppMode mode, ClientBoard board, Consumer<Notification> onToast) {
         AppMode next = mode;
         if (ImGui.isKeyPressed(ImGuiKey.F12, false)) {
             next = mode == AppMode.NORMAL ? AppMode.ADVANCED : AppMode.NORMAL;

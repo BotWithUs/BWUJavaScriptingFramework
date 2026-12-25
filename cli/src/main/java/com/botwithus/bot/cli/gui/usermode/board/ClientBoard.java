@@ -11,7 +11,21 @@ import java.util.List;
  */
 public interface ClientBoard {
 
-    /** One card per client, in the order each was first seen. Called every frame. */
+    /**
+     * Starts a frame: until {@link #endFrame()}, {@link #clients()} may answer every
+     * caller with one reading. The shell calls both, around everything it draws. A
+     * board whose reading is free, such as a fixture, need not override either.
+     */
+    default void beginFrame() { }
+
+    /** Ends the frame: from here on {@link #clients()} reads afresh on every call. */
+    default void endFrame() { }
+
+    /**
+     * One card per client, in the order each was first seen. Called several times a
+     * frame. Within a frame the answer may not show an action taken earlier in it;
+     * the next frame's does.
+     */
     List<ClientView> clients();
 
     BoardStatus status();
