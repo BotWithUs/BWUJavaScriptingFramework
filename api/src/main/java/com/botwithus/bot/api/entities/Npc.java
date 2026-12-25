@@ -6,6 +6,7 @@ import com.botwithus.bot.api.model.EntityKind;
 import com.botwithus.bot.api.model.GameAction;
 import com.botwithus.bot.api.model.Headbar;
 import com.botwithus.bot.api.model.OverheadText;
+import com.botwithus.bot.api.snapshot.FollowingType;
 import com.botwithus.bot.api.snapshot.Orientation;
 import com.botwithus.bot.api.model.NpcType;
 
@@ -90,6 +91,7 @@ public final class Npc implements Actor, Interactive {
     // ---------------- Snapshot state ----------------
 
     public boolean isMoving()      { return raw.isMoving(); }
+    /** Server index of the follow target, or {@code -1}; see {@link #followingType()} for its kind. */
     public int followingIndex()    { return raw.followingIndex(); }
     public int animationId()       { return raw.animationId(); }
     public int stanceId()          { return raw.stanceId(); }
@@ -134,7 +136,13 @@ public final class Npc implements Actor, Interactive {
         return id <= 0 ? List.of() : List.of(id);
     }
     /** True when this NPC is following another entity ({@link #followingIndex()} != -1). */
-    public boolean isFollowing()       { return raw.followingIndex() != -1; }
+    public boolean isFollowing()       { return raw.isFollowing(); }
+    /** The kind of entity this NPC follows (wire v26), or empty when it follows nothing. */
+    public Optional<FollowingType> followingType() { return raw.followingType(); }
+    /** True when this NPC follows an NPC; {@link #followingIndex()} is then an NPC index. */
+    public boolean isFollowingNpc()    { return raw.isFollowingNpc(); }
+    /** True when this NPC follows a player; {@link #followingIndex()} is then a player index. */
+    public boolean isFollowingPlayer() { return raw.isFollowingPlayer(); }
     /** Alias for {@link #followingIndex()}. */
     public int getFollowingIndex()     { return raw.followingIndex(); }
     /**

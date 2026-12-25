@@ -31,7 +31,8 @@ public final class LocalPlayerView {
     public int  tileY()          { return seg.get(ValueLayout.JAVA_SHORT, Layout.LP_TILEY_OFFSET); }
     public int  plane()          { return seg.get(ValueLayout.JAVA_BYTE,  Layout.LP_PLANE_OFFSET); }
     public int  flags()          { return seg.get(ValueLayout.JAVA_BYTE,  Layout.LP_FLAGS_OFFSET) & 0xFF; }
-    public int  followingIndex() { return EntityIndexWire.read(seg, Layout.LP_FOLLOWINGINDEX_OFFSET); }
+    /** v26: i32, -1 none; an NPC index can be up to 65535. */
+    public int  followingIndex() { return seg.get(ValueLayout.JAVA_INT,   Layout.LP_FOLLOWINGINDEX_OFFSET); }
     public int  animationId()    { return seg.get(ValueLayout.JAVA_INT,   Layout.LP_ANIMATIONID_OFFSET); }
     public int  stanceId()       { return seg.get(ValueLayout.JAVA_INT,   Layout.LP_STANCEID_OFFSET); }
     public int  targetIndex()    { return EntityIndexWire.read(seg, Layout.LP_TARGETINDEX_OFFSET); }

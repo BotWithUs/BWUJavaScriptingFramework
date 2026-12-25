@@ -1,5 +1,7 @@
 package com.botwithus.bot.core.shm;
 
+import com.botwithus.bot.api.snapshot.FollowingType;
+
 /**
  * Wire-stable layout constants mirroring NXTLibrary/src/ipc/SharedLayout.h
  * and Events.h. Bumping {@link #PROTOCOL_VERSION} here is a hard
@@ -23,6 +25,14 @@ public final class Layout {
     public static final int MAGIC = 0x5354584E;
 
     /** Wire protocol version. Must equal {@code kProtocolVersion} in NXTLibrary's SharedLayout.h.
+     *  v26 widened {@code followingIndex} from i16 to i32 and published the kind of the follow
+     *  target. No row or snapshot size changed: in each of the three entity rows
+     *  {@code followingIndex} and {@code orientation} swapped places, so the i32 takes the old
+     *  orientation slot plus the pad after it, and orientation takes the old i16 slot. NpcEntry:
+     *  orientation 36 to 14, followingIndex 14 to 36. PlayerEntry: orientation 28 to 10,
+     *  followingIndex 10 to 28. LocalPlayer: orientation 32 to 14, followingIndex 14 to 32.
+     *  {@code -1} is still "none"; NPC indices up to 65535 are legitimate and no longer wrap.
+     *  The flags byte gained {@link #FLAG_FOLLOWING_NPC} and {@link #FLAG_FOLLOWING_PLAYER}.
      *  v25 added the server tile, where the server has told the client the entity is going, as
      *  opposed to the visual {@code tileX}/{@code tileY}. PlayerEntry 48 to 56:
      *  {@link #PLAYER_SERVERTILEX_OFFSET serverTileX}, {@link #PLAYER_SERVERTILEY_OFFSET serverTileY}
@@ -111,7 +121,7 @@ public final class Layout {
      *  longer pay a per-call RPC round-trip.
      *  v13 dropped the per-interface {@code ifaceVersions[]} array; interface state is read
      *  fresh on demand via RPC rather than cached behind an invalidation token. */
-    public static final int PROTOCOL_VERSION = 25;
+    public static final int PROTOCOL_VERSION = 26;
 
     /** Mapping name prefix; appended with the target game-process pid. */
     public static final String MAPPING_NAME_PREFIX = "Local\\nxt_snapshot_";
@@ -153,6 +163,15 @@ public final class Layout {
     /** PlayerEntry only (v24): {@code name} is a prefix of a longer name. Mirrors
      *  {@code kFlagNameTruncated}. */
     public static final int FLAG_NAME_TRUNCATED = 1 << 1;
+
+    /** All three entity rows (v26): the follow target is an NPC. Mirrors {@code kFlagFollowingNpc}.
+     *  Set only together with a {@code followingIndex} other than {@code -1}. */
+    public static final int FLAG_FOLLOWING_NPC = FollowingType.FLAG_FOLLOWING_NPC;
+
+    /** All three entity rows (v26): the follow target is a player. Mirrors
+     *  {@code kFlagFollowingPlayer}. Set only together with a {@code followingIndex} other than
+     *  {@code -1}. */
+    public static final int FLAG_FOLLOWING_PLAYER = FollowingType.FLAG_FOLLOWING_PLAYER;
 
     /** Capacity of {@code PlayerEntry::name} including the NUL. Mirrors {@code kPlayerNameCap}. */
     public static final int PLAYER_NAME_CAP = 16;
@@ -198,14 +217,13 @@ public final class Layout {
     public static final int NPC_TILEY_OFFSET          = 10;   // i16
     public static final int NPC_PLANE_OFFSET          = 12;   // i8
     public static final int NPC_FLAGS_OFFSET          = 13;   // u8
-    public static final int NPC_FOLLOWINGINDEX_OFFSET = 14;   // i16
+    public static final int NPC_ORIENTATION_OFFSET    = 14;   // u16  v26 (v21..v25: 36) facing; 0xFFFF unknown
     public static final int NPC_ANIMATIONID_OFFSET    = 16;   // i32
     public static final int NPC_STANCEID_OFFSET       = 20;   // i32
     public static final int NPC_HP_OFFSET             = 24;   // i32
     public static final int NPC_MAXHP_OFFSET          = 28;   // i32
     public static final int NPC_SPOTANIMID_OFFSET     = 32;   // i32  first active spot anim id; -1 if none
-    public static final int NPC_ORIENTATION_OFFSET    = 36;   // u16  v21 facing; 0xFFFF unknown
-    // bytes 38..39 are _pad0; not accessed
+    public static final int NPC_FOLLOWINGINDEX_OFFSET = 36;   // i32  v26 (v25: i16 @14); -1 none
     public static final int NPC_ACTIVETYPEID_OFFSET   = 40;   // i32  v24 morph-resolved type; -1 hidden
     public static final int NPC_COMBATLEVEL_OFFSET    = 44;   // i32  v24 per-instance combat level
 
@@ -293,13 +311,12 @@ public final class Layout {
     public static final int PLAYER_TILEY_OFFSET          = 6;    // i16
     public static final int PLAYER_PLANE_OFFSET          = 8;    // i8
     public static final int PLAYER_FLAGS_OFFSET          = 9;    // u8
-    public static final int PLAYER_FOLLOWINGINDEX_OFFSET = 10;   // i16
+    public static final int PLAYER_ORIENTATION_OFFSET    = 10;   // u16  v26 (v21..v25: 28) facing; 0xFFFF unknown
     public static final int PLAYER_ANIMATIONID_OFFSET    = 12;   // i32
     public static final int PLAYER_STANCEID_OFFSET       = 16;   // i32
     public static final int PLAYER_COMBATLEVEL_OFFSET    = 20;   // i32
     public static final int PLAYER_SPOTANIMID_OFFSET     = 24;   // i32  first active spot anim id; -1 if none
-    public static final int PLAYER_ORIENTATION_OFFSET    = 28;   // u16  v21 facing; 0xFFFF unknown
-    // bytes 30..31 are _pad0; not accessed
+    public static final int PLAYER_FOLLOWINGINDEX_OFFSET = 28;   // i32  v26 (v25: i16 @10); -1 none
     public static final int PLAYER_NAME_OFFSET           = 32;   // char[16] v24 UTF-8, NUL-terminated
     // v25. -1 in all three when unreadable.
     public static final int PLAYER_SERVERTILEX_OFFSET    = 48;   // i16
@@ -330,18 +347,17 @@ public final class Layout {
     public static final int LP_TILEY_OFFSET           = 10;
     public static final int LP_PLANE_OFFSET           = 12;
     public static final int LP_FLAGS_OFFSET           = 13;
-    public static final int LP_FOLLOWINGINDEX_OFFSET  = 14;
+    public static final int LP_ORIENTATION_OFFSET     = 14;   // u16  v26 (v21..v25: 32)
     public static final int LP_ANIMATIONID_OFFSET     = 16;
     public static final int LP_STANCEID_OFFSET        = 20;
     public static final int LP_TARGETINDEX_OFFSET     = 24;
     public static final int LP_TARGETTYPE_OFFSET      = 26;
     public static final int LP_ISMEMBER_OFFSET        = 27;
     public static final int LP_SPOTANIMID_OFFSET      = 28;   // i32  first active spot anim id; -1 if none
-    // v21: +32 is orientation (u16, 0xFFFF unknown, and 0xFFFF out of world, where the block
-    // holds no player); +34 is _orientationPad, not accessed. Together they
-    // are the 4 bytes that were one u32 pad through v20 and keep sizeof(LocalPlayer) a
-    // multiple of 8 so the producer block downstream stays 8-aligned.
-    public static final int LP_ORIENTATION_OFFSET     = 32;   // u16
+    // v26: +32..35 is followingIndex (i32, -1 none). Through v25 it was orientation (u16) plus
+    // _orientationPad, which were the 4 bytes of one u32 pad through v20. sizeof(LocalPlayer)
+    // stays a multiple of 8 so the producer block downstream stays 8-aligned.
+    public static final int LP_FOLLOWINGINDEX_OFFSET  = 32;   // i32
     public static final int LP_SKILLCOUNT_OFFSET      = 36;
     public static final int LP_SKILLS_OFFSET          = 40;
     // v24, appended after skills[SKILL_CAP] so every older offset is unmoved. -1 = unreadable
