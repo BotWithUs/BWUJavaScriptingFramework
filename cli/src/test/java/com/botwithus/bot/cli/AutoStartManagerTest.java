@@ -15,6 +15,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -34,6 +35,7 @@ class AutoStartManagerTest {
     Path dir;
 
     private final LinkedBlockingQueue<String> scannedPrefixes = new LinkedBlockingQueue<>();
+    private final AtomicReference<Thread> lastScanner = new AtomicReference<>();
     private HostSettings settings;
     private AutoStartManager manager;
 
@@ -45,6 +47,7 @@ class AutoStartManagerTest {
         settings.set(SettingKeys.SCAN_INTERVAL_MS, FASTEST_SCAN_MS);
         manager = new AutoStartManager(ctx, new ScriptProfileStore(dir), settings,
                 prefix -> {
+                    lastScanner.set(Thread.currentThread());
                     scannedPrefixes.add(prefix);
                     return List.of();
                 },
@@ -82,7 +85,8 @@ class AutoStartManagerTest {
 
         settings.set(SettingKeys.AUTO_CONNECT, false);
         assertFalse(manager.isScanning(), "switching auto-connect off must stop the scanner");
-        scannedPrefixes.poll(FASTEST_SCAN_MS * 2, TimeUnit.MILLISECONDS); // a scan already under way
+        // A scan already under way may still finish; once its thread has ended there is no other.
+        assertTrue(lastScanner.get().join(Duration.ofSeconds(SCAN_WAIT_SECONDS)), "the scanner thread must end");
         scannedPrefixes.clear();
         assertNull(scannedPrefixes.poll(FASTEST_SCAN_MS * 3, TimeUnit.MILLISECONDS),
                 "no scans once auto-connect is off");

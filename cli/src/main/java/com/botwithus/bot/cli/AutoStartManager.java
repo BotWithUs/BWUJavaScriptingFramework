@@ -10,7 +10,6 @@ import com.botwithus.bot.core.pipe.AgentPin;
 import com.botwithus.bot.core.rpc.RpcClient;
 import com.botwithus.bot.core.runtime.ScriptRuntime;
 import com.botwithus.bot.core.runtime.ScriptRunner;
-import com.botwithus.bot.core.sdn.StoreRestorer;
 import com.botwithus.bot.core.shm.SharedRegion;
 
 import org.slf4j.Logger;
@@ -21,9 +20,9 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
+import java.util.stream.Stream;
 
 /**
  * Orchestrates pipe detection, account identification, and script auto-starting.
@@ -44,6 +43,7 @@ public class AutoStartManager {
     private final Function<String, List<String>> pipeScanner;
     private final AutoConnectOverride autoConnectOverride;
     private final Duration initialScanDelay;
+    private final StoreWaits storeWaits;
     private final AtomicBoolean lobbyStubWarned = new AtomicBoolean(false);
     private final Object scanLock = new Object();
     // Guarded by scanLock.
@@ -89,6 +89,7 @@ public class AutoStartManager {
         this.pipeScanner = pipeScanner;
         this.autoConnectOverride = autoConnectOverride;
         this.initialScanDelay = initialScanDelay;
+        this.storeWaits = new StoreWaits(ctx, this::startConfigured);
     }
 
     /**
@@ -187,22 +188,23 @@ public class AutoStartManager {
 
         // Wire state change callback to auto-save
         conn.getRuntime().setOnStateChange(() -> saveState(conn));
+        // However a script is started, it has arrived: from then on the user decides whether it runs.
+        conn.getRuntime().setOnScriptStarted(name -> storeWaits.scriptStarted(conn, name));
 
         if (!profileStore.isAutoStart(uuid)) {
+            storeWaits.clear(conn);
             out().println("[AutoStart] Auto-start disabled for " + displayName + ".");
             return;
         }
 
         List<String> scriptNames = profileStore.getAccountScripts(uuid);
         if (scriptNames.isEmpty()) {
+            storeWaits.clear(conn);
             out().println("[AutoStart] No scripts configured for " + displayName + ".");
             return;
         }
 
-        List<String> missing = startConfigured(conn, scriptNames, displayName);
-        if (!missing.isEmpty()) {
-            waitForStoreOrReport(conn, missing, displayName);
-        }
+        storeWaits.startOrWait(conn, scriptNames, displayName);
     }
 
     /**
@@ -244,61 +246,19 @@ public class AutoStartManager {
     }
 
     /**
-     * A name not found may be a Store script this PC installed that the launcher has
-     * not delivered again yet. While that restore is still to come, waits for it and
-     * tries the names again; otherwise, or when they are still missing after it,
-     * says so with the restore's reason, so nothing waits on a restore that failed.
+     * The connection has left the host: its wait for Store scripts ends now, not when
+     * the next restore would have found it gone. {@link CliContext} calls this for
+     * every connection it removes.
      */
-    private void waitForStoreOrReport(Connection conn, List<String> missing, String displayName) {
-        Optional<StoreRestorer> hoping = ctx.storeRestorer().filter(r -> !r.pending().isEmpty());
-        if (hoping.isEmpty()) {
-            reportNotFound(missing, ctx.storeRestorer(), false);
-            return;
-        }
-        StoreRestorer restorer = hoping.get();
-        // Whatever happens now, a later restore that brings scripts back tries these again.
-        restorer.whenRestored(() -> retryAfterRestore(conn, missing, displayName));
-        if (restorer.whenSettled(() -> reportIfStillFailing(missing, restorer))) {
-            out().println("[AutoStart] Waiting for the launcher to deliver this PC's Store scripts before "
-                    + "starting " + String.join(", ", missing) + " for " + displayName + ".");
-            return;
-        }
-        reportNotFound(missing, hoping, true);
-    }
-
-    /** Tries the names again after a restore delivered something; any still missing wait for the next. */
-    private void retryAfterRestore(Connection conn, List<String> missing, String displayName) {
-        if (!conn.isAlive()) {
-            return;
-        }
-        List<String> stillMissing = startConfigured(conn, missing, displayName);
-        if (!stillMissing.isEmpty()) {
-            waitForStoreOrReport(conn, stillMissing, displayName);
-        }
-    }
-
-    private void reportIfStillFailing(List<String> missing, StoreRestorer restorer) {
-        if (restorer.lastFailure().isPresent()) {
-            reportNotFound(missing, Optional.of(restorer), true);
-        }
+    void onConnectionClosed(Connection conn) {
+        storeWaits.forget(conn);
     }
 
     /**
-     * @param isStillHoping whether a later restore could still bring them, which the
-     *                      line then says, so the user knows not to restart for it
-     */
-    private void reportNotFound(List<String> missing, Optional<StoreRestorer> restorer, boolean isStillHoping) {
-        String why = restorer.flatMap(StoreRestorer::lastFailure)
-                .map(reason -> " (Store scripts could not be delivered again: " + reason + ")")
-                .orElse("");
-        String later = isStillHoping ? " It will start if the launcher delivers it later." : "";
-        for (String name : missing) {
-            out().println("[AutoStart] Script not found: " + name + why + "." + later);
-        }
-    }
-
-    /**
-     * Saves the current running script state for a connection's account.
+     * Saves the current running script state for a connection's account. A saved name
+     * still waiting for the Store stays saved: it is not running only because it has
+     * not arrived, and dropping it would make the next look find nothing to wait for.
+     * One that has been started here no longer waits, so stopping it drops it as usual.
      */
     public void saveState(Connection conn) {
         String uuid = conn.getAccountUuid();
@@ -311,11 +271,23 @@ public class AutoStartManager {
                 .map(ScriptRunner::getScriptName)
                 .toList();
 
-        profileStore.setAccountScripts(uuid, runningScripts);
+        profileStore.setAccountScripts(uuid, withAwaited(conn, uuid, runningScripts));
         String displayName = conn.getAccountName();
         if (displayName != null && !displayName.isBlank()) {
             profileStore.setDisplayName(uuid, displayName);
         }
+    }
+
+    /** {@code running}, then each name saved for {@code uuid} that still waits for the Store on {@code conn}. */
+    private List<String> withAwaited(Connection conn, String uuid, List<String> running) {
+        List<String> awaited = storeWaits.awaited(conn);
+        if (awaited.isEmpty()) {
+            return running;
+        }
+        Stream<String> kept = profileStore.getAccountScripts(uuid).stream()
+                .filter(awaited::contains)
+                .filter(name -> running.stream().noneMatch(name::equalsIgnoreCase));
+        return Stream.concat(running.stream(), kept).toList();
     }
 
     /**

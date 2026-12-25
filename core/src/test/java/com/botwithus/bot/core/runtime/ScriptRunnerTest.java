@@ -17,6 +17,8 @@ import static org.mockito.Mockito.*;
 
 class ScriptRunnerTest {
 
+    private static final long CRASH_TIMEOUT_MS = 10_000;
+
     private static BotScript simpleScript(int loopResult) {
         return new BotScript() {
             @Override public void onStart(ScriptContext ctx) {}
@@ -103,7 +105,7 @@ class ScriptRunnerTest {
         runner.setErrorHandler(crash -> errorPhase.set(crash.phase()));
 
         runner.start();
-        Thread.sleep(200);
+        assertTrue(runner.awaitStop(CRASH_TIMEOUT_MS), "a throwing onLoop ends the run");
         assertEquals(Phase.ON_LOOP, errorPhase.get());
         assertTrue(runner.health().lastCrash().isPresent());
         assertEquals(Phase.ON_LOOP, runner.health().lastCrash().get().phase());
