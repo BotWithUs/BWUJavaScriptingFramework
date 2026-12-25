@@ -11,10 +11,11 @@ package com.botwithus.bot.api.model;
  * @param id    spot-anim (graphic) id
  * @param tileX absolute world tile X
  * @param tileY absolute world tile Y
- * @param plane 0..3, or {@link #UNKNOWN_PLANE} when the producer omits it
+ * @param plane always {@link #UNKNOWN_PLANE}: no plane is reported today. Do not filter on it.
  */
 public record SpotAnimation(int id, int tileX, int tileY, int plane) {
 
-    /** Plane value used when the producer reply carries no {@code plane} field. */
+    /** The plane value every row carries: no plane is reported today, so {@link #plane()} is
+     *  always this. Script authors should not filter spot animations by plane. */
     public static final int UNKNOWN_PLANE = -1;
 }
