@@ -20,6 +20,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Set;
+import java.util.function.LongSupplier;
 
 /**
  * The OS-window side of pop-outs pinned as overlays. A pinned window lets the
@@ -36,9 +37,10 @@ import java.util.Set;
  * kept inside that area, and is not drawn while the game is minimised. Should
  * Windows refuse the owner, the window is instead drawn, topmost, only while
  * the game or the window itself is the foreground window. A game window that
- * is never found leaves the window pinned above every window. One that goes
- * away hides the window until the game shows a new one, and unpins it once the
- * game's process has exited.</p>
+ * is never found leaves the window pinned above every window, and one that
+ * goes away hides the window until the game shows a new one. Either way the
+ * window is unpinned once the game's process has exited, which is noticed
+ * within about a second.</p>
  *
  * <p>The mouse pass-through is the viewport's {@code NoInputs} flag, set through
  * the window class each frame: the GLFW backend turns it into
@@ -62,7 +64,7 @@ final class PinnedOverlays {
     /** How opaque a pinned window is while it lets the mouse through. */
     static final float PINNED_OPACITY = 0.75f;
     private static final float OPAQUE = 1f;
-    /** How long a game window not found is left before the desktop is searched again. */
+    /** How long a game window not found is left before it is searched for, and its process checked, again. */
     private static final long RESCAN_NANOS = 1_000_000_000L;
     private static final long NO_WINDOW = 0L;
     private static final int PINNED_FLAGS = ImGuiViewportFlags.NoAutoMerge
@@ -71,12 +73,58 @@ final class PinnedOverlays {
     /** Whether a pinned window is drawn this frame. */
     enum Visibility {
         SHOWN,
-        /** The game it is pinned to is minimised, or not in front without an owner. */
+        /** The game it is pinned to is minimised, between windows, or not in front without an owner. */
         HIDDEN,
-        /** The game window it was pinned to is gone: unpin it. */
+        /** The game it is pinned to has exited: unpin it. */
         GAME_GONE
     }
 
+    /**
+     * What {@link #visibility} asks the desktop about a game. Package-private
+     * so {@code PinnedOverlaysTest} can answer without a game or a display.
+     */
+    interface GameProbe {
+
+        /** As {@link GameWindows#mainWindowOf}. */
+        OptionalLong mainWindowOf(long pid);
+
+        /** As {@link GameWindows#isWindowOf}. */
+        boolean isWindowOf(long window, long pid);
+
+        /** As {@link GameWindows#shownClientArea}. */
+        Optional<ClientArea> shownClientArea(long window);
+
+        /** Whether the process {@code pid} is still running. */
+        boolean isAlive(long pid);
+    }
+
+    /** The real desktop and its processes. */
+    private static final class DesktopProbe implements GameProbe {
+
+        @Override
+        public OptionalLong mainWindowOf(long pid) {
+            return GameWindows.mainWindowOf(pid);
+        }
+
+        @Override
+        public boolean isWindowOf(long window, long pid) {
+            return GameWindows.isWindowOf(window, pid);
+        }
+
+        @Override
+        public Optional<ClientArea> shownClientArea(long window) {
+            return GameWindows.shownClientArea(window);
+        }
+
+        @Override
+        public boolean isAlive(long pid) {
+            return ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false);
+        }
+    }
+
+    private final GameProbe probe;
+    /** The time in nanoseconds, as {@link System#nanoTime()}. */
+    private final LongSupplier nanoClock;
     /** A pinned window letting the mouse through, above every window. */
     private final ImGuiWindowClass passThrough = new ImGuiWindowClass();
     /** A pinned window with the interact keys held over it, taking the mouse, above every window. */
@@ -124,6 +172,13 @@ final class PinnedOverlays {
     }
 
     PinnedOverlays() {
+        this(new DesktopProbe(), System::nanoTime);
+    }
+
+    /** For {@code PinnedOverlaysTest}, which has no game, no display and its own clock. */
+    PinnedOverlays(GameProbe probe, LongSupplier nanoClock) {
+        this.probe = probe;
+        this.nanoClock = nanoClock;
         int topmost = PINNED_FLAGS | ImGuiViewportFlags.TopMost;
         passThrough.setViewportFlagsOverrideSet(topmost | ImGuiViewportFlags.NoInputs);
         interactive.setViewportFlagsOverrideSet(topmost);
@@ -158,18 +213,19 @@ final class PinnedOverlays {
             return Visibility.SHOWN;
         }
         long pid = gamePid.getAsLong();
-        long known = games.getOrDefault(title, NO_WINDOW);
-        if (known != NO_WINDOW && !GameWindows.isWindowOf(known, pid)) {
-            games.remove(title);
-            if (!isAlive(pid)) {
+        long game = knownWindow(title, pid);
+        if (game == NO_WINDOW && isSearchDue(title)) {
+            game = search(title, pid);
+            // A game with no window but a running process is starting, or replacing its window as
+            // when it switches display mode, so only the process exiting unpins.
+            if (game == NO_WINDOW && !probe.isAlive(pid)) {
                 return Visibility.GAME_GONE;
             }
         }
-        long game = gameWindow(title, pid);
         if (game == NO_WINDOW) {
             return everFound.contains(title) ? Visibility.HIDDEN : Visibility.SHOWN;
         }
-        Optional<ClientArea> area = GameWindows.shownClientArea(game);
+        Optional<ClientArea> area = probe.shownClientArea(game);
         if (area.isEmpty() || unownable.contains(game) && !isInFront(title, game)) {
             return Visibility.HIDDEN;
         }
@@ -177,28 +233,27 @@ final class PinnedOverlays {
         return Visibility.SHOWN;
     }
 
-    /**
-     * Whether the game process is still running. A game window that goes while
-     * it runs is being replaced, as when the client switches display mode, so
-     * the window hides until the new one is found rather than unpinning.
-     */
-    private static boolean isAlive(long pid) {
-        return ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false);
-    }
-
-    /** The window {@code title}'s game window, searching for it at most once per {@link #RESCAN_NANOS}. */
-    private long gameWindow(String title, long pid) {
+    /** The game window found for {@code title} while it is still the game's, else none. */
+    private long knownWindow(String title, long pid) {
         long known = games.getOrDefault(title, NO_WINDOW);
-        if (known != NO_WINDOW) {
-            return known;
-        }
-        long now = System.nanoTime();
-        if (now - nextSearchAt.getOrDefault(title, now) < 0) {
+        if (known != NO_WINDOW && !probe.isWindowOf(known, pid)) {
+            games.remove(title);
             return NO_WINDOW;
         }
-        OptionalLong found = GameWindows.mainWindowOf(pid);
+        return known;
+    }
+
+    /** Whether {@link #RESCAN_NANOS} have passed since a search for {@code title}'s game window found none. */
+    private boolean isSearchDue(String title) {
+        long now = nanoClock.getAsLong();
+        return now - nextSearchAt.getOrDefault(title, now) >= 0;
+    }
+
+    /** Searches the desktop for {@code title}'s game window, and remembers it, or when to search again. */
+    private long search(String title, long pid) {
+        OptionalLong found = probe.mainWindowOf(pid);
         if (found.isEmpty()) {
-            nextSearchAt.put(title, now + RESCAN_NANOS);
+            nextSearchAt.put(title, nanoClock.getAsLong() + RESCAN_NANOS);
             return NO_WINDOW;
         }
         nextSearchAt.remove(title);
