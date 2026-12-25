@@ -19,6 +19,7 @@ import com.botwithus.bot.core.voice.StoredConsent;
 import com.botwithus.bot.core.voice.VoiceConsent;
 import com.botwithus.bot.core.voice.VoiceConsentStore;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -55,9 +56,22 @@ class ScriptStopEnforcementTest {
 
     /**
      * Script threads run below normal priority, so on a PC whose cores are all busy
-     * they get a turn only every few seconds. Reached only when a script is stuck.
+     * they get a turn only every few seconds. A script that takes longer is stuck, or the
+     * PC is busier than any this was measured on.
      */
     private static final long SCRIPT_WAIT_MS = 120_000;
+
+    /**
+     * Loads the classes a script run needs at normal priority, which can take minutes on
+     * a starved script thread. Proves nothing by itself: every test starts its own.
+     */
+    @BeforeAll
+    static void loadRunnerClasses() {
+        ScriptRuntime runtime = new ScriptRuntime(new ScriptContextImpl(
+                mock(GameAPI.class), new EventBusImpl(), new MessageBusImpl())
+                .withVoiceInput(countingListens(new AtomicInteger())));
+        runtime.registerScript(listenOnStart(new CountDownLatch(1))).run();
+    }
 
     /**
      * A script that ignores both the running flag and interruption — the exact

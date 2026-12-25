@@ -5,6 +5,7 @@ import com.botwithus.bot.api.ScriptContext;
 import com.botwithus.bot.api.config.ConfigField;
 import com.botwithus.bot.api.config.ScriptConfig;
 import com.botwithus.bot.api.runtime.Phase;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
@@ -33,9 +34,26 @@ class ScriptRunnerTest {
 
     /**
      * Script threads run below normal priority, so on a PC whose cores are all busy
-     * they get a turn only every few seconds. Reached only when a run never ends.
+     * they get a turn only every few seconds. A run that takes longer is stuck, or the PC
+     * is busier than any this was measured on.
      */
     private static final long SCRIPT_WAIT_MS = 120_000;
+
+    /**
+     * Loads the runner's classes at normal priority, which can take minutes on a starved
+     * script thread. Called directly, {@code run()} never enters {@code onLoop}, so the
+     * crash comes from {@code onStart}. Proves nothing by itself: every test starts its
+     * own script thread.
+     */
+    @BeforeAll
+    static void loadRunnerClasses() {
+        new ScriptRunner(simpleScript(-1), mock(ScriptContext.class)).run();
+        new ScriptRunner(new BotScript() {
+            @Override public void onStart(ScriptContext ctx) { throw new IllegalStateException("warm-up"); }
+            @Override public int onLoop() { return -1; }
+            @Override public void onStop() {}
+        }, mock(ScriptContext.class)).run();
+    }
 
     @Test
     void startAndStop() throws Exception {
