@@ -357,9 +357,18 @@ public final class ReconnectController implements AutoCloseable {
         recoveryPolicy = policySource.get();
     }
 
+    /**
+     * Must hold {@link #lock}. Claims a recovery that was asked for rather than
+     * caused by a drop, so its first attempt skips the back-off.
+     */
+    private void claimRecoveryForRetry() {
+        claimRecovery();
+        wakeRequested = true;
+    }
+
     /** Must hold {@link #lock}. */
     private RetryOutcome restart(Throwable lastCause) {
-        claimRecovery();
+        claimRecoveryForRetry();
         log.info("Retrying '{}' on request", connectionName);
         startRecoveryThread(new Next.Retry(lastCause));
         return RetryOutcome.RESTARTED;
@@ -501,7 +510,7 @@ public final class ReconnectController implements AutoCloseable {
         synchronized (lock) {
             boolean isRetryPending = wakeRequested && !stopRequested;
             if (isRetryable && isRetryPending && !closed.get()) {
-                claimRecovery();
+                claimRecoveryForRetry();
                 return Optional.of(new Next.Retry(cause));
             }
             recovering = false;
