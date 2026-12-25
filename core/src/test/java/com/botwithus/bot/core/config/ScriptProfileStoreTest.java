@@ -9,11 +9,13 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 class ScriptProfileStoreTest {
 
+    private static final int CONCURRENT_ROUNDS = 200;
     private static final String UUID_ALICE = "acc-aaaa-bbbb";
     private static final String UUID_BOB = "acc-cccc-dddd";
     private static final String UUID_PLAYER_ONE = "acc-1111";
@@ -31,6 +33,42 @@ class ScriptProfileStoreTest {
 
     private ScriptProfileStore newStore() {
         return new ScriptProfileStore(baseDir);
+    }
+
+    /**
+     * Turning auto-start off while the script list is saved. Each change rewrites the whole
+     * file; when the two could overlap, nearly every round lost one of them.
+     */
+    @Test
+    void twoChangesAtOnce_bothLast() throws InterruptedException {
+        ScriptProfileStore store = newStore();
+        for (int round = 0; round < CONCURRENT_ROUNDS; round++) {
+            store.setAutoStart(UUID_ALICE, true);
+            store.setAccountScripts(UUID_ALICE, List.of());
+            CountDownLatch go = new CountDownLatch(1);
+            Thread turningOff = Thread.ofPlatform().start(() -> {
+                awaitQuietly(go);
+                store.setAutoStart(UUID_ALICE, false);
+            });
+            Thread saving = Thread.ofPlatform().start(() -> {
+                awaitQuietly(go);
+                store.setAccountScripts(UUID_ALICE, List.of("Woodcutting"));
+            });
+            go.countDown();
+            turningOff.join();
+            saving.join();
+
+            assertFalse(store.isAutoStart(UUID_ALICE), "the switch was lost in round " + round);
+            assertEquals(List.of("Woodcutting"), store.getAccountScripts(UUID_ALICE), "round " + round);
+        }
+    }
+
+    private static void awaitQuietly(CountDownLatch latch) {
+        try {
+            latch.await();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     // --- Account script persistence ---

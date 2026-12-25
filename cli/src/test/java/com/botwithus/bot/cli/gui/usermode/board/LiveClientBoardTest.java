@@ -160,13 +160,14 @@ class LiveClientBoardTest {
     void stopAndRun_actOnTheNamedScriptOnly() {
         ScriptRunner probe = runner("Location Probe", false);
         ScriptRunner walk = runner("Walk to Flag", true);
-        ClientKey account = registry.connect(connection(probe, walk), UUID, "Kestrel Moor");
+        Connection conn = connection(probe, walk);
+        ClientKey account = registry.connect(conn, UUID, "Kestrel Moor");
 
         board.actions().stopScript(account, "Walk to Flag");
         board.actions().runScript(account, "Location Probe");
 
-        verify(walk).stop();
-        verify(probe, never()).stop();
+        verify(conn.getRuntime()).stopScript("Walk to Flag");
+        verify(conn.getRuntime(), never()).stopScript("Location Probe");
         verify(probe).start();
         verify(walk, never()).start();
     }

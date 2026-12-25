@@ -297,14 +297,14 @@ class LiveDashboardModelTest {
     @Test
     void runnerActions_findTheRunnerByItsClientsKey_onWhicheverPipeTheClientIsOnNow() {
         ScriptRunner woodcutting = runner("Woodcutting", Liveness.LIVE, true, ScriptHealth.HEALTHY);
-        connect(OAKHEART, new RpcMetrics(), List.of(woodcutting));
+        Connection conn = connect(OAKHEART, new RpcMetrics(), List.of(woodcutting));
         when(ctx.clientKeyOf(OAKHEART)).thenReturn(OAKHEART_ACCOUNT);
 
         RunnerRef ref = model.view(Scope.of(OAKHEART_ACCOUNT)).runners().getFirst().ref();
         model.actions().stop(ref);
 
         assertEquals(new RunnerRef(OAKHEART_ACCOUNT, "Woodcutting"), ref);
-        verify(woodcutting).stop();
+        verify(conn.getRuntime()).stopScript("Woodcutting");
     }
 
     @Test

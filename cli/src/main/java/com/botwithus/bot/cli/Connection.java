@@ -10,6 +10,7 @@ import com.botwithus.bot.core.pipe.PipeClient;
 import com.botwithus.bot.core.rpc.ReconnectController;
 import com.botwithus.bot.core.rpc.RpcClient;
 import com.botwithus.bot.core.runlog.KnownNames;
+import com.botwithus.bot.core.runtime.PipeLink;
 import com.botwithus.bot.core.runtime.ScriptRunner;
 import com.botwithus.bot.core.runtime.ScriptRuntime;
 import com.botwithus.bot.core.shm.SharedRegionEventPump;
@@ -25,6 +26,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.UnaryOperator;
 
@@ -82,6 +84,9 @@ public class Connection {
         this.runtime = runtime;
         this.scriptManager = scriptManager;
         this.connectedAt = connectedAt;
+        AtomicInteger reopens = new AtomicInteger();
+        rpc.addConnectionResetListener(reopens::incrementAndGet);
+        runtime.setPipeLink(() -> new PipeLink(pipe.isOpen(), reopens.get()));
     }
 
     public String getName() { return name; }
