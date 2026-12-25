@@ -22,6 +22,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -64,8 +65,10 @@ class ScriptStopEnforcementTest {
     /**
      * Loads the classes a script run needs at normal priority, which can take minutes on
      * a starved script thread. Proves nothing by itself: every test starts its own.
+     * Timed, because this script never ends by itself if {@code run()} starts looping.
      */
     @BeforeAll
+    @Timeout(120)
     static void loadRunnerClasses() {
         ScriptRuntime runtime = new ScriptRuntime(new ScriptContextImpl(
                 mock(GameAPI.class), new EventBusImpl(), new MessageBusImpl())
