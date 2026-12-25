@@ -1,12 +1,17 @@
 package com.botwithus.bot.cli.gui.usermode.board;
 
+import com.botwithus.bot.api.BotScript;
+import com.botwithus.bot.api.ScriptContext;
+import com.botwithus.bot.api.config.ConfigField;
 import com.botwithus.bot.api.runtime.ScriptHealth;
+import com.botwithus.bot.api.ui.ScriptUI;
 import com.botwithus.bot.cli.CliContext;
 import com.botwithus.bot.cli.Connection;
 import com.botwithus.bot.cli.events.ClientKey;
 import com.botwithus.bot.cli.groups.GroupId;
 import com.botwithus.bot.cli.groups.GroupStore;
 import com.botwithus.bot.cli.groups.GroupsFile;
+import com.botwithus.bot.cli.gui.notify.MutableClock;
 import com.botwithus.bot.cli.management.ManagementFile;
 import com.botwithus.bot.cli.management.ManagementTargets;
 import com.botwithus.bot.cli.management.Target;
@@ -32,14 +37,18 @@ import java.util.ArrayDeque;
 import java.util.List;
 import java.util.Optional;
 import java.util.Queue;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -55,12 +64,14 @@ class LiveClientBoardTest {
     private static final String UUID = "3f9a1c2e58b04d7a9e216c0f4b7d2a18";
     private static final String CLOSED_UUID = "0a6d2f58c3e147b99f045e8b17a2d6c9";
     private static final double MID_JITTER = 0.5;
+    private static final long AWAIT_SECONDS = 10;
 
     @TempDir
     Path tempDir;
 
     private final Queue<Runnable> commandQueue = new ArrayDeque<>();
     private final Executor queued = commandQueue::add;
+    private final MutableClock clock = new MutableClock();
     private final BoardRegistry registry = new BoardRegistry(Clock.systemUTC());
     private CliContext ctx;
     private ScriptProfileStore profiles;
@@ -80,7 +91,7 @@ class LiveClientBoardTest {
         SdnCatalogueRefresher catalogue = new SdnCatalogueRefresher(
                 () -> new SdnCatalogueResult.Delivered(List.of(), false), Runnable::run,
                 InstantSource.system(), () -> MID_JITTER);
-        board = new LiveClientBoard(ctx, id -> { }, Clock.systemUTC(), catalogue,
+        board = new LiveClientBoard(ctx, id -> { }, clock, catalogue,
                 new SdnInstaller(tempDir, new InstalledScriptsLedger(tempDir, InstantSource.system())),
                 queued);
         drain();
@@ -169,6 +180,158 @@ class LiveClientBoardTest {
         verify(probe, never()).stop();
         verify(probe).start();
         verify(walk, never()).start();
+    }
+
+    // Fails if each reader rebuilds the cards (3 readings), or if a frame keeps the last one's (still running).
+    @Test
+    void theReadersOfOneFrame_shareOneReading_andTheNextFrameReadsAgain() {
+        ScriptRunner walk = runner("Walk to Flag", true);
+        registry.connect(connection(walk), UUID, "Kestrel Moor");
+
+        board.beginFrame();
+        List<ClientView> first = board.clients();
+        when(walk.isRunning()).thenReturn(false);
+        assertSame(first, board.clients());
+        assertSame(first, board.clients());
+        verify(walk, times(1)).getProfiler();
+        assertTrue(first.getFirst().isRunning());
+        board.endFrame();
+
+        board.beginFrame();
+        assertFalse(board.clients().getFirst().isRunning(), "stopped since the last frame");
+        board.endFrame();
+    }
+
+    // Fails if a caller between frames is given the last frame's cards.
+    @Test
+    void outsideAFrame_everyCallReadsAfresh() {
+        ScriptRunner walk = runner("Walk to Flag", true);
+        registry.connect(connection(walk), UUID, "Kestrel Moor");
+        board.beginFrame();
+        assertTrue(board.clients().getFirst().isRunning());
+        board.endFrame();
+
+        when(walk.isRunning()).thenReturn(false);
+        assertFalse(board.clients().getFirst().isRunning());
+        when(walk.isRunning()).thenReturn(true);
+        assertTrue(board.clients().getFirst().isRunning());
+    }
+
+    // Fails if the row keeps what it read before the first start: no UI and no settings, for good.
+    @Test
+    void aScriptThatBuildsItsUiInOnStart_showsItOnceStarted_onARealRunner() throws InterruptedException {
+        LateScript script = new LateScript();
+        ScriptRunner runner = new ScriptRunner(script, mock(ScriptContext.class));
+        registry.connect(connection(runner), UUID, "Kestrel Moor");
+        assertEquals(LateScript.BEFORE_START, shown());
+
+        runner.start();
+        try {
+            assertTrue(script.looping.await(AWAIT_SECONDS, TimeUnit.SECONDS), "onStart finished");
+            assertEquals(LateScript.AFTER_START, shown());
+        } finally {
+            script.release.countDown();
+            runner.stop();
+            assertTrue(runner.awaitStop(TimeUnit.SECONDS.toMillis(AWAIT_SECONDS)));
+        }
+    }
+
+    // Fails if a change during a run never shows, or if a throw escapes or sticks.
+    @Test
+    void aRunningScriptsDetails_followItWithinASecond_andAThrowReadsAsNoneMeanwhile() {
+        LateScript script = new LateScript();
+        ScriptRunner runner = runner("Late", true);
+        when(runner.getScript()).thenReturn(script);
+        registry.connect(connection(runner), UUID, "Kestrel Moor");
+        assertEquals(LateScript.BEFORE_START, shown());
+
+        script.onStart(mock(ScriptContext.class));
+        clock.advance(RunnerInfos.REFRESH);
+        assertEquals(LateScript.AFTER_START, shown());
+
+        script.isBroken = true;
+        clock.advance(RunnerInfos.REFRESH);
+        assertEquals(LateScript.BEFORE_START, shown());
+
+        script.isBroken = false;
+        clock.advance(RunnerInfos.REFRESH);
+        assertEquals(LateScript.AFTER_START, shown());
+    }
+
+    // Fails if details are remembered by script name: a reload brings a new runner with the old name.
+    @Test
+    void aReloadedScript_isReadAfresh_withNoTimePassing() {
+        LateScript old = new LateScript();
+        old.onStart(mock(ScriptContext.class));
+        ScriptRunner before = runner("Late", false);
+        when(before.getScript()).thenReturn(old);
+        registry.connect(connection(before), UUID, "Kestrel Moor");
+        assertEquals(LateScript.AFTER_START, shown());
+
+        ScriptRunner reloaded = runner("Late", false);
+        when(reloaded.getScript()).thenReturn(new LateScript());
+        connection(reloaded);
+
+        assertEquals(LateScript.BEFORE_START, shown());
+    }
+
+    /** What the only row says about its script: how many settings, and whether it has a UI. */
+    private record Shown(int settings, boolean hasUi) { }
+
+    private Shown shown() {
+        ScriptInfo info = board.clients().getFirst().scripts().getFirst().script();
+        return new Shown(info.settingsCount(), info.hasCustomUi());
+    }
+
+    /** Has no settings and no UI until its {@code onStart} builds them; then loops until released. */
+    private static final class LateScript implements BotScript {
+
+        static final Shown BEFORE_START = new Shown(0, false);
+        static final Shown AFTER_START = new Shown(1, true);
+
+        final CountDownLatch looping = new CountDownLatch(1);
+        final CountDownLatch release = new CountDownLatch(1);
+        volatile boolean isBroken;
+        private volatile List<ConfigField> fields = List.of();
+        private volatile ScriptUI ui;
+
+        @Override
+        public void onStart(ScriptContext ctx) {
+            fields = List.of(ConfigField.boolField("power", "Power", false));
+            ui = () -> { };
+        }
+
+        @Override
+        public int onLoop() {
+            looping.countDown();
+            try {
+                release.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            return -1;
+        }
+
+        @Override
+        public void onStop() { }
+
+        @Override
+        public List<ConfigField> getConfigFields() {
+            failIfBroken();
+            return fields;
+        }
+
+        @Override
+        public ScriptUI getUI() {
+            failIfBroken();
+            return ui;
+        }
+
+        private void failIfBroken() {
+            if (isBroken) {
+                throw new IllegalStateException("broken script");
+            }
+        }
     }
 
     private Connection connection(ScriptRunner... runners) {

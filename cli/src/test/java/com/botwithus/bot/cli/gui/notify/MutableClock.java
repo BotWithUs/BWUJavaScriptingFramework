@@ -6,14 +6,14 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 
-/** A clock the test moves by hand, so toast lifetimes can be stepped through. */
-final class MutableClock extends Clock {
+/** A clock the test moves by hand, so lifetimes and refreshes can be stepped through. */
+public final class MutableClock extends Clock {
 
     static final Instant START = Instant.parse("2026-01-01T00:00:00Z");
 
     private Instant now = START;
 
-    void advance(Duration by) {
+    public void advance(Duration by) {
         now = now.plus(by);
     }
 
