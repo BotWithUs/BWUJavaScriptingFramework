@@ -5,6 +5,7 @@ import com.botwithus.bot.api.ScriptContext;
 import com.botwithus.bot.api.ScriptManifest;
 import com.botwithus.bot.api.config.ConfigField;
 import com.botwithus.bot.api.config.ScriptConfig;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.slf4j.MDC;
 
@@ -54,6 +55,11 @@ class ScriptRunnerMdcTest {
         public void onConfigUpdate(ScriptConfig config) {}
     }
 
+    @BeforeAll
+    static void loadRunner() {
+        ScriptWaits.loadScriptRunner();
+    }
+
     @Test
     void mdcSetsDuringScriptExecution() throws Exception {
         MdcCapturingScript script = new MdcCapturingScript();
@@ -62,8 +68,8 @@ class ScriptRunnerMdcTest {
         runner.setConnectionName("TestConn");
 
         runner.start();
-        assertTrue(script.loopLatch.await(2, TimeUnit.SECONDS), "Script loop should execute");
-        Thread.sleep(100); // allow stop to complete
+        assertTrue(script.loopLatch.await(ScriptWaits.LIMIT_MS, TimeUnit.MILLISECONDS), "Script loop should execute");
+        assertTrue(runner.awaitStop(ScriptWaits.LIMIT_MS));
 
         assertEquals("MdcTestScript", script.capturedMdc.get("script.name"));
         assertEquals("TestConn", script.capturedMdc.get("connection.name"));
@@ -77,8 +83,8 @@ class ScriptRunnerMdcTest {
         runner.setConnectionName("TestConn");
 
         runner.start();
-        assertTrue(script.loopLatch.await(2, TimeUnit.SECONDS));
-        Thread.sleep(200); // allow MDC.clear() in finally block
+        assertTrue(script.loopLatch.await(ScriptWaits.LIMIT_MS, TimeUnit.MILLISECONDS));
+        assertTrue(runner.awaitStop(ScriptWaits.LIMIT_MS));
 
         assertFalse(runner.isRunning());
         // MDC is thread-local — cleared on the script's virtual thread, not this thread.
@@ -93,8 +99,8 @@ class ScriptRunnerMdcTest {
         ScriptRunner runner = new ScriptRunner(script, ctx);
 
         runner.start();
-        assertTrue(script.loopLatch.await(2, TimeUnit.SECONDS));
-        Thread.sleep(100);
+        assertTrue(script.loopLatch.await(ScriptWaits.LIMIT_MS, TimeUnit.MILLISECONDS));
+        assertTrue(runner.awaitStop(ScriptWaits.LIMIT_MS));
 
         assertEquals("MdcTestScript", script.capturedMdc.get("script.name"));
         assertNull(script.capturedMdc.get("connection.name"));
