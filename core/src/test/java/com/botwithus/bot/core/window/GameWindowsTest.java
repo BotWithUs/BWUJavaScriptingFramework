@@ -31,6 +31,7 @@ class GameWindowsTest {
                 () -> assertEquals(OptionalLong.empty(), GameWindows.mainWindowOf(self)),
                 () -> assertFalse(GameWindows.isWindowOf(0L, self)),
                 () -> assertFalse(GameWindows.isForeground(0L)),
+                () -> assertFalse(GameWindows.isHung(0L)),
                 () -> assertFalse(GameWindows.setOwner(0L, 0L)));
     }
 

@@ -40,6 +40,11 @@ import java.util.Set;
  * away hides the window until the game shows a new one, and unpins it once the
  * game's process has exited.</p>
  *
+ * <p>A game that stops responding owns nothing until it responds again
+ * ({@link HungGames}), because showing or raising a window waits for its owner,
+ * and every window of the host with it. Meanwhile the window keeps its place
+ * on the game as an ordinary window, not topmost.</p>
+ *
  * <p>The mouse pass-through is the viewport's {@code NoInputs} flag, set through
  * the window class each frame: the GLFW backend turns it into
  * {@code GLFW_MOUSE_PASSTHROUGH} at the start of every frame, and Dear ImGui
@@ -102,6 +107,8 @@ final class PinnedOverlays {
     private final Map<String, Size> sizes = new HashMap<>();
     /** Game windows Windows would not let own a window: these get the foreground fallback. */
     private final Set<Long> unownable = new HashSet<>();
+    /** Which games have stopped responding: these own no window for now. */
+    private final HungGames hungGames = new HungGames(GameWindows::isHung, System::nanoTime);
     private final double[] cursorX = new double[1];
     private final double[] cursorY = new double[1];
     private final int[] width = new int[1];
@@ -277,7 +284,8 @@ final class PinnedOverlays {
         if (onGame == null || unownable.contains(onGame.game())) {
             return new Applied(handle, window, isPinned, opacity, NO_WINDOW);
         }
-        return new Applied(handle, window, false, opacity, onGame.game());
+        long owner = hungGames.mayOwn(onGame.game()) ? onGame.game() : NO_WINDOW;
+        return new Applied(handle, window, false, opacity, owner);
     }
 
     /** Sets on the OS window what changed since {@code last}; returns what it now has. */

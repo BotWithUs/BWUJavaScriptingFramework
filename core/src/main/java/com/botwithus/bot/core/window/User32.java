@@ -26,6 +26,14 @@ final class User32 {
 
     /** {@code GW_OWNER} for {@code GetWindow}: the window's owner. */
     static final int GW_OWNER = 4;
+    /** {@code GW_HWNDPREV} for {@code GetWindow}: the window directly above. */
+    private static final int GW_HWNDPREV = 3;
+    private static final int SWP_NOSIZE = 0x0001;
+    private static final int SWP_NOMOVE = 0x0002;
+    private static final int SWP_NOACTIVATE = 0x0010;
+    private static final int SWP_NOOWNERZORDER = 0x0200;
+    /** Changes only the window's place in the stack. The owner is left out of it, or Windows would wait for it. */
+    private static final int SWP_ORDER_ONLY = SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
     /** {@code GWLP_HWNDPARENT}: for a top-level window, its owner. */
     static final int GWLP_HWNDPARENT = -8;
     /** A {@code RECT} is four ints: left, top, right, bottom. */
@@ -84,6 +92,21 @@ final class User32 {
     private static final MethodHandle GET_WINDOW_LONG_PTR = handle("GetWindowLongPtrW",
             FunctionDescriptor.of(ValueLayout.JAVA_LONG, ValueLayout.JAVA_LONG, ValueLayout.JAVA_INT));
 
+    /** {@code BOOL SetWindowPos(HWND, HWND insertAfter, int x, int y, int cx, int cy, UINT flags);} */
+    private static final MethodHandle SET_WINDOW_POS = handle("SetWindowPos",
+            FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_LONG, ValueLayout.JAVA_LONG,
+                    ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT,
+                    ValueLayout.JAVA_INT));
+
+    /** {@code BOOL IsHungAppWindow(HWND);} */
+    private static final MethodHandle IS_HUNG_APP_WINDOW = handle("IsHungAppWindow",
+            FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_LONG));
+
+    /** {@code BOOL AttachThreadInput(DWORD thread, DWORD toThread, BOOL attach);} */
+    private static final MethodHandle ATTACH_THREAD_INPUT = handle("AttachThreadInput",
+            FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT,
+                    ValueLayout.JAVA_INT));
+
     private User32() {
     }
 
@@ -106,6 +129,15 @@ final class User32 {
             MemorySegment pid = scratch.allocate(ValueLayout.JAVA_INT);
             int thread = (int) GET_WINDOW_THREAD_PROCESS_ID.invokeExact(window, pid);
             return thread == 0 ? 0L : Integer.toUnsignedLong(pid.get(ValueLayout.JAVA_INT, 0));
+        } catch (Throwable t) {
+            throw new IllegalStateException("GetWindowThreadProcessId invocation failed", t);
+        }
+    }
+
+    /** The id of the thread that created {@code window}, or 0 for no such window. */
+    static int threadIdOf(long window) {
+        try {
+            return (int) GET_WINDOW_THREAD_PROCESS_ID.invokeExact(window, MemorySegment.NULL);
         } catch (Throwable t) {
             throw new IllegalStateException("GetWindowThreadProcessId invocation failed", t);
         }
@@ -137,8 +169,29 @@ final class User32 {
 
     /** {@code window}'s owner, or 0 when it has none. */
     static long ownerOf(long window) {
+        return related(window, GW_OWNER);
+    }
+
+    /** The top-level window directly above {@code window}, or 0 for the topmost one. */
+    static long windowAbove(long window) {
+        return related(window, GW_HWNDPREV);
+    }
+
+    /**
+     * Puts {@code window} directly below {@code above}, or on top for 0, without
+     * moving, activating or resizing it, and without waiting for its owner.
+     */
+    static void placeBelow(long window, long above) {
         try {
-            return (long) GET_WINDOW.invokeExact(window, GW_OWNER);
+            int ignored = (int) SET_WINDOW_POS.invokeExact(window, above, 0, 0, 0, 0, SWP_ORDER_ONLY);
+        } catch (Throwable t) {
+            throw new IllegalStateException("SetWindowPos invocation failed", t);
+        }
+    }
+
+    private static long related(long window, int relation) {
+        try {
+            return (long) GET_WINDOW.invokeExact(window, relation);
         } catch (Throwable t) {
             throw new IllegalStateException("GetWindow invocation failed", t);
         }
@@ -178,6 +231,24 @@ final class User32 {
             return (long) SET_WINDOW_LONG_PTR.invokeExact(window, index, value);
         } catch (Throwable t) {
             throw new IllegalStateException("SetWindowLongPtrW invocation failed", t);
+        }
+    }
+
+    /** Whether Windows takes {@code window}'s thread to have stopped handling messages, for about 5 seconds. */
+    static boolean isHungAppWindow(long window) {
+        try {
+            return (int) IS_HUNG_APP_WINDOW.invokeExact(window) != 0;
+        } catch (Throwable t) {
+            throw new IllegalStateException("IsHungAppWindow invocation failed", t);
+        }
+    }
+
+    /** Gives two threads that share one input queue a queue each again. Returns whether they shared one. */
+    static boolean detachThreadInput(int thread, int otherThread) {
+        try {
+            return (int) ATTACH_THREAD_INPUT.invokeExact(thread, otherThread, 0) != 0;
+        } catch (Throwable t) {
+            throw new IllegalStateException("AttachThreadInput invocation failed", t);
         }
     }
 
