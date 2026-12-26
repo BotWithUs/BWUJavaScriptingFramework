@@ -104,14 +104,18 @@ import com.botwithus.bot.api.isc.MessageBus;
 import com.botwithus.bot.api.isc.SharedState;
 import com.botwithus.bot.api.script.ManagementContext;
 import com.botwithus.bot.api.script.ManagementScript;
+import com.botwithus.bot.core.cache.CacheHandles;
+import com.botwithus.bot.core.cache.CacheOpening;
+import com.botwithus.bot.core.cache.CacheSource;
+import com.botwithus.bot.core.cache.CacheSourceResolver;
 import com.botwithus.bot.core.cache.NXTCache;
-import com.botwithus.bot.api.gameval.GamevalIndex;
-import com.botwithus.bot.core.gameval.HostGamevals;
+import com.botwithus.bot.core.gameval.GamevalIndexes;
 import com.botwithus.bot.core.voice.VoiceConsent;
 import com.botwithus.bot.core.voice.VoiceConsentFile;
 import com.botwithus.bot.core.voice.VoiceInputService;
 
 import java.awt.image.BufferedImage;
+import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.file.Path;
 import java.time.Clock;
@@ -191,9 +195,8 @@ public class CliContext {
      * tags with it and every connection's {@code GameAPIImpl} reads it.
      */
     private final ManagementCallerTag managementCallerTag = new ManagementCallerTag();
-    private NXTCache nxtCache;
-    private boolean nxtCacheInitAttempted;
-    private GamevalIndex gamevals;
+    private final CacheHandles<NXTCache> nxtCaches;
+    private final GamevalIndexes gamevals;
     private final GroupStore groupStore;
     private final StartWhenBackQueue startWhenBack;
     private final StartWhenBackDrain startWhenBackDrain;
@@ -275,6 +278,20 @@ public class CliContext {
      *                   as the host events are delivered.
      */
     CliContext(LogBuffer logBuffer, LogCapture logCapture, Path groupsFile, Executor background) {
+        this(logBuffer, logCapture, groupsFile, background, cachePerClient(CliContext::openWithVarpWarmup),
+                GamevalIndexes.forHost(CliContext::cacheOfClient));
+    }
+
+    /**
+     * @param nxtCaches the game cache handles connections read. Package-private so a
+     *                  test can see which caches are opened without {@code NXTCache.dll}.
+     * @param gamevals  the gameval name indexes connections read, package-private for the
+     *                  same reason
+     */
+    CliContext(LogBuffer logBuffer, LogCapture logCapture, Path groupsFile, Executor background,
+               CacheHandles<NXTCache> nxtCaches, GamevalIndexes gamevals) {
+        this.nxtCaches = nxtCaches;
+        this.gamevals = gamevals;
         this.logBuffer = logBuffer;
         this.logCapture = logCapture;
         this.background = background;
@@ -299,73 +316,72 @@ public class CliContext {
     }
 
     /**
-     * Lazy-init the process-wide NXTCache handle the first time a connection
-     * is made. The same handle is shared across all GameAPIImpl instances —
-     * sqlite is safe to read from one connection, and reopening it per
-     * connection would waste startup time.
+     * The NXTCache handle for the client running as {@code clientPid}: the one
+     * already open on that client's cache directory, else a new one. Clients on
+     * one install share a handle and clients on different installs do not; see
+     * {@link CacheHandles}.
      *
-     * <p>{@link NXTCache#openForHost(long)} resolves its own local source — an
-     * explicit {@code -Dnxtcache.path} override, else the cache the client
-     * running as {@code clientPid} names in its own {@code preferences.cfg},
-     * else a known install location — so a shipped install needs no flag. It
-     * logs which of those it took. It never reads the cache over the network.
-     * Returns {@code null} when opening fails (no {@code NXTCache.dll}, or no
-     * local cache, whose reason is logged), in which case config-type lookups
-     * surface a clear error as before.</p>
+     * <p>{@link CacheSourceResolver} finds the directory (an explicit
+     * {@code -Dnxtcache.path} override, else the cache the client names in its
+     * own {@code preferences.cfg}, else a known install location), so a shipped
+     * install needs no flag, and it never reads the cache over the network.</p>
      *
-     * <p><b>The first connection's pid decides for the process.</b> This is
-     * one-shot by design — the handle is shared across every connection, as it
-     * was before — so a second client connected afterwards reads the first
-     * one's cache. That is right for the ordinary case of several accounts on
-     * one install and wrong for the rare one of a live and a beta client side
-     * by side; it is a pre-existing property of the shared handle rather than
-     * something the pid introduced.</p>
+     * <p>Returns {@code null}, with the reason logged, when there is no local
+     * cache or it does not open; config-type lookups on that connection then
+     * throw a clear error. The failure is not remembered, so the next connection
+     * tries again, but this one keeps its {@code null} until it reconnects as a
+     * new connection. An {@code NXTCache.dll} that does not load is the exception:
+     * the JVM tries that once, so it needs a host restart.</p>
      *
-     * @param clientPid the pid of the connection triggering this lazy init
+     * @param clientPid the pid of the client being connected
      */
-    private synchronized NXTCache getOrInitNxtCache(long clientPid) {
-        if (nxtCacheInitAttempted) {
-            return nxtCache;
-        }
-        nxtCacheInitAttempted = true;
+    private NXTCache nxtCacheFor(long clientPid) {
         try {
-            nxtCache = NXTCache.openForHost(clientPid);
+            return nxtCaches.forClient(clientPid);
+        } catch (LinkageError e) {
+            log.warn("NXTCache.dll could not be loaded, config-type lookups will throw until that is fixed "
+                    + "and the host restarted: {}", rootCause(e).getMessage());
         } catch (Throwable t) {
             log.warn("NXTCache failed to open, config-type lookups will throw: {}", t.getMessage());
         }
-        return nxtCache;
+        return null;
     }
 
-    /**
-     * Lazy-init the process-wide gameval name index, sharing one handle across
-     * every GameAPIImpl for the same reason {@link #getOrInitNxtCache(long)} does.
-     * Never null and never throws: when no {@code gameval.sqlite} is deployed
-     * (or it fails to open) this is {@link GamevalIndex#empty()}, whose lookups
-     * all come back empty, so scripts degrade instead of crashing. No separate
-     * "attempted" flag is needed — the empty index is itself a valid result.
-     *
-     * <p>The first connection's pid picks the game cache the index is checked
-     * against ({@link HostGamevals}): a stale index is rebuilt from that cache in
-     * the background and swapped in, with the shipped one served meanwhile.</p>
-     */
-    private synchronized GamevalIndex getOrInitGamevals(long clientPid) {
-        if (gamevals == null) {
-            gamevals = HostGamevals.openForHost(clientPid);
+    /** Where a failed class load says why: the error itself has no message, or names only the class. */
+    private static Throwable rootCause(Throwable thrown) {
+        Throwable root = thrown;
+        while (root.getCause() != null) {
+            root = root.getCause();
         }
-        return gamevals;
+        return root;
     }
 
     /**
-     * Release the shared gameval index. Called from the two shutdown paths
+     * Handles on the cache each client itself uses, found from its pid. Package-private
+     * so a test can check that with {@code opener} standing in for {@code NXTCache.dll}.
+     */
+    static CacheHandles<NXTCache> cachePerClient(CacheOpening.LocalOpener<NXTCache> opener) {
+        return new CacheHandles<>(CliContext::cacheOfClient, opener);
+    }
+
+    private static CacheSource cacheOfClient(long clientPid) {
+        return new CacheSourceResolver(clientPid).resolve();
+    }
+
+    private static NXTCache openWithVarpWarmup(Path directory) throws IOException {
+        NXTCache cache = NXTCache.openLocal(directory);
+        cache.startVarpInfoWarmup();
+        return cache;
+    }
+
+    /**
+     * Release the gameval indexes. Called from the two shutdown paths
      * (the {@code exit} command and the GUI's close handler) — not from
      * {@link #disconnectAll(boolean)}, which is also a mid-session operation.
-     * Clears the field, so a later connection simply reopens the index.
+     * A later connection simply opens its index again.
      */
-    public synchronized void closeGamevals() {
-        if (gamevals != null) {
-            gamevals.close();
-            gamevals = null;
-        }
+    public void closeGamevals() {
+        gamevals.close();
     }
 
     /**
@@ -909,11 +925,11 @@ public class CliContext {
         Instant connectedAt = o.connectedAt();
         EventBusImpl eventBus = o.eventBus();
         SharedRegionEventPump pump = o.pump();
-        GameAPIImpl gameAPI = new GameAPIImpl(rpc, getOrInitNxtCache(pid),
+        GameAPIImpl gameAPI = new GameAPIImpl(rpc, nxtCacheFor(pid),
                 () -> new GameSnapshotImpl(pump.region().snapshot()),
                 new StubGuard(),
                 eventBus::publish,
-                getOrInitGamevals(pid),
+                gamevals.forClient(pid),
                 pump.refusals());
         CharacterNameSource characterName =
                 new CharacterNameSource(statusTracker::requestRefresh, clock::instant);

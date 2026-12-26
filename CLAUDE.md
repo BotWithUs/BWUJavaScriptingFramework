@@ -334,14 +334,19 @@ Three things to keep straight when extending it:
   a ~70 MB read-only index of ~814k names baked offline from the game's index-67
   tables. Absent file → `GamevalIndex.empty()`, every lookup empty,
   `isAvailable()` false. Lookups are lazy and memoised (hits *and* misses);
-  eagerly loading the whole table would retain ~200 MB. One process-wide index
-  is opened at the composition root (`CliContext.getOrInitGamevals(pid)`,
-  `JBotApplication.main`) through `HostGamevals.openForHost(pid)` and shared by
-  every connection — the same treatment `NXTCache` gets.
+  eagerly loading the whole table would retain ~200 MB.
+- **One index per game cache directory, resolved for each connection**
+  (`core.gameval.GamevalIndexes`, owned by `CliContext`), like the `NXTCache` handles
+  and through the same `CacheHandles`: clients on one install share an index, clients
+  on two installs each read their own names. A client whose cache cannot be found or
+  opened, or has no index 67, reads the shipped index; all such clients share one, and
+  the result is not remembered, so the next connection looks again. The
+  `-Dbotwithus.gameval` override is one index for every client.
+  `JBotApplication` has one client and calls `HostGamevals.openForHost(pid)`.
 - **The host keeps the index current from the player's own cache**
   (`core.gameval.HostGamevals`). The shipped file goes stale with every game
-  update; since 951-1 the live cache carries index 67 itself. At startup the host
-  probes `nxt_gameval_index_version` on a *private* `NXTCache.openLocal` handle
+  update; since 951-1 the live cache carries index 67 itself. When a cache directory is
+  first used the host probes `nxt_gameval_index_version` on a *private* `NXTCache.openLocal` handle
   (no live fallback, so the names match the client the player runs) and reads, in
   order: the `-Dbotwithus.gameval` override untouched (nothing probed or built);
   `~/.botwithus/native/gameval-local/gameval-<index_version>.sqlite` if any host
@@ -356,8 +361,17 @@ Three things to keep straight when extending it:
     to `<pid>-<n>.build`, then renamed to a name that does not exist yet. Windows
     refuses to rename *over* a file sqlite holds open; renaming to a new name has
     no such problem, so any number of hosts can read the same file. A lock file
-    taken without waiting stops two hosts building the same version; the loser
-    polls for the winner's file in the background. Startup never waits on it.
+    keeps builds one at a time. Whoever finds it taken tries again in the background
+    for up to two minutes, because the build under way may be another install's
+    version. Connecting never waits on it.
+  - **Files of several versions coexist**, one per install in use. Opening a file sets
+    its modified time, and the sweep deletes another version only once it has gone
+    14 days unopened. At ~75 MB each, one install with one update a week holds up to
+    about 300 MB.
+  - **Installs on one `index_version` share a file.** Equal versions mean equal names
+    only for fully downloaded caches: the version belongs to index 67's reference
+    table, and the build does not check the stored archives against it. An older
+    archive left beside a newer table builds without an error, under the new version.
   - **A swap does not re-resolve ids already resolved.** A query built in
     `onStart` against the shipped DB keeps its ids until rebuilt. A build takes
     ~2–6 s on a real cache, which is why it runs in the background at all.
@@ -387,7 +401,7 @@ Things to keep straight:
   `-1`-default varp, so in practice unset player varbits read 0.)
 - **The cache lookup** (`NXTCache.varpInfo`, `nxt_get_varp_info`) is bound as an optional
   symbol: an older NXTCache.dll still loads, with defaults unverified. It runs only after a
-  background warm-up (`startVarpInfoWarmup`, called by `openForHost`), so no script thread
+  background warm-up (`startVarpInfoWarmup`, called when a host opens a cache), so no script thread
   pays for the first load. OK and NOT_FOUND answers are memoised; failures are retried.
   The struct mirror is `core/cache/VarpInfoAbi`, pinned by `VarpInfoAbiTest`.
 - **Batches are split at 256 ids**, the agent's cap, so no id is silently dropped.

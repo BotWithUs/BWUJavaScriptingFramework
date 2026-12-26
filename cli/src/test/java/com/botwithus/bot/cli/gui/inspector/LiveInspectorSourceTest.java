@@ -1,6 +1,10 @@
 package com.botwithus.bot.cli.gui.inspector;
 
 import com.botwithus.bot.api.config.ScriptConfig;
+import com.botwithus.bot.api.gameval.GamevalIndex;
+import com.botwithus.bot.api.gameval.GamevalType;
+import com.botwithus.bot.cli.Connection;
+import com.botwithus.bot.cli.FakeAgent;
 import com.botwithus.bot.cli.events.ClientKey;
 import com.botwithus.bot.cli.groups.GroupId;
 import com.botwithus.bot.cli.groups.GroupStore;
@@ -15,6 +19,7 @@ import com.botwithus.bot.cli.management.ManagementTargets;
 import com.botwithus.bot.cli.management.Target;
 import com.botwithus.bot.cli.management.TargetLabels;
 import com.botwithus.bot.core.config.ManagementSettingsStore;
+import com.botwithus.bot.core.impl.GameAPIImpl;
 import com.botwithus.bot.core.runtime.ManagementScriptRunner;
 import com.botwithus.bot.core.runtime.ManagementScriptRuntime;
 import com.botwithus.bot.core.runtime.RunnerListener;
@@ -34,6 +39,10 @@ import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /**
  * The management kind resolves from the management runtime, with no client
@@ -41,6 +50,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class LiveInspectorSourceTest {
 
+    private static final int ITEM = 1515;
     private static final String BREAKS_NAME = "Break Scheduler";
     private static final InspectorSubject.ManagementScript BREAKS =
             new InspectorSubject.ManagementScript(BREAKS_NAME);
@@ -128,6 +138,41 @@ class LiveInspectorSourceTest {
         runtime.registerScript(new TestScripts.BreakScheduler());
 
         assertEquals(Optional.empty(), source.resolve(BREAKS).orElseThrow().itemName().apply(995));
+    }
+
+    @Test
+    void aClientScriptsForm_namesItemsFromItsOwnClientAndLooksEachUpOnce() {
+        GamevalIndex liveNames = itemNamed("YEW_LOGS");
+        Connection live = clientRunningWoodcutting("BotWithUs_1", liveNames);
+        Connection beta = clientRunningWoodcutting("BotWithUs_2", itemNamed("MAGIC_LOGS"));
+        source = new LiveInspectorSource(() -> List.of(live, beta), () -> runtime, new ManagementAccess(targets,
+                settings, new TargetLabels(groups, uuid -> Optional.empty())));
+
+        assertAll(
+                () -> assertEquals(Optional.of("YEW_LOGS"), nameInForm(live)),
+                () -> assertEquals(Optional.of("MAGIC_LOGS"), nameInForm(beta)),
+                () -> assertEquals(Optional.of("YEW_LOGS"), nameInForm(live)));
+        verify(liveNames, times(1)).gameval(GamevalType.ITEM, ITEM);
+    }
+
+    /** What the form shows this frame: the dock resolves its subject anew every frame. */
+    private Optional<String> nameInForm(Connection client) {
+        return source.resolve(new ClientScript(client.getName(), "Woodcutting")).orElseThrow().itemName().apply(ITEM);
+    }
+
+    private static GamevalIndex itemNamed(String name) {
+        GamevalIndex index = mock(GamevalIndex.class);
+        when(index.gameval(GamevalType.ITEM, ITEM)).thenReturn(Optional.of(name));
+        return index;
+    }
+
+    private static Connection clientRunningWoodcutting(String pipe, GamevalIndex names) {
+        GameAPIImpl api = mock(GameAPIImpl.class);
+        when(api.gamevals()).thenReturn(names);
+        Connection client = new FakeAgent().connection(pipe);
+        client.setGameAPI(api);
+        client.getRuntime().registerScript(new TestScripts.Woodcutting());
+        return client;
     }
 
     /** Break Scheduler on Woodcutters (Oakheart, Fernmoss), Oakheart's Woodcutting and Fernmoss's Divination. */
