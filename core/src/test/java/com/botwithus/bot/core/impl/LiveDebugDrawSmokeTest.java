@@ -39,6 +39,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 
 /**
  * The debug-drawing API end to end against a running, injected client.
@@ -53,10 +54,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * quietly issued one call per primitive would still draw everything correctly and
  * would pass every functional assertion in this file; only the count catches it.</p>
  *
- * <p>Disabled by default — opt in with {@code -Dbotwithus.smoke.live=true}, which
- * the {@code :core:harnessTest} and {@code :core:liveSmokeTest} tasks set. Skips
- * (assumption) when no pipe is visible or the producer predates the debug-draw
- * method group. Read-only with respect to the game: it draws and clears its own
+ * <p>Disabled by default — run it with {@code :core:harnessTest}, which sets
+ * {@code botwithus.smoke.live}. Once asked for, it fails when no
+ * client is visible or the producer does not answer the debug-draw method group.
+ * Read-only with respect to the game: it draws and clears its own
  * overlay commands and queues no actions.</p>
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
@@ -100,15 +101,13 @@ class LiveDebugDrawSmokeTest {
 
     @BeforeAll
     void connect() {
-        AgentSelection.Attach agent = LiveAgent.attachOrSkip();
+        AgentSelection.Attach agent = LiveAgent.attachOrFail();
         PipeClient pipe = new PipeClient(agent.pipeName());
         rpc = new RpcClient(pipe);
         GameAPI api = new GameAPIImpl(rpc);
         draw = api.draw();
 
-        DrawStats stats = probeForDrawSupport();
-        Assumptions.assumeTrue(stats != null,
-                "producer has no debug_draw_* method group — rebuild and reinject the agent");
+        DrawStats stats = requireDrawSupport();
 
         wasEnabled = draw.isEnabled();
         if (!wasEnabled) {
@@ -119,12 +118,12 @@ class LiveDebugDrawSmokeTest {
                 stats.surfaceWidth(), stats.surfaceHeight());
     }
 
-    private DrawStats probeForDrawSupport() {
+    private DrawStats requireDrawSupport() {
         try {
             return draw.stats();
         } catch (RpcException e) {
-            log.info("debug_draw_stats unavailable: {}", e.getMessage());
-            return null;
+            return fail("the agent did not answer debug_draw_stats; if it predates the debug_draw_* "
+                    + "method group, rebuild and reinject it: " + e.getMessage(), e);
         }
     }
 

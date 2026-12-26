@@ -110,8 +110,10 @@ means present**: a present-but-blank pin (`-Dbotwithus.harness.pid=$PID` with `$
 unset) names no client and fails closed everywhere (selection refuses, auto-connect sees
 no pipe, `:cli:run` keeps auto-connect off). Only an absent property is unpinned.
 
-- **Live tests** choose with `core/src/test/.../test/LiveAgent` (`attachOrFail()` /
-  `attachOrSkip()`), a JUnit layer over `AgentPin`. A refusal always fails, never skips.
+- **Live tests** choose with `core/src/test/.../test/LiveAgent` (`attachOrFail()`),
+  a JUnit layer over `AgentPin`. A requested live run with no client, or a refusal, fails.
+  An opt-in property (`botwithus.smoke.*`, `botwithus.live.*`) on a test task that would
+  drop it stops the build and names the task to use.
   `core/build.gradle.kts` forwards the pid to every `Test` task; `liveAgentPinTest`
   (part of `check`) reruns `LiveAgentTest` with an impossible pid so the forwarding and
   the refusal path are exercised on every build.
@@ -164,7 +166,7 @@ Three rulesets apply, all with an empty bypass list, so they bind org admins too
   Both require **zero** approving reviews, and that is deliberate. The user reviews and merges PRs personally. GitHub forbids approving your own PR, so a required approval would need a second person that the project does not have. Agents open PRs and leave the merge to the user.
 - **`release tags are immutable`** (tags `v*`) — a release tag cannot be deleted, moved, or force-updated. That is what makes "a published version is never replaced" true at the git level and not just by workflow convention.
 
-`ci.yml` provides the required `build` check. **Its job must stay named `build`** — the required-check context is matched by job name, so renaming the job blocks every merge to `develop` and to `master` until both rulesets are updated to match.
+`ci.yml` provides the required `build` check. **Its job must stay named `build`** — the required-check context is matched by job name, so renaming the job blocks every merge to `develop` and to `master` until both rulesets are updated to match. A second job, `windows-tests`, runs the tests that need Windows and is not a required check. It finds them itself and fails when one did not run, except the opt-in classes listed with a reason in `.github/scripts/run-windows-tests.ps1`.
 
 **CI does not run `./gradlew build`.** It builds `:api :core :test-support :quest-core :skilling-core` and runs `:cli:check` (the `cli` tests, plus compiling the `preview` source set). `cli` needs nothing from `local.properties` to configure or test — every key it reads is optional and used only by `run` and the jlink/jpackage tasks — so keep it that way: a key that becomes required at configuration time breaks CI. The preview renders (`:cli:renderPreviews`, `:cli:previewSmokeTest`) need a desktop with OpenGL and are not run in CI. CI runs on Ubuntu, so a `cli` test that loads LWJGL natives needs the Linux classifier at test runtime — `cli/build.gradle.kts` adds it as a `testRuntimeOnly` `natives-linux` dependency, leaving the shipped runtime classpath Windows-only; without it the test passes locally and fails only in CI. `example-script` and `sdn-test-script` stay out: they reference quest constants that `quest-core` only generates when `quest.research.dir` points at the research data, and emits as a stub otherwise. Pull requests run CI whatever branch they target, so stacked PRs are checked too.
 
