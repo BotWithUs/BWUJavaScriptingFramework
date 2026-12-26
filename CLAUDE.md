@@ -337,7 +337,8 @@ Three things to keep straight when extending it:
   eagerly loading the whole table would retain ~200 MB. One process-wide index
   is opened at the composition root (`CliContext.getOrInitGamevals(pid)`,
   `JBotApplication.main`) through `HostGamevals.openForHost(pid)` and shared by
-  every connection — the same treatment `NXTCache` gets.
+  every connection, so the first client's cache picks the names. `NXTCache` differs: one
+  handle per game cache directory, resolved for each connection (`CacheHandles`).
 - **The host keeps the index current from the player's own cache**
   (`core.gameval.HostGamevals`). The shipped file goes stale with every game
   update; since 951-1 the live cache carries index 67 itself. At startup the host
@@ -387,7 +388,7 @@ Things to keep straight:
   `-1`-default varp, so in practice unset player varbits read 0.)
 - **The cache lookup** (`NXTCache.varpInfo`, `nxt_get_varp_info`) is bound as an optional
   symbol: an older NXTCache.dll still loads, with defaults unverified. It runs only after a
-  background warm-up (`startVarpInfoWarmup`, called by `openForHost`), so no script thread
+  background warm-up (`startVarpInfoWarmup`, called when a host opens a cache), so no script thread
   pays for the first load. OK and NOT_FOUND answers are memoised; failures are retried.
   The struct mirror is `core/cache/VarpInfoAbi`, pinned by `VarpInfoAbiTest`.
 - **Batches are split at 256 ids**, the agent's cap, so no id is silently dropped.
