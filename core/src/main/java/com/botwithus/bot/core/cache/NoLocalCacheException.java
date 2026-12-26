@@ -11,8 +11,16 @@ public final class NoLocalCacheException extends IOException {
 
     private static final long serialVersionUID = 1L;
 
-    /** @param reason why no local cache is available, as {@link CacheSource.Unavailable} gives it */
-    public NoLocalCacheException(String reason) {
-        super("no local game cache: " + reason);
+    private final boolean isExplicit;
+
+    /** @param source why no local cache is available */
+    public NoLocalCacheException(CacheSource.Unavailable source) {
+        super("no local game cache: " + source.reason());
+        this.isExplicit = source.isExplicit();
+    }
+
+    /** {@code true} when the operator's own {@code -D} setting caused this. */
+    public boolean isExplicit() {
+        return isExplicit;
     }
 }

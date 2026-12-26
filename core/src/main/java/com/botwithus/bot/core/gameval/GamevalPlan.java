@@ -6,10 +6,11 @@ import java.nio.file.Path;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.IntFunction;
+import java.util.function.Supplier;
 
 /**
- * Which gameval index a host should read, decided once at startup from what the
- * local game cache says and what is on disk. {@link #decide} is pure, so every
+ * Which gameval index to read for one game cache, decided when it is first opened
+ * from what that cache says and what is on disk. {@link #decide} is pure, so every
  * branch of the policy is unit-testable; {@link HostGamevals} carries it out.
  *
  * <p>The override ({@code -Dbotwithus.gameval}) is not a plan: it is checked
@@ -66,10 +67,11 @@ public sealed interface GamevalPlan {
      *
      * @param probe          what the local cache said
      * @param localBuild     the published local build for a version, if one exists
-     * @param shippedVersion the shipped DB's {@code meta.index_version}, if it has one
+     * @param shippedVersion the shipped DB's {@code meta.index_version}, if it has one;
+     *                       asked only when no local build decides it
      */
     static GamevalPlan decide(Probe probe, IntFunction<Optional<Path>> localBuild,
-                              Optional<String> shippedVersion) {
+                              Supplier<Optional<String>> shippedVersion) {
         return switch (probe) {
             case Probe.Unavailable unavailable -> new UseShipped(unavailable.reason());
             case Probe.Probed probed -> decideProbed(probed.version(), localBuild, shippedVersion);
@@ -78,7 +80,7 @@ public sealed interface GamevalPlan {
 
     private static GamevalPlan decideProbed(GamevalIndexVersion version,
                                             IntFunction<Optional<Path>> localBuild,
-                                            Optional<String> shippedVersion) {
+                                            Supplier<Optional<String>> shippedVersion) {
         return switch (version) {
             case GamevalIndexVersion.Absent absent -> new UseShipped(
                     "the local game cache has no gameval index (index 67; pre-951 or no "
@@ -93,13 +95,13 @@ public sealed interface GamevalPlan {
 
     private static GamevalPlan decidePresent(GamevalIndexVersion.Present present,
                                              IntFunction<Optional<Path>> localBuild,
-                                             Optional<String> shippedVersion) {
+                                             Supplier<Optional<String>> shippedVersion) {
         int version = present.value();
         Optional<Path> local = localBuild.apply(version);
         if (local.isPresent()) {
             return new UseLocal(local.get(), version);
         }
-        if (shippedVersion.filter(present.metaValue()::equals).isPresent()) {
+        if (shippedVersion.get().filter(present.metaValue()::equals).isPresent()) {
             return new UseShippedCurrent(version);
         }
         return new BuildThenSwap(version);

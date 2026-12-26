@@ -65,9 +65,9 @@ import static java.lang.foreign.ValueLayout.JAVA_LONG;
  * <h2>Threading</h2>
  * The native handle is <b>not</b> safe for concurrent use (it wraps a sqlite
  * connection and decoder state), but this class is: one instance is shared by
- * every connection and script thread, so every call on the handle runs under
- * one lock per instance ({@link HandleGuard}), and {@link #close()} takes the
- * same lock. Callers need no external synchronisation.
+ * every connection on the same cache directory ({@link CacheHandles}) and their
+ * script threads, so every call on the handle runs under one lock per instance
+ * ({@link HandleGuard}), and {@link #close()} takes the same lock. Callers need no external synchronisation.
  */
 public final class NXTCache implements AutoCloseable {
 
@@ -205,7 +205,8 @@ public final class NXTCache implements AutoCloseable {
     /**
      * Opens the local cache named by {@code -Dnxtcache.path=<dir>}, local only.
      * Returns {@code null} when the property is unset, so callers can degrade
-     * gracefully. Throws on actual open failure.
+     * gracefully. Throws on actual open failure, and {@link NoLocalCacheException}
+     * when the directory holds no cache.
      *
      * <p>{@code -Dnxtcache.live=true} is refused with {@link NoLocalCacheException}
      * rather than ignored: the host never reads the game cache over the network.</p>
@@ -234,10 +235,10 @@ public final class NXTCache implements AutoCloseable {
      * found this throws {@link NoLocalCacheException} with the reason, and the
      * caller leaves config-type lookups failing with that reason.</p>
      *
-     * @throws NoLocalCacheException when no local cache is available
-     * @throws IOException if the resolved directory cannot be opened. An explicit
-     *         override that names a bad directory fails here rather than
-     *         degrading, so the operator sees their own typo.
+     * @throws NoLocalCacheException when no local cache is available. An explicit
+     *         override that names a directory holding no cache fails here rather
+     *         than degrading, so the operator sees their own typo.
+     * @throws IOException if the resolved directory cannot be opened
      */
     public static NXTCache openForHost() throws IOException {
         NXTCache cache = open(new CacheSourceResolver().resolve());
@@ -263,7 +264,8 @@ public final class NXTCache implements AutoCloseable {
      *
      * @param clientPid the game client's process id, as carried by the agent's
      *                  pipe and shared-memory names
-     * @throws NoLocalCacheException when no local cache is available
+     * @throws NoLocalCacheException when no local cache is available, as for
+     *         {@link #openForHost()}
      * @throws IOException if the resolved directory cannot be opened
      */
     public static NXTCache openForHost(long clientPid) throws IOException {

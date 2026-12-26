@@ -105,7 +105,7 @@ class NXTCacheHostResolutionLiveTest {
         assertTrue(candidates.stream().anyMatch(CacheSourceResolver::holdsGameCache));
     }
 
-    /** The dev case: an explicit override still wins, and is still taken at its word. */
+    /** The dev case: an explicit override that holds a cache still wins. */
     @Test
     void anExplicitPathOverrideStillWins() throws IOException {
         String override = System.getProperty(CacheSourceResolver.PATH_PROPERTY);

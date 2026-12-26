@@ -15,12 +15,10 @@ import java.util.function.Supplier;
  * {@link GamevalCacheSource} over a private {@link NXTCache} handle on the
  * player's <b>local</b> game cache.
  *
- * <p>Private, and opened <b>without</b> the live-JS5 fallback, for two reasons.
- * The host's shared handle has the fallback on before anything probes it, so its
- * index 67 could come from the network rather than the client the player runs —
- * and the names must match that client. And a build takes seconds; on the shared
- * handle it would hold that handle's lock and stall every config-type lookup for
- * the duration. Calls on different handles may run concurrently.</p>
+ * <p>Private because a build takes seconds: on the host's shared handle it would
+ * hold that handle's lock and stall every config-type lookup for the duration.
+ * Calls on different handles may run concurrently. Like every handle the host
+ * opens it reads the disk only, so the names match the client the player runs.</p>
  */
 public final class NxtCacheGamevalSource implements GamevalCacheSource {
 
@@ -50,8 +48,9 @@ public final class NxtCacheGamevalSource implements GamevalCacheSource {
             return new GamevalSourceOpener.Opening.Unavailable(missing);
         }
         return switch (resolve.get()) {
+            // The reason is left to whoever opens the client's cache handle, which reports it.
             case CacheSource.Unavailable unavailable -> new GamevalSourceOpener.Opening.Unavailable(
-                    "no local game cache: " + unavailable.reason());
+                    "there is no local game cache to read names from");
             case CacheSource.LocalDirectory local -> openLocal(local.directory());
         };
     }

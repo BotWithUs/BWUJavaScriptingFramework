@@ -250,9 +250,8 @@ public class GameAPIImpl implements GameAPI {
     private final Consumer<? super GameEvent> eventPublisher;
 
     /**
-     * Gameval name → id resolver. Process-wide: the composition root opens one
-     * index over {@code ~/.botwithus/native/gameval.sqlite} and passes the same
-     * instance to every connection. Never {@code null} — callers that have no
+     * Gameval name → id resolver, shared by the connections whose clients play from
+     * the same game cache (see {@code GamevalIndexes}). Never {@code null} — callers that have no
      * index pass {@link GamevalIndex#empty()}, whose lookups all come back empty.
      */
     private final GamevalIndex gamevals;
@@ -413,7 +412,7 @@ public class GameAPIImpl implements GameAPI {
     /**
      * Full ctor, additionally taking the shared {@link GamevalIndex} that
      * resolves gameval symbolic names. Production wiring opens one index per
-     * process and hands the same instance to every connection; the shorter ctors
+     * game cache and hands it to every connection on that cache; the shorter ctors
      * chain to {@link GamevalIndex#empty()} so tests and legacy callers keep
      * compiling and simply resolve no names.
      */
@@ -1974,8 +1973,8 @@ public class GameAPIImpl implements GameAPI {
 
     // ---------------------------------------------------------------- Config-type lookups (NXTCache-backed)
     //
-    // Each lookup goes through the embedded NXTCache.dll (sqlite + live JS5
-    // fallback) instead of round-tripping over the pipe. The producer-side
+    // Each lookup goes through the embedded NXTCache.dll (the local sqlite
+    // cache only) instead of round-tripping over the pipe. The producer-side
     // get_*_type RPC handlers were removed alongside the nav graph CRUD —
     // these methods are the sole config-type entry point now.
 
