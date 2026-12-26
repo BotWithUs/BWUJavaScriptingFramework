@@ -13,8 +13,6 @@ import java.util.OptionalLong;
  */
 public final class GameWindows {
 
-    /** Stops the walk over the desktop's top-level windows should it never end. */
-    private static final int MAX_TOP_LEVEL_WINDOWS = 65_536;
     private static final boolean IS_WINDOWS = System.getProperty("os.name", "").startsWith("Windows");
 
     private GameWindows() {
@@ -22,27 +20,26 @@ public final class GameWindows {
 
     /**
      * The game window of the process {@code pid}: its largest visible top-level
-     * window that no other window owns, or empty when it shows none.
+     * window that no other window owns, or empty when it shows none. A minimised
+     * window counts at the size it is restored to, and one of no size that is
+     * not minimised is never the game's ({@link CandidateWindow#largest}).
      */
     public static OptionalLong mainWindowOf(long pid) {
         if (!IS_WINDOWS) {
             return OptionalLong.empty();
         }
-        long best = 0L;
-        long bestArea = -1L;
-        long window = User32.nextTopLevelWindow(0L);
-        for (int seen = 0; window != 0L && seen < MAX_TOP_LEVEL_WINDOWS; seen++) {
-            if (isCandidate(window, pid)) {
-                long area = User32.clientAreaOnScreen(window)
-                        .map(a -> (long) a.width() * a.height()).orElse(0L);
-                if (area > bestArea) {
-                    best = window;
-                    bestArea = area;
-                }
-            }
-            window = User32.nextTopLevelWindow(window);
+        return CandidateWindow.largest(User32.topLevelWindows().stream()
+                .filter(window -> isCandidate(window, pid))
+                .map(GameWindows::describe)
+                .toList());
+    }
+
+    private static CandidateWindow describe(long window) {
+        if (User32.isIconic(window)) {
+            return new CandidateWindow(window, true, User32.restoredArea(window));
         }
-        return best == 0L ? OptionalLong.empty() : OptionalLong.of(best);
+        long area = User32.clientAreaOnScreen(window).map(a -> (long) a.width() * a.height()).orElse(0L);
+        return new CandidateWindow(window, false, area);
     }
 
     private static boolean isCandidate(long window, long pid) {
