@@ -159,7 +159,10 @@ public interface ClientOrchestrator {
 
     // ── Schedule cancellation ───────────────────────────────────────────
 
-    /** Cancels a single schedule on the named client. */
+    /**
+     * Cancels a single schedule on the named client. A run that is already going is left
+     * alone, and is no longer stopped after the schedule's {@code maxDuration}.
+     */
     boolean cancelSchedule(String clientName, String scheduleId);
 
     /** Cancels every schedule on every client in a group; one result per cancellation. */

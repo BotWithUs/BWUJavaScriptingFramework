@@ -181,20 +181,40 @@ class ScriptSchedulerRepeatTest {
     }
 
     @Test
-    void twoSchedulesForOneScript_tickAndCancelOfOne_leaveTheTimerOfTheOther() throws Exception {
-        CompletableFuture<String> unlimited = new CompletableFuture<>();
+    void twoSchedulesForOneScript_tickOfOne_leavesTheTimerOfTheOther() throws Exception {
         // Made inside the first tick, so that its own ticks come before that tick's stop timer.
         onTick = tick -> {
             if (tick == 1) {
-                unlimited.complete(scheduler.runEvery(SCRIPT, INTERVAL.dividedBy(5), FAR_OFF));
+                scheduler.runEvery(SCRIPT, INTERVAL.dividedBy(5), FAR_OFF);
             }
             return true;
         };
 
         scheduler.runEvery(SCRIPT, INTERVAL.multipliedBy(4), INTERVAL);
         awaitStops(1);
-        assertTrue(scheduler.cancel(unlimited.join()));
-        awaitStops(1);
+    }
+
+    @Test
+    void twoSchedulesForOneScript_cancelOfOne_leavesTheTimerOfTheOther() throws Exception {
+        String other = scheduler.runEvery(SCRIPT, FAR_OFF, FAR_OFF);
+        CompletableFuture<List<Integer>> stoppedAtCancel = new CompletableFuture<>();
+        // Queued by the first tick, so the cancel comes after it but before its stop timer.
+        // No later tick starts a run, so that timer is the only one that can stop the script.
+        onTick = tick -> {
+            if (tick == 1) {
+                submit(Duration.ZERO, () -> {
+                    assertTrue(scheduler.cancel(other));
+                    return List.copyOf(stoppedRuns);
+                }).thenAccept(stoppedAtCancel::complete);
+            }
+            return tick == 1;
+        };
+
+        scheduler.runEvery(SCRIPT, INTERVAL, INTERVAL);
+        assertEquals(List.of(), stoppedAtCancel.get(LIMIT_SECONDS, TimeUnit.SECONDS));
+        awaitEverythingDueWithin(INTERVAL);
+
+        assertEquals(List.of(1), stoppedRuns);
     }
 
     // ── Next run ───────────────────────────────────────────────────────────────
@@ -285,11 +305,15 @@ class ScriptSchedulerRepeatTest {
 
     /** Runs a task on the scheduler's only thread: after everything due earlier, and never during a tick. */
     private <T> T onScheduler(Duration delay, Supplier<T> task) throws Exception {
+        return submit(delay, task).get(LIMIT_SECONDS, TimeUnit.SECONDS);
+    }
+
+    private <T> CompletableFuture<T> submit(Duration delay, Supplier<T> task) {
         String marker = MARKER + markers.incrementAndGet();
         return CompletableFuture.supplyAsync(task, work -> {
             markerTasks.put(marker, work);
             scheduler.runAfter(marker, delay);
-        }).get(LIMIT_SECONDS, TimeUnit.SECONDS);
+        });
     }
 
     private void awaitEverythingDueWithin(Duration delay) throws Exception {
