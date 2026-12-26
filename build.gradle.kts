@@ -78,4 +78,30 @@ subprojects {
     }
 }
 
+// Tests that need a live game, launcher or native artifact are off until a system
+// property asks for them. Gradle does not pass its own -D flags on to the test JVM,
+// so a task that neither sets nor forwards the property would skip the test and
+// still pass. Stop instead, and name the tasks that take it. This looks at the task
+// graph, not in a doFirst, so an up-to-date or cached test task is caught as well.
+val optInPrefixes = listOf("botwithus.smoke.", "botwithus.live.")
+val optInProperties = setOf("botwithus.varp.lobby", "botwithus.gameval.build.live",
+        "worldwalker.testArtifact", "worldwalker.f2pArtifact")
+gradle.taskGraph.whenReady {
+    val requested = System.getProperties().stringPropertyNames().sorted()
+        .filter { name -> name in optInProperties || optInPrefixes.any(name::startsWith) }
+        .filter { System.getProperty(it) != "false" }
+    val scheduled = allTasks.filterIsInstance<Test>()
+    requested.forEach { property ->
+        val dropping = scheduled.filter { property !in it.systemProperties }
+        if (dropping.isNotEmpty()) {
+            val taking = subprojects.flatMap { it.tasks.withType<Test>() }
+                .filter { property in it.systemProperties }.map { it.path }
+            throw GradleException("-D$property was set, but ${dropping.joinToString { it.path }} " +
+                    "would ignore it and skip the tests it asks for. " +
+                    if (taking.isEmpty()) "No test task takes this property; check its name."
+                    else "Run it on its own with: ${taking.joinToString(" or ")}.")
+        }
+    }
+}
+
 tasks.register<CreateScript>("createScript")

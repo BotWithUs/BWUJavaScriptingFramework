@@ -55,7 +55,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * compounding, so a pass would mean nothing).</p>
  *
  * <p><b>This test moves the character</b>: it clicks between the tile the player stands on and
- * the one east of it. Gated behind {@code -Dbotwithus.live.sessionPacing=true}; use a
+ * the one east of it. Opt in with {@code -Dbotwithus.live.sessionPacing=true}
+ * on top of {@code :core:harnessTest}; use a
  * disposable account standing on open ground.</p>
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)

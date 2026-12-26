@@ -386,7 +386,8 @@ tasks.register<Test>("harnessTest") {
            "botwithus.live.lodestones", "botwithus.live.clientState",
            "botwithus.live.protectedAccount", "botwithus.live.tierTwo",
            "botwithus.live.leaveWorld", "botwithus.live.cacheReads",
-           "botwithus.live.cacheHoldMs", "botwithus.live.sessionPacing").forEach { key ->
+           "botwithus.live.cacheHoldMs", "botwithus.live.sessionPacing",
+           "botwithus.varp.lobby").forEach { key ->
         System.getProperty(key)?.let { systemProperty(key, it) }
     }
     testLogging {
@@ -523,6 +524,8 @@ tasks.register<Test>("launcherLiveTest") {
     filter {
         includeTestsMatching(LAUNCHER_SCOPE_LIVE_TEST)
     }
+    // The verdict depends on this Windows session, not on inputs Gradle can see.
+    outputs.upToDateWhen { false }
 }
 
 // A development tool for the launcher acceptance runs (FullPipeDriver): drives

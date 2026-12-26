@@ -110,9 +110,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * test observed rather than one it assumed from {@code isMoving()} at the start.</p>
  *
  * <p>Read-only with respect to the game: it draws and clears its own overlay commands
- * and queues no actions. Disabled by default — opt in with
- * {@code -Dbotwithus.smoke.live=true}, which {@code :core:harnessTest} and
- * {@code :core:liveSmokeTest} set.</p>
+ * and queues no actions. Disabled by default — run it with
+ * {@code :core:harnessTest}, which sets {@code botwithus.smoke.live}.</p>
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @EnabledIfSystemProperty(named = "botwithus.smoke.live", matches = "true")

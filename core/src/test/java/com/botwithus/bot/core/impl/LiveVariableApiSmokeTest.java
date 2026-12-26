@@ -34,8 +34,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * BotScript takes — so it exercises the producer var-read RPCs and the
  * consumer-side varbit decode together.
  *
- * <p>Disabled by default — opt in with {@code -Dbotwithus.smoke.live=true} (the
- * {@code :core:liveSmokeTest} Gradle task sets it). Requires the rebuilt
+ * <p>Disabled by default — run it with the {@code :core:liveSmokeTest}
+ * Gradle task, which sets {@code botwithus.smoke.live}. Requires the rebuilt
  * NXTLibrary DLL injected into a client that is at least at the lobby (vars only
  * populate from game-state 20 up); the class fails when no client is visible and
  * self-skips below that state.</p>

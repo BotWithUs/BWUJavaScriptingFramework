@@ -53,8 +53,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * than by trusting that the two implementations agree.</p>
  *
  * <p>Read-only with respect to the game: it draws and clears its own overlay commands
- * and queues no actions. Disabled by default — opt in with
- * {@code -Dbotwithus.smoke.live=true}. Once asked for, it fails when no client is visible
+ * and queues no actions. Disabled by default — run it with
+ * {@code :core:harnessTest}, which sets {@code botwithus.smoke.live}. Once asked for, it fails when no client is visible
  * or the agent has no {@code highlight_*} group.</p>
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)

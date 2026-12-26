@@ -54,8 +54,8 @@ import static org.junit.jupiter.api.Assertions.fail;
  * quietly issued one call per primitive would still draw everything correctly and
  * would pass every functional assertion in this file; only the count catches it.</p>
  *
- * <p>Disabled by default — opt in with {@code -Dbotwithus.smoke.live=true}, which
- * the {@code :core:harnessTest} task sets. Once asked for, it fails when no
+ * <p>Disabled by default — run it with {@code :core:harnessTest}, which sets
+ * {@code botwithus.smoke.live}. Once asked for, it fails when no
  * client is visible or the producer does not answer the debug-draw method group.
  * Read-only with respect to the game: it draws and clears its own
  * overlay commands and queues no actions.</p>
