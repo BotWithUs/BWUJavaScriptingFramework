@@ -56,3 +56,33 @@ jobs:
           path: '**/build/test-results/test/*.xml'
           if-no-files-found: ignore
           retention-days: 14
+
+  # The tests the Linux job skips because they need Windows. Not a required
+  # check: the branch rulesets name only `build`. The script fails when a test it
+  # expects did not run, so a green tick here means they ran.
+  windows-tests:
+    name: windows-tests
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: corretto
+          java-version: '25'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Run the tests that need Windows
+        shell: pwsh
+        run: ./.github/scripts/run-windows-tests.ps1
+
+      - name: Upload test results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-test-results
+          path: '**/build/test-results/test/*.xml'
+          if-no-files-found: ignore
+          retention-days: 14
