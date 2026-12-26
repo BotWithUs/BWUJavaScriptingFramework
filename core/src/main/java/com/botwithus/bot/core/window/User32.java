@@ -32,7 +32,7 @@ final class User32 {
     private static final int SWP_NOMOVE = 0x0002;
     private static final int SWP_NOACTIVATE = 0x0010;
     private static final int SWP_NOOWNERZORDER = 0x0200;
-    /** Changes only the window's place in the stack. The owner is left out of it, or Windows would wait for it. */
+    /** Changes only the window's own place in the stack: not its size, position, activation or owner. */
     private static final int SWP_ORDER_ONLY = SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
     /** {@code GWLP_HWNDPARENT}: for a top-level window, its owner. */
     static final int GWLP_HWNDPARENT = -8;
@@ -179,7 +179,7 @@ final class User32 {
 
     /**
      * Puts {@code window} directly below {@code above}, or on top for 0, without
-     * moving, activating or resizing it, and without waiting for its owner.
+     * moving, activating or resizing it, or moving its owner in the stack.
      */
     static void placeBelow(long window, long above) {
         try {

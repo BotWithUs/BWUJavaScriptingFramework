@@ -4,9 +4,20 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
 
+import java.lang.foreign.Arena;
+import java.lang.foreign.FunctionDescriptor;
+import java.lang.foreign.Linker;
+import java.lang.foreign.SymbolLookup;
+import java.lang.foreign.ValueLayout;
+import java.lang.invoke.MethodHandle;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.OptionalLong;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -16,12 +27,15 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
  * The user32 bindings against the real desktop: the test JVM shows no window,
- * and Explorer, where it runs, shows its taskbar.
+ * only creates hidden ones, and Explorer, where it runs, shows its taskbar.
  */
 @EnabledOnOs(OS.WINDOWS)
 class GameWindowsTest {
 
     private static final String EXPLORER = "explorer.exe";
+    /** {@code WS_POPUP}, without {@code WS_VISIBLE}: a top-level window that is never shown. */
+    private static final int WS_POPUP = 0x80000000;
+    private static final long TIMEOUT_SECONDS = 10;
 
     @Test
     void aProcessShowingNoWindow_hasNoGameWindow() {
@@ -51,5 +65,76 @@ class GameWindowsTest {
                 () -> assertFalse(GameWindows.isWindowOf(window, ProcessHandle.current().pid())),
                 () -> assertTrue(area.isPresent()),
                 () -> assertTrue(area.orElseThrow().width() > 0 && area.orElseThrow().height() > 0));
+    }
+
+    @Test
+    void windowOwnedAcrossThreads_isAboveItsOwner_andKeepsItsOwnInputQueue() throws Throwable {
+        long window = createHiddenWindow();
+        CompletableFuture<Long> created = new CompletableFuture<>();
+        CountDownLatch isDone = new CountDownLatch(1);
+        Thread ownerThread = Thread.ofPlatform().start(() -> holdHiddenWindow(created, isDone));
+        try {
+            long owner = created.get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            assertFalse(isAbove(window, owner), "already above, so this shows nothing");
+
+            assertTrue(GameWindows.setOwner(window, owner));
+
+            assertAll(
+                    () -> assertTrue(isAbove(window, owner), "above its owner"),
+                    () -> assertFalse(User32.detachThreadInput(User32.threadIdOf(window), User32.threadIdOf(owner)),
+                            "still shared an input queue"));
+        } finally {
+            GameWindows.setOwner(window, 0L);
+            destroyWindow(window);
+            isDone.countDown();
+            assertTrue(ownerThread.join(Duration.ofSeconds(TIMEOUT_SECONDS)));
+        }
+        assertFalse(User32.isWindow(window));
+        assertFalse(User32.isWindow(created.join()));
+    }
+
+    /** Creates a window on this thread, and destroys it here once {@code isDone}. */
+    private static void holdHiddenWindow(CompletableFuture<Long> created, CountDownLatch isDone) {
+        try {
+            long window = createHiddenWindow();
+            created.complete(window);
+            isDone.await();
+            destroyWindow(window);
+        } catch (Throwable t) {
+            created.completeExceptionally(t);
+        }
+    }
+
+    private static boolean isAbove(long window, long other) {
+        long above = User32.windowAbove(other);
+        while (above != 0L && above != window) {
+            above = User32.windowAbove(above);
+        }
+        return above == window;
+    }
+
+    /** A never shown window of this thread, by {@code CreateWindowExW}. */
+    private static long createHiddenWindow() throws Throwable {
+        MethodHandle create = user32("CreateWindowExW", FunctionDescriptor.of(ValueLayout.JAVA_LONG,
+                ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_INT,
+                ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT,
+                ValueLayout.JAVA_LONG, ValueLayout.JAVA_LONG, ValueLayout.JAVA_LONG, ValueLayout.JAVA_LONG));
+        try (Arena scratch = Arena.ofConfined()) {
+            long window = (long) create.invokeExact(0, scratch.allocateFrom("STATIC", StandardCharsets.UTF_16LE),
+                    scratch.allocateFrom("", StandardCharsets.UTF_16LE), WS_POPUP, 0, 0, 1, 1, 0L, 0L, 0L, 0L);
+            assertTrue(window != 0L, "no window created");
+            return window;
+        }
+    }
+
+    private static void destroyWindow(long window) throws Throwable {
+        MethodHandle destroy = user32("DestroyWindow",
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_LONG));
+        assertTrue((int) destroy.invokeExact(window) != 0, "window not destroyed");
+    }
+
+    private static MethodHandle user32(String name, FunctionDescriptor descriptor) {
+        SymbolLookup library = SymbolLookup.libraryLookup("user32", Arena.global());
+        return Linker.nativeLinker().downcallHandle(library.find(name).orElseThrow(), descriptor);
     }
 }
