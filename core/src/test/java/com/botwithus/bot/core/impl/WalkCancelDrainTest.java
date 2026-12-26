@@ -16,6 +16,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -31,6 +33,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
@@ -309,15 +312,35 @@ class WalkCancelDrainTest {
         assertEquals(WalkState.CANCELLED.wireName(), stateAs("A"));
     }
 
-    @Test
-    void walkThatFails_isStillReportedAsFailed() throws Exception {
+    /** The recorded state and the published event always agree, whatever the executor answers. */
+    @ParameterizedTest
+    @EnumSource(WwStatus.class)
+    void everyExecutorStatus_hasOneStateAndItsEvent(WwStatus status) {
         join(startWalkAs("A", () -> {
             running.countDown();
-            return WwStatus.FAILED;
+            return status;
         }));
 
-        assertEquals(List.of(WalkFailedEvent.class), eventTypes());
-        assertEquals(WalkState.FAILED.wireName(), stateAs("A"));
+        WalkState state = switch (status) {
+            case ARRIVED -> WalkState.ARRIVED;
+            case CANCELLED -> WalkState.CANCELLED;
+            case FAILED, UNKNOWN -> WalkState.FAILED;
+        };
+        GameEvent event = events.getFirst();
+        assertEquals(state.wireName(), stateAs("A"));
+        assertEquals(1, events.size());
+        switch (event) {
+            case WalkArrivedEvent e -> assertEnded(WalkState.ARRIVED, state, e.targetX(), e.targetY());
+            case WalkCancelledEvent e -> assertEnded(WalkState.CANCELLED, state, e.targetX(), e.targetY());
+            case WalkFailedEvent e -> assertEnded(WalkState.FAILED, state, e.targetX(), e.targetY());
+            default -> fail("not a walk event: " + event);
+        }
+    }
+
+    private static void assertEnded(WalkState published, WalkState expected, int x, int y) {
+        assertEquals(expected, published);
+        assertEquals(X, x);
+        assertEquals(Y, y);
     }
 
     @Test

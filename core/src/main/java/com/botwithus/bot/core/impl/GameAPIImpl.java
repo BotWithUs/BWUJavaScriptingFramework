@@ -1622,20 +1622,26 @@ public class GameAPIImpl implements GameAPI {
         } finally {
             // Nothing below touches the character. This is also what withdraws the lease of a
             // walk whose canceller stopped waiting for it.
-            releaseWalkLease(lease, terminalState(status));
-            switch (status) {
-                case ARRIVED   -> publisher.accept(new WalkArrivedEvent(x, y));
-                case CANCELLED -> publisher.accept(new WalkCancelledEvent(x, y));
-                default        -> publisher.accept(new WalkFailedEvent(x, y));
-            }
+            WalkState ending = terminalState(status);
+            releaseWalkLease(lease, ending);
+            publisher.accept(terminalEvent(ending, x, y));
         }
     }
 
+    /** The one reading of an executor's status; whatever reports a walk's ending starts from it. */
     private static WalkState terminalState(WwStatus status) {
         return switch (status) {
             case ARRIVED   -> WalkState.ARRIVED;
             case CANCELLED -> WalkState.CANCELLED;
             default        -> WalkState.FAILED;
+        };
+    }
+
+    private static GameEvent terminalEvent(WalkState ending, int x, int y) {
+        return switch (ending) {
+            case ARRIVED   -> new WalkArrivedEvent(x, y);
+            case CANCELLED -> new WalkCancelledEvent(x, y);
+            default        -> new WalkFailedEvent(x, y);
         };
     }
 
