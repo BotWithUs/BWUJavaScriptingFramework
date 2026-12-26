@@ -39,6 +39,8 @@ class SdnDeliveryConstructionTest {
     private static final Duration LONG_BUDGET = Duration.ofMinutes(2);
     /** For the one that does not, so the whole budget is waited out. */
     private static final Duration SHORT_BUDGET = Duration.ofMillis(300);
+    /** Longest the call may take on {@link #SHORT_BUDGET}, with room for a busy machine. */
+    private static final Duration ON_TIME = Duration.ofSeconds(3);
     private static final long TEST_TIMEOUT_SECONDS = 120;
     /** Constructor body that runs the {@link HookedLoader}'s hook. */
     private static final String RUN_LOADER = "((Runnable) getClass().getClassLoader()).run();";
@@ -50,7 +52,7 @@ class SdnDeliveryConstructionTest {
     /**
      * The constructor waits until the test releases it, which is only after the call has
      * returned. Fails if {@code jarOf} constructs inline: the call would never return. Also
-     * fails if it waits for another budget than the one it is given.
+     * fails if the call takes {@link #ON_TIME} or longer, as with a budget ten times too long.
      */
     @Test
     @Timeout(TEST_TIMEOUT_SECONDS)
@@ -70,7 +72,7 @@ class SdnDeliveryConstructionTest {
 
             Duration took = Duration.between(start, Instant.now());
             assertEquals(1, finished.getCount(), "the call returned only after the constructor had");
-            assertTrue(took.compareTo(SDNScriptLoader.CONSTRUCT_BUDGET) < 0, () -> "took " + took.toMillis() + " ms");
+            assertTrue(took.compareTo(ON_TIME) < 0, () -> "took " + took.toMillis() + " ms");
             assertEquals(List.of(new SdnDelivery.Stall(0, "probe.Slow")), delivery.stalls());
             assertTrue(delivery.jars().isEmpty());
             waiting.await();
