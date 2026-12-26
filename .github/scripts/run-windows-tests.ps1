@@ -25,8 +25,6 @@ $maySkip = @{
         'opt-in (botwithus.smoke.live): writes to the user''s credential store'
     'com.botwithus.bot.core.voice.SapiVoiceLiveTest' =
         'opt-in (botwithus.smoke.live): needs a speech recogniser and a voice'
-    'com.botwithus.bot.core.window.GameWindowsTest#explorersWindow_isFound_belongsToIt_andHasAnArea' =
-        'needs an Explorer window on the desktop, which a hosted runner may not have'
 }
 
 function Find-Tests($root) {
