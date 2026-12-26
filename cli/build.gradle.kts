@@ -409,11 +409,6 @@ jlink {
         "--compress", "zip-6",
         "--no-header-files",
         "--no-man-pages",
-        // BouncyCastle ships signed modular JARs (bcprov-jdk18on). jlink
-        // refuses to link signed modular JARs by default; we suppress the
-        // check because the signature is irrelevant once the module is
-        // baked into a custom runtime image.
-        "--ignore-signing-information",
     ))
     launcher {
         name = "jbot"
