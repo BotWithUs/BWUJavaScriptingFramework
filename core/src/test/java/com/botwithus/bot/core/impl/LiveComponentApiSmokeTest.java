@@ -43,8 +43,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * <p>Disabled by default — opt in with {@code -Dbotwithus.smoke.live=true}
  * (the {@code :core:liveSmokeTest} Gradle task sets it). Requires the rebuilt
  * NXTLibrary DLL injected into a running client with the <b>backpack (1473)
- * open</b>; the class self-skips (assumption) when no pipe is visible or the
- * backpack isn't loaded. Read-only — no {@code interact} is fired.</p>
+ * open</b>; the class fails when no client is visible and self-skips
+ * (assumption) when the backpack isn't loaded. Read-only — no {@code interact} is fired.</p>
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @EnabledIfSystemProperty(named = "botwithus.smoke.live", matches = "true")
@@ -60,7 +60,7 @@ class LiveComponentApiSmokeTest {
 
     @BeforeAll
     void connect() {
-        AgentSelection.Attach agent = LiveAgent.attachOrSkip();
+        AgentSelection.Attach agent = LiveAgent.attachOrFail();
         PipeClient pipe = new PipeClient(agent.pipeName());
         rpc = new RpcClient(pipe);
         api = new GameAPIImpl(rpc);

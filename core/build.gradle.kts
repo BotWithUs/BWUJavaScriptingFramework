@@ -263,6 +263,8 @@ tasks.register<Test>("liveDialogSelectTest") {
     filter {
         includeTestsMatching("com.botwithus.bot.core.impl.LiveDialogSelectTest")
     }
+    // The verdict depends on a live game, not on inputs Gradle can see.
+    outputs.upToDateWhen { false }
 }
 
 tasks.register<Test>("liveDialogContinueTest") {
@@ -279,6 +281,8 @@ tasks.register<Test>("liveDialogContinueTest") {
     filter {
         includeTestsMatching("com.botwithus.bot.core.impl.LiveDialogContinueTest")
     }
+    // The verdict depends on a live game, not on inputs Gradle can see.
+    outputs.upToDateWhen { false }
 }
 
 tasks.register<Test>("liveInputDialogTest") {
@@ -302,6 +306,8 @@ tasks.register<Test>("liveInputDialogTest") {
     filter {
         includeTestsMatching("com.botwithus.bot.core.impl.LiveInputDialogTest")
     }
+    // The verdict depends on a live game, not on inputs Gradle can see.
+    outputs.upToDateWhen { false }
 }
 
 tasks.register<Test>("liveIscTeardownTest") {
@@ -319,6 +325,8 @@ tasks.register<Test>("liveIscTeardownTest") {
     filter {
         includeTestsMatching("com.botwithus.bot.core.impl.LiveIscTeardownSmokeTest")
     }
+    // The verdict depends on a live game, not on inputs Gradle can see.
+    outputs.upToDateWhen { false }
 }
 
 tasks.register<Test>("liveSmokeTest") {
@@ -351,6 +359,8 @@ tasks.register<Test>("liveSmokeTest") {
         includeTestsMatching("com.botwithus.bot.core.impl.LiveComponentApiSmokeTest")
         includeTestsMatching("com.botwithus.bot.core.impl.LiveVariableApiSmokeTest")
     }
+    // The verdict depends on a live game, not on inputs Gradle can see.
+    outputs.upToDateWhen { false }
 }
 
 tasks.register<Test>("harnessTest") {

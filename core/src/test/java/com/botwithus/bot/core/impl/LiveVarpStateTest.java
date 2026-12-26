@@ -70,7 +70,7 @@ class LiveVarpStateTest {
 
     @BeforeAll
     void connect() throws IOException, InterruptedException {
-        String pipeName = LiveAgent.attachOrSkip().pipeName();
+        String pipeName = LiveAgent.attachOrFail().pipeName();
         rpc = new RpcClient(new PipeClient(pipeName));
         Assumptions.assumeTrue(NXTCache.supportsVarpInfo(), "NXTCache.dll lacks nxt_get_varp_info");
         cache = NXTCache.openForHost();

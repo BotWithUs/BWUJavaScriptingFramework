@@ -98,7 +98,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *
  * <h2>What this refuses to do</h2>
  *
- * <p><b>It never passes by skipping.</b> Every gate that cannot be satisfied is an
+ * <p><b>It never passes by skipping.</b> No client, or an agent without
+ * {@code highlight_entity}, is a failure. Every gate on the game's state is an
  * {@link Assumptions} skip whose message names the specific unmet condition — not
  * logged in passing, but in the skip reason itself, so an "all green" run that skipped
  * this says which condition was missing. In particular, "no NPC moved" is a skip and
@@ -161,7 +162,7 @@ class LiveHighlightTrackingTest {
 
     @BeforeAll
     void connect() {
-        AgentSelection.Attach agent = LiveAgent.attachOrSkip();
+        AgentSelection.Attach agent = LiveAgent.attachOrFail();
         // The snapshot and the pipe must be the SAME client: this test compares what
         // the snapshot says an NPC did against what the overlay drew for it, and two
         // clients would make that comparison meaningless rather than merely noisy.
@@ -171,9 +172,9 @@ class LiveHighlightTrackingTest {
         GameAPI api = new GameAPIImpl(rpc);
         draw = api.draw();
 
-        Assumptions.assumeTrue(hasHighlightSupport(),
-                "SKIPPED, not passed: this agent has no highlight_entity — nothing was "
-                        + "measured. Rebuild and reinject the agent.");
+        assertTrue(hasHighlightSupport(),
+                "this agent has no working highlight_entity, so nothing can be measured. "
+                        + "Rebuild and reinject the agent.");
 
         wasEnabled = draw.isEnabled();
         if (!wasEnabled) {

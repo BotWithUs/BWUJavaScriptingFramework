@@ -37,7 +37,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * <p>Disabled by default — opt in with {@code -Dbotwithus.smoke.live=true} (the
  * {@code :core:liveSmokeTest} Gradle task sets it). Requires the rebuilt
  * NXTLibrary DLL injected into a client that is at least at the lobby (vars only
- * populate from game-state 20 up); the class self-skips otherwise.</p>
+ * populate from game-state 20 up); the class fails when no client is visible and
+ * self-skips below that state.</p>
  *
  * <p>The varbit checks additionally need the cache for the varbit type configs —
  * rerun with {@code -Dnxtcache.path=<cache dir>} (and {@code -Dnxtcache.dll=<NXTCache.dll>}
@@ -65,7 +66,7 @@ class LiveVariableApiSmokeTest {
 
     @BeforeAll
     void connect() {
-        AgentSelection.Attach agent = LiveAgent.attachOrSkip();
+        AgentSelection.Attach agent = LiveAgent.attachOrFail();
         PipeClient pipe = new PipeClient(agent.pipeName());
         rpc = new RpcClient(pipe);
 

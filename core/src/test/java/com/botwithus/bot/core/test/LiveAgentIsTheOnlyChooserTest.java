@@ -152,7 +152,7 @@ class LiveAgentIsTheOnlyChooserTest {
      * a reason that is not picking an agent by itself:
      * <ul>
      *   <li>{@code LiveAgent} lists pipe names to hand to {@code AgentPin}'s rule,
-     *       once in each of its two no-arg entry points;</li>
+     *       once, in its no-arg entry point;</li>
      *   <li>{@code LauncherLiveTest} keeps only the clients it launched;</li>
      *   <li>{@code LauncherScopeLiveTest} scans the launcher's service pipes,
      *       which are not agents and are never driven.</li>
@@ -161,8 +161,7 @@ class LiveAgentIsTheOnlyChooserTest {
      */
     private static final Map<String, List<Allowance>> ALLOWED_CALLS = Map.of(
             "core/src/test/java/com/botwithus/bot/core/test/LiveAgent.java", List.of(
-                    new Allowance("visiblePipes", "return attachOrFail(System::getProperty, AgentPin::visiblePipes);"),
-                    new Allowance("visiblePipes", "return attachOrSkip(System::getProperty, AgentPin::visiblePipes);")),
+                    new Allowance("visiblePipes", "return attachOrFail(System::getProperty, AgentPin::visiblePipes);")),
             "cli/src/test/java/com/botwithus/bot/cli/LauncherLiveTest.java", List.of(
                     new Allowance("scannerKeeping", "AgentPin.scannerKeeping(this::isLaunchedHere));")),
             "core/src/test/java/com/botwithus/bot/core/launcher/LauncherScopeLiveTest.java", List.of(
@@ -183,8 +182,8 @@ class LiveAgentIsTheOnlyChooserTest {
                 .filter(path -> !disallowedCalls(path, read(root.resolve(path))).isEmpty())
                 .toList();
 
-        assertEquals(List.of(), offenders, "choose the client with LiveAgent.attachOrFail() or "
-                + "attachOrSkip(), never by scanning pipes: the first pipe can be someone's own game");
+        assertEquals(List.of(), offenders, "choose the client with LiveAgent.attachOrFail(), "
+                + "never by scanning pipes: the first pipe can be someone's own game");
     }
 
     /**
@@ -343,26 +342,24 @@ class LiveAgentIsTheOnlyChooserTest {
     }
 
     /**
-     * The fourth-round hole, as the reviewer planted it: one of {@code
-     * LiveAgent}'s entry points stops listing pipes and, in the same edit, a
+     * The fourth-round hole, as the reviewer planted it: {@code
+     * LiveAgent}'s entry point stops listing pipes and, in the same edit, a
      * new direct {@code AgentPin.visiblePipes()} appears. The count is unchanged
-     * (two calls, two allowances), so only line pinning can see it: the new call
+     * (one call, one allowance), so only line pinning can see it: the new call
      * is disallowed, and the dropped line's allowance is reported unspent.
      */
     @Test
     void allowance_swapInOneEdit_isCaughtTwice() {
         String liveAgent = "core/src/test/java/com/botwithus/bot/core/test/LiveAgent.java";
-        String intact = wrap("return attachOrFail(System::getProperty, AgentPin::visiblePipes);\n"
-                + "        return attachOrSkip(System::getProperty, AgentPin::visiblePipes);");
-        String swapped = wrap("return attachOrFail(System::getProperty, AgentPin::visiblePipes);\n"
-                + "        return attachOrSkip(System::getProperty, () -> List.of());\n"
+        String intact = wrap("return attachOrFail(System::getProperty, AgentPin::visiblePipes);");
+        String swapped = wrap("return attachOrFail(System::getProperty, () -> List.of());\n"
                 + "        Object planted = AgentPin.visiblePipes();");
 
         assertEquals(List.of(), disallowedCalls(liveAgent, intact));
         assertEquals(List.of(), unspentAllowances(liveAgent, intact));
         assertEquals(List.of("visiblePipes"), disallowedCalls(liveAgent, swapped), "the planted call");
         assertEquals(List.of(new Allowance("visiblePipes",
-                        "return attachOrSkip(System::getProperty, AgentPin::visiblePipes);")),
+                        "return attachOrFail(System::getProperty, AgentPin::visiblePipes);")),
                 unspentAllowances(liveAgent, swapped), "the entry point that stopped listing pipes");
     }
 

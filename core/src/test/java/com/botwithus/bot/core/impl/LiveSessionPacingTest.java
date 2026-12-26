@@ -87,7 +87,7 @@ class LiveSessionPacingTest {
 
     @BeforeAll
     void connect() throws IOException {
-        AgentSelection.Attach agent = LiveAgent.attachOrSkip();
+        AgentSelection.Attach agent = LiveAgent.attachOrFail();
         region = SharedRegion.open(agent.pid());
         rpc = new RpcClient(new PipeClient(agent.pipeName()));
         api = new GameAPIImpl(rpc, null, () -> new GameSnapshotImpl(region.snapshot()));
