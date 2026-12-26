@@ -56,18 +56,28 @@ public class ScriptSchedulerImpl implements ScriptScheduler {
     public String runAfter(String scriptName, Duration delay, Map<String, Object> config) {
         String id = newId();
         Instant nextRun = Instant.now().plus(delay);
-        ScheduledFuture<?> future = executor.schedule(() -> {
-            if (config != null) {
-                manager.start(scriptName, config);
-            } else {
-                manager.start(scriptName);
-            }
-            schedules.remove(id);
-        }, delay.toMillis(), TimeUnit.MILLISECONDS);
-
-        schedules.put(id, new ScheduleState(scriptName, nextRun, null, null, future, null));
+        // Queued inside the map operation: a start due at once must not finish before its entry exists.
+        schedules.compute(id, (key, none) -> new ScheduleState(scriptName, nextRun, null, null,
+                executor.schedule(() -> runOnce(id, scriptName, config), delay.toMillis(), TimeUnit.MILLISECONDS),
+                null));
         log.info("Scheduled '{}' to run after {} (id={})", scriptName, delay, id);
         return id;
+    }
+
+    private void runOnce(String id, String scriptName, Map<String, Object> config) {
+        try {
+            boolean wasFound = config != null
+                    ? manager.start(scriptName, config)
+                    : manager.start(scriptName);
+            if (!wasFound) {
+                log.error("Error running '{}' (id={}): no such script", scriptName, id);
+            }
+        } catch (Throwable t) {
+            // Nobody reads the future, so an Error that got past here would be lost as well.
+            log.error("Error running '{}' (id={}): {}", scriptName, id, t.getMessage());
+        } finally {
+            schedules.remove(id);
+        }
     }
 
     @Override
