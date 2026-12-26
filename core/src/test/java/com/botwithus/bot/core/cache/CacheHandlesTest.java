@@ -12,6 +12,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
@@ -82,6 +83,17 @@ class CacheHandlesTest {
         assertNotSame(first, handles.forClient(SECOND_CLIENT));
         assertSame(first, handles.forClient(FIRST_CLIENT), "the first client's handle stays open");
         assertEquals(List.of(live, other), spy.opened);
+    }
+
+    @Test
+    void drain_returnsEveryOpenHandleAndForgetsThem() throws IOException {
+        CacheHandles<Handle> handles = handlesFor(subdirectory("live"), subdirectory("beta"));
+        Handle live = handles.forClient(FIRST_CLIENT);
+        Handle beta = handles.forClient(SECOND_CLIENT);
+
+        assertEquals(Set.of(live, beta), Set.copyOf(handles.drain()));
+        assertEquals(List.of(), handles.drain());
+        assertNotSame(live, handles.forClient(FIRST_CLIENT));
     }
 
     @Test

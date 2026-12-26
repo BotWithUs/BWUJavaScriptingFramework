@@ -21,6 +21,7 @@ import com.botwithus.bot.core.runtime.ManagementScriptRuntime;
 import com.botwithus.bot.core.runtime.ScriptRunner;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -62,7 +63,10 @@ public final class LiveInspectorSource implements InspectorSource {
     private final Supplier<List<Connection>> connections;
     private final Supplier<ManagementScriptRuntime> management;
     private final ManagementAccess access;
-    private final ItemNames itemNames;
+    /** Names for a management script's form, from any client. */
+    private final ItemNames anyClientsItemNames;
+    /** Names for a client script's form, from that client; render thread only. */
+    private final Map<Connection, ItemNames> itemNamesByClient = new HashMap<>();
     private final Function<String, Optional<String>> accounts;
 
     public LiveInspectorSource(CliContext ctx) {
@@ -100,7 +104,7 @@ public final class LiveInspectorSource implements InspectorSource {
         this.management = management;
         this.access = Objects.requireNonNull(access, "access");
         this.accounts = Objects.requireNonNull(accounts, "accounts");
-        this.itemNames = new ItemNames(this::anyClient);
+        this.anyClientsItemNames = new ItemNames(this::anyClient);
     }
 
     @Override
@@ -126,7 +130,7 @@ public final class LiveInspectorSource implements InspectorSource {
         ScriptUI ui = ScriptCode.ui(() -> runner.getScript().getUI(), name);
         return new InspectorTarget(subject, "on " + account(conn) + " · " + conn.getName(),
                 ScriptInfo.of(runner.getManifest(), name, fields.size(), ui != null), fields,
-                runner::getCurrentConfig, runner::applyConfig, ui, itemNames::of, runner::isDisposed,
+                runner::getCurrentConfig, runner::applyConfig, ui, itemNamesOf(conn)::of, runner::isDisposed,
                 SettingsFor.none(), runner.lastStartedAt());
     }
 
@@ -147,13 +151,14 @@ public final class LiveInspectorSource implements InspectorSource {
         if (picked.isEmpty()) {
             ScriptConfig defaults = access.settings().defaults(name, fields);
             return new InspectorTarget(subject.withSettingsFor(picked), context, info, fields,
-                    () -> defaults, runner::applyConfig, ui, itemNames::of, runner::isDisposed,
+                    () -> defaults, runner::applyConfig, ui, anyClientsItemNames::of, runner::isDisposed,
                     picker(name, pickable, Optional.empty(), DEFAULTS_NOTE, Map.of()), runner.lastStartedAt());
         }
         Target target = picked.get();
         TargetView view = access.settings().view(name, target, fields);
         return new InspectorTarget(subject, context, info, fields, view::merged,
-                cfg -> access.settings().apply(name, target, cfg, fields), ui, itemNames::of, runner::isDisposed,
+                cfg -> access.settings().apply(name, target, cfg, fields), ui, anyClientsItemNames::of,
+                runner::isDisposed,
                 picker(name, pickable, picked, targetNote(name, target), inheritedLabels(view)),
                 runner.lastStartedAt());
     }
@@ -201,11 +206,17 @@ public final class LiveInspectorSource implements InspectorSource {
         return connections.get().stream().filter(c -> c.getName().equals(name)).findFirst();
     }
 
+    /** One client's item names, kept for as long as it is connected, so a form does not look them up every frame. */
+    private ItemNames itemNamesOf(Connection conn) {
+        itemNamesByClient.keySet().retainAll(connections.get());
+        return itemNamesByClient.computeIfAbsent(conn,
+                client -> new ItemNames(() -> Optional.ofNullable(client.getGameAPI())));
+    }
+
     /**
-     * The first connected client's API, for item names; a management script, which
-     * has no client of its own, borrows one. The gameval names are the same through
-     * every client, but {@code getItemType} reads that client's own game cache, so
-     * with clients on different installs a name can be the first client's.
+     * The first connected client's API, for the item names in a management script's
+     * form: it has no client of its own and borrows one. With clients on different
+     * installs, a name can be the first client's.
      */
     private Optional<GameAPI> anyClient() {
         for (Connection conn : connections.get()) {

@@ -9,12 +9,15 @@ import org.junit.jupiter.api.io.TempDir;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
@@ -43,6 +46,8 @@ class HostGamevalsTest {
     private static final HostGamevals.PeerWait NO_PEER_WAIT =
             new HostGamevals.PeerWait(Duration.ZERO, Duration.ZERO);
     private static final long TEST_TIMEOUT_SECONDS = 10;
+    private static final Duration PAST_KEEPING = LocalGamevalStore.KEEP_UNUSED.plusDays(1);
+    private static final Duration WITHIN_KEEPING = LocalGamevalStore.KEEP_UNUSED.minusDays(1);
 
     @TempDir
     Path nativeDir;
@@ -215,18 +220,102 @@ class HostGamevalsTest {
         }
     }
 
-    @Test
-    void anOldLocalBuildNobodyHolds_isSweptAtStartup() {
-        shipVersion(Optional.empty());
-        GamevalFixtures.FakeSource older = GamevalFixtures.FakeSource.probing(OLD_VERSION, OLD_LOCAL_MARKER);
-        host(opening(older)).open().close();
-        GamevalFixtures.FakeSource newer = GamevalFixtures.FakeSource.probing(CACHE_VERSION, BUILT_MARKER);
+    /** A published file of {@code version} that was last opened {@code ago}. */
+    private Path publishedAndLastUsed(int version, int marker, Duration ago) throws IOException {
+        Files.createDirectories(localDir());
+        Path file = GamevalFixtures.writeDb(store().publishedPath(version),
+                Optional.of(Integer.toString(version)), marker);
+        return Files.setLastModifiedTime(file, FileTime.from(Instant.now().minus(ago)));
+    }
 
-        host(opening(newer)).open().close();
+    @Test
+    void anotherVersionsFile_isSweptOnlyOnceLongUnused() throws IOException {
+        shipVersion(Optional.empty());
+        Path recent = publishedAndLastUsed(OLD_VERSION, OLD_LOCAL_MARKER, WITHIN_KEEPING);
+        Path longUnused = publishedAndLastUsed(OLD_VERSION - 1, OLD_LOCAL_MARKER, PAST_KEEPING);
+        GamevalFixtures.FakeSource source = GamevalFixtures.FakeSource.probing(CACHE_VERSION, BUILT_MARKER);
+
+        host(opening(source)).open().close();
 
         assertAll(
-                () -> assertFalse(Files.exists(store().publishedPath(OLD_VERSION))),
+                () -> assertTrue(Files.exists(recent), "another install may still be on that version"),
+                () -> assertFalse(Files.exists(longUnused)),
                 () -> assertTrue(Files.exists(store().publishedPath(CACHE_VERSION))));
+    }
+
+    @Test
+    void aFileFromAnEarlierHost_isReadAsIsAndThenCountsAsUsed() throws IOException {
+        shipVersion(Optional.empty());
+        Path existing = publishedAndLastUsed(CACHE_VERSION, OLD_LOCAL_MARKER, PAST_KEEPING);
+        String hash = GamevalFixtures.sha256(existing);
+        GamevalFixtures.FakeSource source = GamevalFixtures.FakeSource.probing(CACHE_VERSION, BUILT_MARKER);
+
+        try (GamevalIndex index = host(opening(source)).open()) {
+            assertAll(
+                    () -> assertEquals(OptionalInt.of(OLD_LOCAL_MARKER), marker(index)),
+                    () -> assertTrue(source.builds().isEmpty()));
+        }
+        store().sweep(OLD_VERSION);
+
+        assertAll(
+                () -> assertTrue(Files.exists(existing), "opening it must keep it from another install's sweep"),
+                () -> assertEquals(hash, GamevalFixtures.sha256(existing)));
+    }
+
+    @Test
+    void aFileSweptBetweenTheDecisionAndTheOpen_isRebuiltAtOnce() throws IOException {
+        shipVersion(Optional.empty());
+        Path existing = publishedAndLastUsed(CACHE_VERSION, OLD_LOCAL_MARKER, WITHIN_KEEPING);
+        CountDownLatch isSwept = new CountDownLatch(1);
+        Function<Path, GamevalIndex> sweptFirst = file -> {
+            if (file.equals(existing) && isSwept.getCount() > 0) {
+                LocalGamevalStore.deleteQuietly(file);
+                isSwept.countDown();
+            }
+            return SqliteGamevalIndex.open(file);
+        };
+        GamevalFixtures.FakeSource source = GamevalFixtures.FakeSource.probing(CACHE_VERSION, BUILT_MARKER);
+        HostGamevals host = new HostGamevals(Optional::empty, shipped(), store(), opening(source), sweptFirst,
+                INLINE, NO_PEER_WAIT);
+
+        try (GamevalIndex index = host.open()) {
+            assertAll(
+                    () -> assertEquals(OptionalInt.of(BUILT_MARKER), marker(index)),
+                    () -> assertTrue(source.isClosed()));
+        }
+    }
+
+    @Test
+    void aFilePublishedAfterTheDecisionToBuild_isUsedWithoutASecondBuild() {
+        shipVersion(Optional.empty());
+        GamevalFixtures.FakeSource source = GamevalFixtures.FakeSource.probing(CACHE_VERSION, BUILT_MARKER);
+        Executor afterAPeer = command -> {
+            GamevalFixtures.writeDb(store().publishedPath(CACHE_VERSION), Optional.of("1729"), PEER_MARKER);
+            command.run();
+        };
+
+        assertTrue(localDir().toFile().mkdirs());
+        try (GamevalIndex index = host(opening(source), afterAPeer, NO_PEER_WAIT).open()) {
+            assertAll(
+                    () -> assertEquals(OptionalInt.of(PEER_MARKER), marker(index)),
+                    () -> assertTrue(source.builds().isEmpty(), "the lock is free, but the file is there"));
+        }
+    }
+
+    @Test
+    void aLockHeldPastTheLimit_leavesTheShippedDbInPlace() throws IOException {
+        shipVersion(Optional.empty());
+        GamevalFixtures.FakeSource source = GamevalFixtures.FakeSource.probing(CACHE_VERSION, BUILT_MARKER);
+
+        LocalGamevalStore.BuildLock peerLock = store().tryLockForBuild().orElseThrow();
+        try (GamevalIndex index = host(opening(source)).open()) {
+            assertAll(
+                    () -> assertEquals(OptionalInt.of(SHIPPED_MARKER), marker(index)),
+                    () -> assertTrue(source.builds().isEmpty()),
+                    () -> assertTrue(source.isClosed()));
+        } finally {
+            peerLock.close();
+        }
     }
 
     @Test

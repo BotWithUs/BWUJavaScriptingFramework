@@ -31,8 +31,8 @@ import java.util.concurrent.locks.ReentrantLock;
  * player's own cache (see {@link HostGamevals}). Both come from the game's own
  * index-67 tables.
  *
- * <p>One process-wide instance is shared by every connected client; construct it
- * at the composition root and pass it to each {@code GameAPIImpl}. Lookups are
+ * <p>One instance is shared by every client on the same game cache; see
+ * {@link GamevalIndexes}. Lookups are
  * lazy and memoised: the file holds ~814k names and eagerly loading them would
  * retain a couple of hundred megabytes, whereas a script touches a few dozen. A
  * miss is cached as readily as a hit, because scripts poll names in loops.</p>
@@ -50,7 +50,7 @@ public final class SqliteGamevalIndex implements GamevalIndex {
      * Cap on memoised lookups. Hits are naturally bounded by the file, but
      * misses are bounded only by the strings a caller can build — a script
      * resolving {@code "MOB_" + counter} would otherwise grow the memo without
-     * limit, and one index is shared by every connection. On overflow the memo
+     * limit, and one index can serve many connections. On overflow the memo
      * is dropped wholesale; the entries simply re-resolve.
      */
     private static final int MAX_MEMO_ENTRIES = 1 << 16;
