@@ -373,6 +373,15 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
     }
 
     public void start() {
+        tryStart();
+    }
+
+    /**
+     * Does what {@link #start()} does.
+     *
+     * @return whether this call started a run, even one that is already over
+     */
+    public boolean tryStart() {
         Liveness current = livenessState.get();
         if (current.isTerminal()) {
             // The previous run's thread is still alive and can't be killed.
@@ -381,7 +390,7 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
             // start path (auto-start, CLI, GUI, restart) is covered.
             log.warn("Refusing to start {}: previous run is {} and its thread has not exited",
                     getScriptName(), current);
-            return;
+            return false;
         }
         if (running.compareAndSet(false, true)) {
             // Reset the stop bookkeeping before the thread exists. A runner is
@@ -418,7 +427,9 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
             if (armer != null) {
                 armer.run();
             }
+            return true;
         }
+        return false;
     }
 
     public void stop() {
