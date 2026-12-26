@@ -13,7 +13,9 @@ import com.botwithus.bot.core.impl.ScriptContextChannel;
 import com.botwithus.bot.core.impl.ScriptContextImpl;
 import com.botwithus.bot.core.impl.ScriptManagerImpl;
 import com.botwithus.bot.core.impl.snapshot.GameSnapshotImpl;
+import com.botwithus.bot.core.cache.CacheOpening;
 import com.botwithus.bot.core.cache.NXTCache;
+import com.botwithus.bot.core.cache.NoLocalCacheException;
 import com.botwithus.bot.core.pipe.AgentPin;
 import com.botwithus.bot.core.pipe.AgentSelection;
 import com.botwithus.bot.core.pipe.PipeClient;
@@ -147,11 +149,14 @@ public final class JBotApplication {
      * places a client is usually installed. Local only: with no local cache this
      * is null and the reason is logged, never a network fallback. Null on any
      * open failure, which leaves config-type lookups throwing the same clear
-     * error they did before.
+     * error they did before. Package-private so a test can count what it logs.
      */
-    private static NXTCache openNxtCacheOrNull(long clientPid) {
+    static NXTCache openNxtCacheOrNull(long clientPid) {
         try {
             return NXTCache.openForHost(clientPid);
+        } catch (NoLocalCacheException e) {
+            CacheOpening.logRefusal(e);
+            return null;
         } catch (Throwable t) {
             log.warn("NXTCache failed to open, config-type lookups will throw: {}", t.getMessage());
             return null;

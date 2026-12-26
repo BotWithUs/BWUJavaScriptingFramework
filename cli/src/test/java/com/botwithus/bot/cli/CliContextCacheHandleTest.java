@@ -1,5 +1,10 @@
 package com.botwithus.bot.cli;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
+import com.botwithus.bot.api.GameAPI;
 import com.botwithus.bot.api.gameval.GamevalIndex;
 import com.botwithus.bot.api.gameval.GamevalType;
 import com.botwithus.bot.cli.groups.GroupsFile;
@@ -7,6 +12,7 @@ import com.botwithus.bot.cli.log.LogBuffer;
 import com.botwithus.bot.cli.log.LogCapture;
 import com.botwithus.bot.core.cache.CacheHandles;
 import com.botwithus.bot.core.cache.CacheSource;
+import com.botwithus.bot.core.cache.CacheSourceResolver;
 import com.botwithus.bot.core.cache.GameCacheCandidates;
 import com.botwithus.bot.core.cache.NXTCache;
 import com.botwithus.bot.core.gameval.GamevalIndexes;
@@ -19,6 +25,7 @@ import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.io.OutputStream;
@@ -31,8 +38,11 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.LongFunction;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -56,6 +66,7 @@ class CliContextCacheHandleTest {
     private static final int LIVE_ID = 1515;
     private static final int BETA_ID = 1516;
     private static final int SHIPPED_ID = 1514;
+    private static final int LOOKUPS = 5;
 
     @TempDir
     Path tempDir;
@@ -63,19 +74,43 @@ class CliContextCacheHandleTest {
     private final Map<Long, CacheSource> sources = new HashMap<>();
     private final List<Path> opened = new CopyOnWriteArrayList<>();
     private final Map<Path, GamevalIndex> names = new HashMap<>();
+    private final String previousOverride = System.getProperty(CacheSourceResolver.PATH_PROPERTY);
+    private final ListAppender<ILoggingEvent> logs = new ListAppender<>();
+    // rule-exception: {rule:no-casts} - attaching an appender needs logback's own Logger,
+    // which the SLF4J facade cannot express.
+    private final Logger hostLogger = (Logger) LoggerFactory.getLogger("com.botwithus.bot");
     private CliContext ctx;
 
     @BeforeEach
     void setUp() {
+        System.clearProperty(CacheSourceResolver.PATH_PROPERTY);
+        logs.list = new CopyOnWriteArrayList<>();
+        logs.start();
+        hostLogger.addAppender(logs);
         ctx = context(new CacheHandles<>(sources::get, this::recordAndFail));
     }
 
     private CliContext context(CacheHandles<NXTCache> caches) {
-        PrintStream discard = new PrintStream(OutputStream.nullOutputStream());
+        return context(caches, sources::get);
+    }
+
+    private CliContext context(CacheHandles<NXTCache> caches, LongFunction<CacheSource> sourceOfNames) {
         LogBuffer logBuffer = new LogBuffer();
-        return new CliContext(logBuffer, new LogCapture(logBuffer, discard, discard),
+        return new CliContext(logBuffer, discarding(logBuffer),
                 tempDir.resolve(GroupsFile.FILE_NAME), Runnable::run, caches,
-                new GamevalIndexes(Optional::empty, sources::get, this::namesIn, () -> namesWith(SHIPPED_ID)));
+                new GamevalIndexes(Optional::empty, sourceOfNames, this::namesIn, () -> namesWith(SHIPPED_ID)));
+    }
+
+    /** Wired exactly as the host is, so it would load {@code NXTCache.dll} if a cache were opened. */
+    private CliContext hostContext() {
+        LogBuffer logBuffer = new LogBuffer();
+        return new CliContext(logBuffer, discarding(logBuffer),
+                tempDir.resolve(GroupsFile.FILE_NAME), Runnable::run);
+    }
+
+    private static LogCapture discarding(LogBuffer logBuffer) {
+        PrintStream discard = new PrintStream(OutputStream.nullOutputStream());
+        return new LogCapture(logBuffer, discard, discard);
     }
 
     private NXTCache recordAndFail(Path directory) throws IOException {
@@ -112,6 +147,12 @@ class CliContextCacheHandleTest {
     @AfterEach
     void tearDown() {
         ctx.disconnectAll(true);
+        hostLogger.detachAppender(logs);
+        if (previousOverride == null) {
+            System.clearProperty(CacheSourceResolver.PATH_PROPERTY);
+        } else {
+            System.setProperty(CacheSourceResolver.PATH_PROPERTY, previousOverride);
+        }
     }
 
     @Test
@@ -180,20 +221,103 @@ class CliContextCacheHandleTest {
      */
     @Test
     void theHostFindsTheCacheOfTheInstallItsClientRunsFrom() throws Throwable {
+        ctx = context(CliContext.cachePerClient(this::recordAndFail));
+
+        Path cache = connectToAClientWithItsOwnCache();
+
+        assertEquals(List.of(cache), opened);
+    }
+
+    @Test
+    void aWrongPathOverride_opensNothingEvenWhenTheClientHasACache() throws Throwable {
+        overridePath(tempDir.resolve("missing"));
+        ctx = context(CliContext.cachePerClient(this::recordAndFail));
+
+        connectToAClientWithItsOwnCache();
+
+        assertEquals(List.of(), opened);
+    }
+
+    @Test
+    void aWrongPathOverride_leavesTheClientReadingTheShippedNames() throws Throwable {
+        overridePath(tempDir.resolve("missing"));
+        ctx = context(CliContext.cachePerClient(this::recordAndFail),
+                pid -> new CacheSourceResolver(pid).resolve());
+
+        connect(LIVE_PID);
+
+        assertEquals(OptionalInt.of(SHIPPED_ID), idReadBy(LIVE_PID));
+    }
+
+    @Test
+    void aGoodPathOverride_isTheOnlyCacheOpened() throws Throwable {
+        Path named = Files.createDirectory(tempDir.resolve("named"));
+        Files.createFile(named.resolve("js5-2.jcache"));
+        overridePath(named);
+        ctx = context(CliContext.cachePerClient(this::recordAndFail));
+
+        connectToAClientWithItsOwnCache();
+
+        assertEquals(List.of(named), opened);
+        assertEquals(List.of(), errors());
+    }
+
+    @Test
+    void aWrongPathOverride_isOneErrorPerConnectionAndNoneForLookups() throws Throwable {
+        Path missing = tempDir.resolve("missing");
+        overridePath(missing);
+        ctx = hostContext();
+
+        connect(LIVE_PID);
+        assertOverrideReported(missing, 1);
+
+        GameAPI api = ctx.getConnections().iterator().next().getGameAPI();
+        for (int id = 0; id < LOOKUPS; id++) {
+            int item = id;
+            assertThrows(IllegalStateException.class, () -> api.getItemType(item));
+            api.gamevals().id(GamevalType.ITEM, ITEM_NAME);
+        }
+        assertOverrideReported(missing, 1);
+
+        connect(BETA_PID);
+        assertOverrideReported(missing, 2);
+    }
+
+    /** One ERROR per connection says it all, and no line of any level says it again. */
+    private void assertOverrideReported(Path path, int connections) {
+        List<String> errors = errors();
+        assertEquals(connections, errors.size(), errors::toString);
+        String problem = "-D" + CacheSourceResolver.PATH_PROPERTY + "=" + path + " does not exist";
+        errors.forEach(error -> assertTrue(error.contains(problem), error));
+        List<String> mentions = logs.list.stream().map(ILoggingEvent::getFormattedMessage)
+                .filter(message -> message.contains(CacheSourceResolver.PATH_PROPERTY)
+                        || message.contains(path.toString()))
+                .toList();
+        assertEquals(errors, mentions);
+    }
+
+    private List<String> errors() {
+        return logs.list.stream().filter(event -> event.getLevel() == Level.ERROR)
+                .map(ILoggingEvent::getFormattedMessage).toList();
+    }
+
+    private static void overridePath(Path path) {
+        System.setProperty(CacheSourceResolver.PATH_PROPERTY, path.toString());
+    }
+
+    /** Connects to a real process running from a made-up install, and returns that install's cache. */
+    private Path connectToAClientWithItsOwnCache() throws Throwable {
         Path cache = Files.createDirectories(tempDir.resolve(GameCacheCandidates.DEFAULT_GAME_NAME));
         Files.createFile(cache.resolve("js5-2.jcache"));
         Path launcher = Files.createDirectories(tempDir.resolve("launcher"));
         Files.writeString(launcher.resolve(GameCacheCandidates.PREFERENCES_FILE), "cache_folder=" + tempDir);
-        ctx = context(CliContext.cachePerClient(this::recordAndFail));
-
         Process client = startClientIn(launcher);
         try {
             connect(client.pid());
         } finally {
             client.destroyForcibly().waitFor();
         }
-
-        assertEquals(List.of(cache), opened);
+        return cache;
     }
 
     /** A process whose executable is in {@code directory}; it waits on its input, so it cannot outlive this JVM. */

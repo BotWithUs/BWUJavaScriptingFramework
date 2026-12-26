@@ -347,7 +347,7 @@ Three things to keep straight when extending it:
   (`core.gameval.HostGamevals`). The shipped file goes stale with every game
   update; since 951-1 the live cache carries index 67 itself. When a cache directory is
   first used the host probes `nxt_gameval_index_version` on a *private* `NXTCache.openLocal` handle
-  (no live fallback, so the names match the client the player runs) and reads, in
+  (a build takes seconds and would hold the shared handle's lock) and reads, in
   order: the `-Dbotwithus.gameval` override untouched (nothing probed or built);
   `~/.botwithus/native/gameval-local/gameval-<index_version>.sqlite` if any host
   already built it; the shipped DB if its `meta.index_version` already matches;

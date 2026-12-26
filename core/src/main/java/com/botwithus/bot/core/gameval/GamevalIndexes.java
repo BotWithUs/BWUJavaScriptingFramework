@@ -4,6 +4,7 @@ import com.botwithus.bot.api.gameval.GamevalIndex;
 import com.botwithus.bot.core.cache.CacheHandles;
 import com.botwithus.bot.core.cache.CacheOpening;
 import com.botwithus.bot.core.cache.CacheSource;
+import com.botwithus.bot.core.cache.NoLocalCacheException;
 import com.botwithus.bot.core.util.NativeCache;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -86,6 +87,10 @@ public final class GamevalIndexes implements AutoCloseable {
     private GamevalIndex ownOrShipped(long clientPid) {
         try {
             return ownIndexes.forClient(clientPid);
+        } catch (NoLocalCacheException e) {
+            // The reason is left to whoever opens this client's cache handle, which reports it.
+            log.info("gameval: the client running as {} has no game cache to read names from; it reads the "
+                    + "shipped index until it connects again", clientPid);
         } catch (IOException | RuntimeException e) {
             log.info("gameval: the client running as {} reads the shipped index until it connects again: {}",
                     clientPid, e.getMessage());
