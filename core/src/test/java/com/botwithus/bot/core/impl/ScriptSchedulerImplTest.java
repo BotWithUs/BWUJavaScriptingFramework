@@ -3,25 +3,49 @@ package com.botwithus.bot.core.impl;
 import com.botwithus.bot.api.BotScript;
 import com.botwithus.bot.api.ScriptContext;
 import com.botwithus.bot.api.ScriptManifest;
+import com.botwithus.bot.api.script.ScriptManager;
 import com.botwithus.bot.api.script.ScriptScheduler;
 import com.botwithus.bot.core.runtime.ScriptRuntime;
+import com.botwithus.bot.core.runtime.ScriptWaits;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.AdditionalAnswers.delegatesTo;
 import static org.mockito.Mockito.*;
 
 class ScriptSchedulerImplTest {
 
+    private static final Duration SHORT_DELAY = Duration.ofMillis(200);
+    /** Names no script has: a scheduled start of one shows how far the scheduler thread has got. */
+    private static final String HOLD = "Hold";
+    private static final String MARKER = "Marker";
+    private static final String LATER_MARKER = "Later marker";
+    private static final int MAX_THREADS = 1_000;
+
     private ScriptRuntime runtime;
     private ScriptManagerImpl manager;
     private ScriptSchedulerImpl scheduler;
+    /** {@link #manager}, recording what {@link #observed} asks of it. */
+    private ScriptManager calls;
+    private ScriptSchedulerImpl observed;
+
+    @BeforeAll
+    static void loadRunner() {
+        ScriptWaits.loadScriptRunner();
+    }
 
     @BeforeEach
     void setUp() {
@@ -29,30 +53,82 @@ class ScriptSchedulerImplTest {
         runtime = new ScriptRuntime(ctx);
         manager = new ScriptManagerImpl(runtime);
         scheduler = manager.scheduler();
+        calls = mock(ScriptManager.class, delegatesTo(manager));
+        observed = new ScriptSchedulerImpl(calls);
     }
 
     @AfterEach
     void tearDown() {
+        observed.shutdown();
         manager.shutdown();
         runtime.stopAll();
+    }
+
+    /**
+     * Keeps the observed scheduler's only thread busy until the latch is released, so nothing
+     * scheduled meanwhile can run, however long this thread goes without CPU.
+     */
+    private CountDownLatch holdScheduler(AtomicReference<Thread> schedulerThread) throws InterruptedException {
+        CountDownLatch held = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        doAnswer(call -> {
+            schedulerThread.set(Thread.currentThread());
+            held.countDown();
+            release.await();
+            return true;
+        }).when(calls).start(HOLD);
+        observed.runAfter(HOLD, Duration.ZERO);
+        assertTrue(held.await(ScriptWaits.LIMIT_MS, TimeUnit.MILLISECONDS), "the scheduler never ran");
+        return release;
+    }
+
+    /** Waits until the observed scheduler has run everything due up to {@code delay} from now. */
+    private void awaitSchedulerPast(Duration delay, String marker) {
+        observed.runAfter(marker, delay);
+        verify(calls, timeout(ScriptWaits.LIMIT_MS)).start(marker);
+    }
+
+    /**
+     * Waits until the script itself has run, not just been started. Lifts its thread to normal
+     * priority, because on full cores it was seen to get no turn within the wait limit.
+     */
+    private static void awaitRan(CountDownLatch starts, String scriptName) throws InterruptedException {
+        ScriptWaits.until(() -> {
+            liveThreads().filter(thread -> thread.getName().equals("script-" + scriptName))
+                    .forEach(thread -> thread.setPriority(Thread.NORM_PRIORITY));
+            return starts.getCount() == 0;
+        }, "the script's own code never ran");
+    }
+
+    /** Not from {@code Thread.getAllStackTraces()}, which waits for every starved thread to pause. */
+    private static Stream<Thread> liveThreads() {
+        Thread[] threads = new Thread[MAX_THREADS];
+        int count = Thread.currentThread().getThreadGroup().enumerate(threads);
+        return Arrays.stream(threads, 0, count);
     }
 
     // ── Test scripts ───────────────────────────────────────────────────────────
 
     @ScriptManifest(name = "Scheduled", version = "1.0", author = "test")
     static class ScheduledScript implements BotScript {
-        static final AtomicInteger startCount = new AtomicInteger(0);
+        private final CountDownLatch starts;
 
-        @Override public void onStart(ScriptContext ctx) { startCount.incrementAndGet(); }
+        ScheduledScript() { this(new CountDownLatch(1)); }
+        ScheduledScript(CountDownLatch starts) { this.starts = starts; }
+
+        @Override public void onStart(ScriptContext ctx) { starts.countDown(); }
         @Override public int onLoop() { return 50; }
         @Override public void onStop() {}
     }
 
     @ScriptManifest(name = "Counter", version = "1.0", author = "test")
     static class CounterScript implements BotScript {
-        static final AtomicInteger startCount = new AtomicInteger(0);
+        private final CountDownLatch starts;
 
-        @Override public void onStart(ScriptContext ctx) { startCount.incrementAndGet(); }
+        CounterScript() { this(new CountDownLatch(1)); }
+        CounterScript(CountDownLatch starts) { this.starts = starts; }
+
+        @Override public void onStart(ScriptContext ctx) { starts.countDown(); }
         @Override public int onLoop() { return 50; }
         @Override public void onStop() {}
     }
@@ -61,20 +137,24 @@ class ScriptSchedulerImplTest {
 
     @Test
     void runAfterSchedulesDelayedStart() throws Exception {
-        runtime.registerScript(new ScheduledScript());
-        ScheduledScript.startCount.set(0);
+        CountDownLatch starts = new CountDownLatch(1);
+        runtime.registerScript(new ScheduledScript(starts));
+        AtomicLong startedAtNanos = new AtomicLong();
+        doAnswer(call -> {
+            startedAtNanos.set(System.nanoTime());
+            return manager.start("Scheduled");
+        }).when(calls).start("Scheduled");
 
-        String id = scheduler.runAfter("Scheduled", Duration.ofMillis(200));
+        long scheduledAtNanos = System.nanoTime();
+        String id = observed.runAfter("Scheduled", SHORT_DELAY);
         assertNotNull(id);
         assertFalse(id.isEmpty());
 
-        // Not started yet
-        assertFalse(manager.isRunning("Scheduled"));
-
-        // Wait for it
-        Thread.sleep(400);
-        assertTrue(manager.isRunning("Scheduled"));
-        assertEquals(1, ScheduledScript.startCount.get());
+        ScriptWaits.until(() -> manager.isRunning("Scheduled"), "the script never started");
+        long waitedNanos = startedAtNanos.get() - scheduledAtNanos;
+        assertTrue(waitedNanos >= SHORT_DELAY.toNanos(), "started early, after " + waitedNanos + " ns");
+        verify(calls).start("Scheduled");
+        awaitRan(starts, "Scheduled");
 
         manager.stop("Scheduled");
     }
@@ -98,15 +178,20 @@ class ScriptSchedulerImplTest {
     @Test
     void runAfterRemovedFromListAfterFiring() throws Exception {
         runtime.registerScript(new ScheduledScript());
-        ScheduledScript.startCount.set(0);
+        CountDownLatch release = holdScheduler(new AtomicReference<>());
 
-        scheduler.runAfter("Scheduled", Duration.ofMillis(100));
-        assertEquals(1, scheduler.listScheduled().size());
+        String id = observed.runAfter("Scheduled", SHORT_DELAY);
+        assertTrue(isListed(id));
 
-        Thread.sleep(300);
-        assertTrue(scheduler.listScheduled().isEmpty());
+        release.countDown();
+        ScriptWaits.until(() -> !isListed(id), "still listed after it fired");
+        verify(calls).start("Scheduled");
 
         manager.stop("Scheduled");
+    }
+
+    private boolean isListed(String id) {
+        return observed.listScheduled().stream().anyMatch(entry -> entry.id().equals(id));
     }
 
     // ── runAt ──────────────────────────────────────────────────────────────────
@@ -114,14 +199,12 @@ class ScriptSchedulerImplTest {
     @Test
     void runAtSchedulesAtInstant() throws Exception {
         runtime.registerScript(new ScheduledScript());
-        ScheduledScript.startCount.set(0);
 
         Instant at = Instant.now().plusMillis(200);
         String id = scheduler.runAt("Scheduled", at);
         assertNotNull(id);
 
-        Thread.sleep(400);
-        assertTrue(manager.isRunning("Scheduled"));
+        ScriptWaits.until(() -> manager.isRunning("Scheduled"), "the script never started");
 
         manager.stop("Scheduled");
     }
@@ -129,12 +212,11 @@ class ScriptSchedulerImplTest {
     @Test
     void runAtInThePastStartsImmediately() throws Exception {
         runtime.registerScript(new ScheduledScript());
-        ScheduledScript.startCount.set(0);
 
-        String id = scheduler.runAt("Scheduled", Instant.now().minusSeconds(10));
-        Thread.sleep(200);
+        // Further in the past than the wait below, so waiting out the difference fails too.
+        scheduler.runAt("Scheduled", Instant.now().minus(Duration.ofHours(1)));
 
-        assertTrue(manager.isRunning("Scheduled"));
+        ScriptWaits.until(() -> manager.isRunning("Scheduled"), "the script never started");
 
         manager.stop("Scheduled");
     }
@@ -143,16 +225,13 @@ class ScriptSchedulerImplTest {
 
     @Test
     void runEveryRepeatsOnInterval() throws Exception {
-        runtime.registerScript(new CounterScript());
-        CounterScript.startCount.set(0);
+        CountDownLatch starts = new CountDownLatch(2);
+        runtime.registerScript(new CounterScript(starts));
 
         String id = scheduler.runEvery("Counter", Duration.ofMillis(200));
         assertNotNull(id);
 
-        // Wait for at least 2 firings
-        Thread.sleep(500);
-        assertTrue(CounterScript.startCount.get() >= 2,
-                "Expected at least 2 starts, got " + CounterScript.startCount.get());
+        awaitRan(starts, "Counter");
 
         // Verify it's in the list as repeating
         var entries = scheduler.listScheduled();
@@ -166,29 +245,24 @@ class ScriptSchedulerImplTest {
 
     @Test
     void runEveryWithMaxDurationStopsScript() throws Exception {
-        runtime.registerScript(new CounterScript());
-        CounterScript.startCount.set(0);
+        CountDownLatch starts = new CountDownLatch(1);
+        runtime.registerScript(new CounterScript(starts));
 
-        String id = scheduler.runEvery("Counter",
+        String id = observed.runEvery("Counter",
                 Duration.ofMillis(500), Duration.ofMillis(100));
 
-        // First firing should happen at 500ms, then auto-stop after 100ms
-        Thread.sleep(750);
-
-        // Should have started at least once
-        assertTrue(CounterScript.startCount.get() >= 1);
-
-        // After auto-stop duration, script should be stopped
-        Thread.sleep(200);
-        // The auto-stop should have kicked in
-        assertFalse(manager.isRunning("Counter"),
+        // Only the auto-stop calls stop(): a repeat that finds the script running calls restart().
+        verify(calls, timeout(ScriptWaits.LIMIT_MS).atLeastOnce()).stop("Counter");
+        verify(calls, atLeastOnce()).start("Counter");
+        awaitRan(starts, "Counter");
+        ScriptWaits.until(() -> !manager.isRunning("Counter"),
                 "Script should have been auto-stopped after maxDuration");
 
-        var entries = scheduler.listScheduled();
+        var entries = observed.listScheduled();
         assertEquals(1, entries.size());
         assertEquals(Duration.ofMillis(100), entries.get(0).maxDuration());
 
-        scheduler.cancel(id);
+        observed.cancel(id);
     }
 
     // ── cancel ─────────────────────────────────────────────────────────────────
@@ -212,32 +286,33 @@ class ScriptSchedulerImplTest {
     @Test
     void cancelPreventsExecution() throws Exception {
         runtime.registerScript(new ScheduledScript());
-        ScheduledScript.startCount.set(0);
+        CountDownLatch release = holdScheduler(new AtomicReference<>());
 
-        String id = scheduler.runAfter("Scheduled", Duration.ofMillis(200));
-        scheduler.cancel(id);
+        String id = observed.runAfter("Scheduled", SHORT_DELAY);
+        assertTrue(observed.cancel(id));
+        release.countDown();
 
-        Thread.sleep(400);
+        // Due after the cancelled start, on the same thread.
+        awaitSchedulerPast(SHORT_DELAY, MARKER);
+        verify(calls, never()).start("Scheduled");
         assertFalse(manager.isRunning("Scheduled"));
-        assertEquals(0, ScheduledScript.startCount.get());
     }
 
     @Test
     void cancelStopsRepeating() throws Exception {
         runtime.registerScript(new CounterScript());
-        CounterScript.startCount.set(0);
 
-        String id = scheduler.runEvery("Counter", Duration.ofMillis(100));
-        Thread.sleep(250);
-        int countAtCancel = CounterScript.startCount.get();
+        String id = observed.runEvery("Counter", Duration.ofMillis(100));
+        verify(calls, timeout(ScriptWaits.LIMIT_MS).atLeastOnce()).start("Counter");
 
-        scheduler.cancel(id);
-        manager.stop("Counter");
-        Thread.sleep(300);
+        assertTrue(observed.cancel(id));
+        // A repeat already under way may still finish; none may follow it.
+        awaitSchedulerPast(Duration.ZERO, MARKER);
+        clearInvocations(calls);
+        awaitSchedulerPast(Duration.ofMillis(300), LATER_MARKER);
 
-        // Should not have increased much after cancel
-        assertTrue(CounterScript.startCount.get() <= countAtCancel + 1,
-                "Script should not keep starting after cancel");
+        verify(calls, never()).start("Counter");
+        verify(calls, never()).restart("Counter");
     }
 
     // ── cancelAll ──────────────────────────────────────────────────────────────
@@ -298,15 +373,18 @@ class ScriptSchedulerImplTest {
     @Test
     void shutdownCancelsAllAndStopsExecutor() throws Exception {
         runtime.registerScript(new ScheduledScript());
-        ScheduledScript.startCount.set(0);
+        AtomicReference<Thread> schedulerThread = new AtomicReference<>();
+        CountDownLatch release = holdScheduler(schedulerThread);
 
-        scheduler.runAfter("Scheduled", Duration.ofMillis(200));
-        scheduler.shutdown();
+        observed.runAfter("Scheduled", SHORT_DELAY);
+        observed.shutdown();
+        release.countDown();
 
-        Thread.sleep(400);
+        assertTrue(schedulerThread.get().join(Duration.ofMillis(ScriptWaits.LIMIT_MS)),
+                "the scheduler thread must end");
+        verify(calls, never()).start("Scheduled");
         assertFalse(manager.isRunning("Scheduled"));
-        assertEquals(0, ScheduledScript.startCount.get());
-        assertTrue(scheduler.listScheduled().isEmpty());
+        assertTrue(observed.listScheduled().isEmpty());
     }
 
     // ── edge cases ─────────────────────────────────────────────────────────────

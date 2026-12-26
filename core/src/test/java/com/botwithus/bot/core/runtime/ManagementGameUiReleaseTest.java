@@ -7,6 +7,7 @@ import com.botwithus.bot.api.script.ManagementContext;
 import com.botwithus.bot.api.script.ManagementScript;
 import com.botwithus.bot.core.impl.GameAPIImpl;
 import com.botwithus.bot.core.rpc.RpcClient;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -42,8 +43,6 @@ class ManagementGameUiReleaseTest {
     private static final int IFACE = 1477;
     private static final int COMP = 61;
     private static final int LOOP_DELAY_MS = 10;
-    private static final long AWAIT_SECONDS = 5L;
-    private static final long VERIFY_MS = 5_000L;
 
     @ScriptManifest(name = NAME, version = "1.0", author = "test", description = "makes a canvas")
     private static final class Manager implements ManagementScript {
@@ -82,6 +81,11 @@ class ManagementGameUiReleaseTest {
         return m;
     }
 
+    @BeforeAll
+    static void loadRunner() {
+        ScriptWaits.loadManagementRunner();
+    }
+
     @Test
     @DisplayName("a management script's components are its own and are destroyed when it stops")
     void managementStop_releasesItsComponents() throws Exception {
@@ -99,12 +103,12 @@ class ManagementGameUiReleaseTest {
 
         ManagementScriptRunner runner = runtime.registerScript(manager);
         runner.start();
-        String seen = manager.ownerSeen.get(AWAIT_SECONDS, TimeUnit.SECONDS);
+        String seen = manager.ownerSeen.get(ScriptWaits.LIMIT_MS, TimeUnit.MILLISECONDS);
         assertEquals(runner.uiOwner(), seen, "the management thread must carry its own owner tag");
         assertTrue(runner.uiOwner().startsWith("<mgmt:" + NAME + "#"), "one owner per run: " + runner.uiOwner());
         runner.stop();
 
-        assertTrue(runner.awaitStop(VERIFY_MS));
-        verify(rpc, timeout(VERIFY_MS)).callSync("ui.destroy", Map.of("handle", CREATED));
+        assertTrue(runner.awaitStop(ScriptWaits.LIMIT_MS));
+        verify(rpc, timeout(ScriptWaits.LIMIT_MS)).callSync("ui.destroy", Map.of("handle", CREATED));
     }
 }

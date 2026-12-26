@@ -6,6 +6,7 @@ import com.botwithus.bot.api.runtime.Liveness;
 import com.botwithus.bot.api.config.ScriptConfig;
 import com.botwithus.bot.api.script.ManagementContext;
 import com.botwithus.bot.api.script.ManagementScript;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -38,6 +39,28 @@ class ManagementScriptRuntimeTest {
         @Override public void onStart(ManagementContext ctx) {}
         @Override public int onLoop() { return 100; }
         @Override public void onStop() {}
+    }
+
+    /**
+     * Gives itself normal priority: {@code stopAll} keeps a script that has not ended within
+     * two seconds, and on a busy PC a thread at script priority may get no CPU for that long.
+     */
+    private static final class Prompt implements ManagementScript {
+        private final CountDownLatch inLoop = new CountDownLatch(1);
+
+        @Override public void onStart(ManagementContext ctx) {
+            Thread.currentThread().setPriority(Thread.NORM_PRIORITY);
+        }
+        @Override public int onLoop() {
+            inLoop.countDown();
+            return 100;
+        }
+        @Override public void onStop() {}
+    }
+
+    @BeforeAll
+    static void loadRunner() {
+        ScriptWaits.loadManagementRunner();
     }
 
     @BeforeEach
@@ -129,12 +152,15 @@ class ManagementScriptRuntimeTest {
 
         @Test
         void stopAllClearsRunners() throws Exception {
-            runtime.startScript(new AlphaScript());
-            runtime.startScript(new BetaScript());
+            Prompt first = new Prompt();
+            Prompt second = new Prompt();
+            runtime.startScript(first);
+            runtime.startScript(second);
             assertEquals(2, runtime.getRunners().size());
+            assertTrue(first.inLoop.await(ScriptWaits.LIMIT_MS, TimeUnit.MILLISECONDS));
+            assertTrue(second.inLoop.await(ScriptWaits.LIMIT_MS, TimeUnit.MILLISECONDS));
 
             runtime.stopAll();
-            Thread.sleep(100);
             assertEquals(0, runtime.getRunners().size());
         }
     }
@@ -225,7 +251,6 @@ class ManagementScriptRuntimeTest {
 
         private static final long SHORT_STALL_MS = 20_000L;
         private static final long PAST_MS = 500L;
-        private static final long WAIT_S = 5L;
 
         /** Parks inside one onLoop until the test releases it. */
         @ScriptManifest(name = "Parked", version = "1.0", author = "test")
@@ -253,7 +278,7 @@ class ManagementScriptRuntimeTest {
             Parked script = new Parked();
             runtime.startScript(script);
             try {
-                assertTrue(script.inLoop.await(WAIT_S, TimeUnit.SECONDS));
+                assertTrue(script.inLoop.await(ScriptWaits.LIMIT_MS, TimeUnit.MILLISECONDS));
                 ManagementScriptRunner runner = runtime.findRunner("Parked");
                 long looping = System.nanoTime();
 
@@ -273,8 +298,6 @@ class ManagementScriptRuntimeTest {
     @Nested
     class ContextPerScript {
 
-        private static final long AWAIT_MS = 2000;
-
         @Test
         void eachRunner_isStartedWithTheContextBuiltForItsName() throws Exception {
             ManagementContext alphaContext = mock(ManagementContext.class);
@@ -292,7 +315,7 @@ class ManagementScriptRuntimeTest {
             ManagementScriptRunner runner = runtime.registerScript(alpha);
             runner.start();
 
-            assertTrue(started.await(AWAIT_MS, TimeUnit.MILLISECONDS));
+            assertTrue(started.await(ScriptWaits.LIMIT_MS, TimeUnit.MILLISECONDS));
             assertAll(
                     () -> assertEquals(List.of("BetaScript", "AlphaScript"), askedFor),
                     () -> assertSame(alphaContext, alphaSaw.get()));
@@ -305,7 +328,7 @@ class ManagementScriptRuntimeTest {
             CountDownLatch started = new CountDownLatch(1);
             runtime.registerScript(new Capturing(saw, started)).start();
 
-            assertTrue(started.await(AWAIT_MS, TimeUnit.MILLISECONDS));
+            assertTrue(started.await(ScriptWaits.LIMIT_MS, TimeUnit.MILLISECONDS));
             assertSame(ctx, saw.get());
             runtime.stopAll();
         }
