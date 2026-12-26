@@ -19,13 +19,15 @@ import java.util.concurrent.TimeUnit;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** The user32 bindings against real windows of this process, which are never shown. */
+/** The user32 bindings, and what the search makes of a window, against real windows of this process, never shown. */
 @EnabledOnOs(OS.WINDOWS)
 class User32Test {
 
     /** {@code WS_POPUP}, without {@code WS_VISIBLE}: a top-level window that is never shown. */
     private static final int WS_POPUP = 0x80000000;
     private static final int WS_MINIMIZE = 0x20000000;
+    /** A title bar and a sizing border, which Windows keeps room for however small the window is made. */
+    private static final int WS_OVERLAPPEDWINDOW = 0x00CF0000;
     /** {@code SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE}: changes only the window's place in the stack. */
     private static final int SWP_ORDER_ONLY = 0x0013;
     /** Above every ordinary window. Windows ignores a plain raise by a process the user is not working in. */
@@ -50,7 +52,7 @@ class User32Test {
         long lookNanos = 0;
         // One thread throughout: a window belongs to the thread that creates it.
         try (ExecutorService owner = Executors.newSingleThreadExecutor()) {
-            long window = finish(owner.submit(() -> createHiddenWindow(0)));
+            long window = finish(owner.submit(() -> createHiddenWindow(WS_POPUP, WIDTH, HEIGHT)));
             try {
                 for (int look = 0; look < LOOKS; look++) {
                     finish(owner.submit(() -> restack(window, HWND_BOTTOM)));
@@ -72,7 +74,7 @@ class User32Test {
 
     @Test
     void restoredArea_minimisedWindow_isItsSizeWhenRestored() {
-        long window = createHiddenWindow(WS_MINIMIZE);
+        long window = createHiddenWindow(WS_POPUP | WS_MINIMIZE, WIDTH, HEIGHT);
         try {
             assertTrue(User32.isIconic(window));
             assertEquals((long) WIDTH * HEIGHT, User32.restoredArea(window));
@@ -80,6 +82,40 @@ class User32Test {
             assertTrue(destroyWindow(window));
         }
         assertEquals(0L, User32.restoredArea(window));
+    }
+
+    @Test
+    void describe_minimisedWindow_countsAtItsRestoredSize() {
+        long window = createHiddenWindow(WS_POPUP | WS_MINIMIZE, WIDTH, HEIGHT);
+        try {
+            assertEquals(new CandidateWindow(window, true, (long) WIDTH * HEIGHT), GameWindows.describe(window));
+        } finally {
+            assertTrue(destroyWindow(window));
+        }
+    }
+
+    /** As a window is while it is being minimised or restored. */
+    @Test
+    void describe_notMinimisedWindowWithNothingToDrawInto_countsAtItsRestoredSize() {
+        long window = createHiddenWindow(WS_OVERLAPPEDWINDOW, WIDTH, 0);
+        try {
+            long restored = User32.restoredArea(window);
+            assertEquals(0, User32.clientAreaOnScreen(window).orElseThrow().height());
+            assertTrue(restored > 0);
+            assertEquals(new CandidateWindow(window, false, restored), GameWindows.describe(window));
+        } finally {
+            assertTrue(destroyWindow(window));
+        }
+    }
+
+    @Test
+    void describe_windowOfNoSizeAtAll_hasNoArea() {
+        long window = createHiddenWindow(WS_POPUP, 0, 0);
+        try {
+            assertEquals(new CandidateWindow(window, false, 0L), GameWindows.describe(window));
+        } finally {
+            assertTrue(destroyWindow(window));
+        }
     }
 
     private static <T> T finish(Future<T> task) throws Exception {
@@ -103,15 +139,15 @@ class User32Test {
     }
 
     /** A never shown window of this thread, by {@code CreateWindowExW}. */
-    private static long createHiddenWindow(int extraStyle) {
+    private static long createHiddenWindow(int style, int width, int height) {
         MethodHandle create = user32("CreateWindowExW", FunctionDescriptor.of(ValueLayout.JAVA_LONG,
                 ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_INT,
                 ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT,
                 ValueLayout.JAVA_LONG, ValueLayout.JAVA_LONG, ValueLayout.JAVA_LONG, ValueLayout.JAVA_LONG));
         try (Arena scratch = Arena.ofConfined()) {
             long window = (long) create.invokeExact(0, scratch.allocateFrom("STATIC", StandardCharsets.UTF_16LE),
-                    scratch.allocateFrom("", StandardCharsets.UTF_16LE), WS_POPUP | extraStyle,
-                    0, 0, WIDTH, HEIGHT, 0L, 0L, 0L, 0L);
+                    scratch.allocateFrom("", StandardCharsets.UTF_16LE), style,
+                    0, 0, width, height, 0L, 0L, 0L, 0L);
             assertTrue(window != 0L, "no window created");
             return window;
         } catch (Throwable t) {

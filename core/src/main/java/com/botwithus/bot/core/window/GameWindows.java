@@ -20,9 +20,10 @@ public final class GameWindows {
 
     /**
      * The game window of the process {@code pid}: its largest visible top-level
-     * window that no other window owns, or empty when it shows none. A minimised
-     * window counts at the size it is restored to, and one of no size that is
-     * not minimised is never the game's ({@link CandidateWindow#largest}).
+     * window that no other window owns, or empty when it shows none. One with
+     * nothing to draw into, as while minimised, counts at the size it has when
+     * neither minimised nor maximised, and one of no size even then is not the
+     * game's unless it is minimised ({@link CandidateWindow#largest}).
      */
     public static OptionalLong mainWindowOf(long pid) {
         if (!IS_WINDOWS) {
@@ -34,12 +35,17 @@ public final class GameWindows {
                 .toList());
     }
 
-    private static CandidateWindow describe(long window) {
+    /**
+     * What {@link #mainWindowOf} goes by for {@code window}. A window that is
+     * just being minimised or restored has an empty client area too, for as long
+     * as its thread takes over it, without counting as minimised.
+     */
+    static CandidateWindow describe(long window) {
         if (User32.isIconic(window)) {
             return new CandidateWindow(window, true, User32.restoredArea(window));
         }
         long area = User32.clientAreaOnScreen(window).map(a -> (long) a.width() * a.height()).orElse(0L);
-        return new CandidateWindow(window, false, area);
+        return new CandidateWindow(window, false, area > 0L ? area : User32.restoredArea(window));
     }
 
     private static boolean isCandidate(long window, long pid) {

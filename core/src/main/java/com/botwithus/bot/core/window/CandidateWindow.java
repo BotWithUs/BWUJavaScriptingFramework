@@ -10,7 +10,8 @@ import java.util.OptionalLong;
  *
  * @param handle      the Win32 window
  * @param isMinimised whether it is minimised, when its client area is empty whatever its size
- * @param area        how many pixels it draws into, or for a minimised one how many it covers once restored
+ * @param area        how many pixels it draws into, or where that is none, as for a minimised one, how many
+ *                    it covers when neither minimised nor maximised
  */
 record CandidateWindow(long handle, boolean isMinimised, long area) {
 

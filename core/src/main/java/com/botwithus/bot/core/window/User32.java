@@ -123,7 +123,8 @@ final class User32 {
     }
 
     /**
-     * Every top-level window, topmost first, as they were at one moment. Windows
+     * The top-level windows of desktop programs, topmost first, as they were at
+     * one moment. Some of the shell's own are not among them. Windows
      * takes the list before handing any of it out, so a window that is raised
      * meanwhile is still in it. Stepping from each window to the next instead
      * would miss one raised past the step.
