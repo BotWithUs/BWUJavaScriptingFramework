@@ -461,8 +461,9 @@ public class ScriptRuntime {
 
     public void startScript(BotScript script) {
         ScriptRunner runner = registerScript(script);
-        runner.start();
-        log.info("Started script: {}", runner.getScriptName());
+        if (runner.tryStart()) {
+            log.info("Started script: {}", runner.getScriptName());
+        }
         fireStateChange();
     }
 
