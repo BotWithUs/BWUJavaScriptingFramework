@@ -25,6 +25,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
@@ -49,6 +50,7 @@ class ScriptSchedulerListTest {
     /** Only a stuck scheduler takes longer: every wait below is for an event. */
     private static final long LIMIT_SECONDS = 120;
     private static final Duration SOON = Duration.ofMillis(50);
+    private static final Duration SHORTEST_INTERVAL = Duration.ofMillis(1);
     private static final Duration FAR_OFF = Duration.ofHours(1);
 
     private static final String IDLE = "Idle";
@@ -58,6 +60,8 @@ class ScriptSchedulerListTest {
 
     /** Enough for each race to be lost in every run with the fault put back. */
     private static final int IMMEDIATE_STARTS = 50_000;
+    private static final int CANCELLED_TICKS = 1_000;
+    private static final int MAX_CANCEL_SPINS = 200;
 
     private final ListAppender<ILoggingEvent> logs = new ListAppender<>();
     // rule-exception: {rule:no-casts} - attaching an appender needs logback's own Logger,
@@ -219,6 +223,50 @@ class ScriptSchedulerListTest {
 
         assertTrue(thirdTick.await(LIMIT_SECONDS, TimeUnit.SECONDS));
         assertEquals(List.of(FAKE), listed());
+    }
+
+    @Test
+    void repeatingStart_cancelledDuringItsTick_isNotStoppedLater() throws Exception {
+        AtomicReference<String> id = new AtomicReference<>();
+        CountDownLatch scheduled = new CountDownLatch(1);
+        CountDownLatch cancelled = new CountDownLatch(1);
+        doReturn(true).when(manager).isRunning(FAKE);
+        doAnswer(call -> {
+            assertTrue(scheduled.await(LIMIT_SECONDS, TimeUnit.SECONDS));
+            assertTrue(scheduler.cancel(id.get()));
+            cancelled.countDown();
+            return true;
+        }).when(manager).restart(FAKE);
+
+        id.set(scheduler.runEvery(FAKE, SOON, SOON));
+        scheduled.countDown();
+        assertTrue(cancelled.await(LIMIT_SECONDS, TimeUnit.SECONDS));
+        // The first wait outlasts the tick, so the second one outlasts a stop timer made by it.
+        awaitEverythingDueWithin(Duration.ZERO);
+        awaitEverythingDueWithin(SOON);
+
+        verify(manager, never()).stop(FAKE);
+        assertEquals(List.of(), listed());
+    }
+
+    /** Each schedule is cancelled while it ticks, a little later each time, to hit every moment of a tick. */
+    @Test
+    void repeatingStart_cancelledDuringItsTick_neverComesBack() throws Exception {
+        AtomicReference<String> ticking = new AtomicReference<>();
+        useManager(stubManager(ticking::set));
+
+        for (int i = 0; i < CANCELLED_TICKS; i++) {
+            String script = FAKE + i;
+            String id = scheduler.runEvery(script, SHORTEST_INTERVAL, FAR_OFF);
+            spinUntil(() -> script.equals(ticking.get()));
+            for (int spins = i % MAX_CANCEL_SPINS; spins > 0; spins--) {
+                Thread.onSpinWait();
+            }
+            assertTrue(scheduler.cancel(id));
+        }
+        awaitEverythingDueWithin(Duration.ZERO);
+
+        assertEquals(0, listed().size(), "cancelled schedules listed again");
     }
 
     // ── Shutdown ───────────────────────────────────────────────────────────────

@@ -98,11 +98,11 @@ public class ScriptSchedulerImpl implements ScriptScheduler {
     public String runEvery(String scriptName, Duration interval, Duration maxDuration) {
         String id = newId();
         Instant nextRun = Instant.now().plus(interval);
-        ScheduledFuture<?> future = executor.scheduleAtFixedRate(
-                () -> recurringTick(id, scriptName, interval, maxDuration),
-                interval.toMillis(), interval.toMillis(), TimeUnit.MILLISECONDS);
-
-        schedules.put(id, new ScheduleState(scriptName, nextRun, interval, maxDuration, future, null));
+        // Queued inside the map operation: a first tick that came before the entry would set no stop timer.
+        schedules.compute(id, (key, none) -> new ScheduleState(scriptName, nextRun, interval, maxDuration,
+                executor.scheduleAtFixedRate(() -> recurringTick(id, scriptName, interval, maxDuration),
+                        interval.toMillis(), interval.toMillis(), TimeUnit.MILLISECONDS),
+                null));
         if (maxDuration != null) {
             log.info("Scheduled '{}' every {} (max {} per run) (id={})", scriptName, interval, maxDuration, id);
         } else {
@@ -127,18 +127,17 @@ public class ScriptSchedulerImpl implements ScriptScheduler {
     }
 
     private void scheduleAutoStop(String id, String scriptName, Duration interval, Duration maxDuration) {
-        ScheduledFuture<?> stopFuture = executor.schedule(() -> {
-            if (manager.isRunning(scriptName)) {
-                manager.stop(scriptName);
-                log.info("Auto-stopped '{}' after {} (id={})", scriptName, maxDuration, id);
-            }
-        }, maxDuration.toMillis(), TimeUnit.MILLISECONDS);
+        // One map operation, so a schedule cancelled meanwhile neither comes back nor gets a stop timer.
+        schedules.computeIfPresent(id, (key, old) -> new ScheduleState(
+                old.scriptName, Instant.now().plus(interval), old.interval, old.maxDuration, old.future,
+                executor.schedule(() -> autoStop(id, scriptName, maxDuration),
+                        maxDuration.toMillis(), TimeUnit.MILLISECONDS)));
+    }
 
-        ScheduleState old = schedules.get(id);
-        if (old != null) {
-            schedules.put(id, new ScheduleState(
-                    old.scriptName, Instant.now().plus(interval),
-                    old.interval, old.maxDuration, old.future, stopFuture));
+    private void autoStop(String id, String scriptName, Duration maxDuration) {
+        if (manager.isRunning(scriptName)) {
+            manager.stop(scriptName);
+            log.info("Auto-stopped '{}' after {} (id={})", scriptName, maxDuration, id);
         }
     }
 
