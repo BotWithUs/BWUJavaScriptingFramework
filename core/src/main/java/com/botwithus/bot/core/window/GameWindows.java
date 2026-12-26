@@ -84,9 +84,10 @@ public final class GameWindows {
      * <p>Windows makes the threads of a window and its owner share one input
      * queue, so while the owner's thread does not respond, activating any window
      * of this one's thread waits for it. They are given a queue each again here,
-     * which leaves the owner as it is. Windows also leaves a window that is
-     * behind its new owner there until the owner is next raised, so it is put
-     * directly above the owner here. Showing, raising or making topmost a
+     * which leaves the owner as it is. Windows also leaves the window where it
+     * was in the stack until the owner is next raised, be that behind the owner
+     * or above a window that covers it, so it is put directly above the owner
+     * here. Showing, raising or making topmost a
      * window whose owner does not respond still waits for the owner; setting and
      * clearing the owner does not.</p>
      */
@@ -96,21 +97,10 @@ public final class GameWindows {
         }
         User32.setWindowLongPtr(window, User32.GWLP_HWNDPARENT, owner);
         separateInput(window, owner);
-        if (owner != 0L && !isAbove(window, owner)) {
+        if (owner != 0L && User32.windowAbove(owner) != window) {
             User32.placeBelow(window, User32.windowAbove(owner));
         }
         return User32.windowLongPtr(window, User32.GWLP_HWNDPARENT) == owner;
-    }
-
-    private static boolean isAbove(long window, long other) {
-        long above = User32.windowAbove(other);
-        for (int seen = 0; above != 0L && seen < MAX_TOP_LEVEL_WINDOWS; seen++) {
-            if (above == window) {
-                return true;
-            }
-            above = User32.windowAbove(above);
-        }
-        return false;
     }
 
     /** Undoes the input queue sharing that setting an owner on another thread brings. */

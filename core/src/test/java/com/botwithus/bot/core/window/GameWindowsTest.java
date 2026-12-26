@@ -68,29 +68,41 @@ class GameWindowsTest {
     }
 
     @Test
-    void windowOwnedAcrossThreads_isAboveItsOwner_andKeepsItsOwnInputQueue() throws Throwable {
-        long window = createHiddenWindow();
+    void windowsOwnedAcrossThreads_areDirectlyAboveTheirOwner_andKeepTheirOwnInputQueue() throws Throwable {
         CompletableFuture<Long> created = new CompletableFuture<>();
         CountDownLatch isDone = new CountDownLatch(1);
+        // Each new window starts on top of those before it.
+        long behind = createHiddenWindow();
         Thread ownerThread = Thread.ofPlatform().start(() -> holdHiddenWindow(created, isDone));
+        long owner = created.get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        long cover = createHiddenWindow();
+        long onTop = createHiddenWindow();
         try {
-            long owner = created.get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
-            assertFalse(isAbove(window, owner), "already above, so this shows nothing");
+            assertTrue(isAbove(owner, behind) && isAbove(cover, owner) && isAbove(onTop, cover), "not stacked as made");
 
-            assertTrue(GameWindows.setOwner(window, owner));
+            for (long window : new long[]{behind, onTop}) {
+                assertTrue(GameWindows.setOwner(window, owner));
+                assertFalse(User32.detachThreadInput(User32.threadIdOf(window), User32.threadIdOf(owner)),
+                        "still shared an input queue");
+            }
 
             assertAll(
-                    () -> assertTrue(isAbove(window, owner), "above its owner"),
-                    () -> assertFalse(User32.detachThreadInput(User32.threadIdOf(window), User32.threadIdOf(owner)),
-                            "still shared an input queue"));
+                    () -> assertTrue(isAbove(behind, owner), "the one from behind is above its owner"),
+                    () -> assertTrue(isAbove(onTop, owner), "the one from on top is above its owner"),
+                    () -> assertTrue(isAbove(cover, behind), "the one from behind is below what covers its owner"),
+                    () -> assertTrue(isAbove(cover, onTop), "the one from on top is below what covers its owner"));
         } finally {
-            GameWindows.setOwner(window, 0L);
-            destroyWindow(window);
+            GameWindows.setOwner(behind, 0L);
+            GameWindows.setOwner(onTop, 0L);
             isDone.countDown();
             assertTrue(ownerThread.join(Duration.ofSeconds(TIMEOUT_SECONDS)));
+            for (long window : new long[]{behind, cover, onTop}) {
+                destroyWindow(window);
+            }
         }
-        assertFalse(User32.isWindow(window));
-        assertFalse(User32.isWindow(created.join()));
+        for (long window : new long[]{behind, owner, cover, onTop}) {
+            assertFalse(User32.isWindow(window));
+        }
     }
 
     /** Creates a window on this thread, and destroys it here once {@code isDone}. */

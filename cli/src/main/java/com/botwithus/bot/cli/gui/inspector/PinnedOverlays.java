@@ -291,6 +291,11 @@ final class PinnedOverlays {
 
     /** Sets on the OS window what changed since {@code last}; returns what it now has. */
     private Applied apply(Applied last, Applied wanted) {
+        if (last.owner() != NO_WINDOW && wanted.owner() != NO_WINDOW && last.owner() != wanted.owner()) {
+            // By way of no owner: that also undoes the topmost a topmost game gave the window.
+            Applied unowned = new Applied(last.handle(), last.window(), false, last.opacity(), NO_WINDOW);
+            return apply(apply(last, unowned), wanted);
+        }
         boolean isTopmost = last.isTopmost();
         if (isTopmost && wanted.owner() != NO_WINDOW) {
             // Before the owner is set: on an owned window this waits for the owner to respond.
