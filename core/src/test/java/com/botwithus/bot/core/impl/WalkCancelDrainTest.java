@@ -227,6 +227,7 @@ class WalkCancelDrainTest {
         assertNull(second.get(), "two executors must never drive one character");
         assertTrue(tookMs < ONE_BOUNDED_WAIT_MS, "waited " + tookMs + " ms");
         assertEquals(1L, callAs("A", api::walkRefusalCount));
+        assertEquals(WalkState.WALKING.wireName(), stateAs("A"), "the old walk is still in flight");
 
         unstick.countDown();
         join(worker);

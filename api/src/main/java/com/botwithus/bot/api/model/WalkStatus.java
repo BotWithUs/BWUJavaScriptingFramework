@@ -13,7 +13,9 @@ package com.botwithus.bot.api.model;
  *                      {@code cancelled}, {@code failed}, or
  *                      {@code refused_busy} (another script was already walking
  *                      this character, or this script's own cancelled walk had
- *                      not stopped yet, so nothing was started). Treat an
+ *                      not stopped yet, so nothing was started; in that case
+ *                      it reads {@code walking} until the old walk stops, and
+ *                      {@code refused_busy} after). Treat an
  *                      unrecognised value as non-terminal rather than
  *                      switching exhaustively — states are added additively
  * @param targetX       target world tile X

@@ -25,7 +25,8 @@ enum WalkState {
     /**
      * The request was refused because another script was already walking this
      * character, or because the owner's own cancelled walk had not stopped yet.
-     * Nothing was started.
+     * Nothing was started. In the second case the owner reads {@link #WALKING}
+     * until that walk stops, because a held lease is reported first.
      */
     REFUSED_BUSY("refused_busy", true);
 

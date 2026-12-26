@@ -26,7 +26,10 @@ import com.botwithus.bot.api.model.WorldPathConfig;
  *   <li>Re-targeting your <em>own</em> walk is allowed: the walk in flight is
  *       cancelled, and the new one starts once it has stopped. That is normally
  *       prompt. If it has not stopped within a few seconds the new walk is
- *       refused like any other, because the old one could still click.</li>
+ *       refused, because the old one could still click. Until it stops,
+ *       {@link #getWalkStatus()} still reports the old walk as
+ *       {@code "walking"}; {@link #walkRefusalCount()} shows the refusal at
+ *       once.</li>
  *   <li>{@link #walkCancel()} only cancels a walk you started. Asking to cancel
  *       somebody else's is a no-op, not an error.</li>
  *   <li>{@link #getWalkStatus()} is scoped to the calling script: it reports
@@ -48,8 +51,11 @@ public interface NavigationAPI {
      * Starts a local A* walk to the given tile. Returns immediately.
      *
      * <p>Refused, silently and without starting a walk, if another script is
-     * already walking this character or your own previous walk has not stopped
-     * yet; {@link #getWalkStatus()} then reports {@code "refused_busy"}.</p>
+     * already walking this character; {@link #getWalkStatus()} then reports
+     * {@code "refused_busy"}. Also refused if your own previous walk has not
+     * stopped yet: the status then stays {@code "walking"}, with the old target,
+     * until that walk stops, and only then reads {@code "refused_busy"}.
+     * {@link #walkRefusalCount()} shows either refusal at once.</p>
      *
      * <p>With no local player, as during login or a world hop, no walk starts:
      * the status reads {@code "failed"} and a {@code WalkFailedEvent} is
@@ -65,8 +71,11 @@ public interface NavigationAPI {
      * shortcut, and transport support. Returns immediately.
      *
      * <p>Refused, silently and without starting a walk, if another script is
-     * already walking this character or your own previous walk has not stopped
-     * yet; {@link #getWalkStatus()} then reports {@code "refused_busy"}.</p>
+     * already walking this character; {@link #getWalkStatus()} then reports
+     * {@code "refused_busy"}. Also refused if your own previous walk has not
+     * stopped yet: the status then stays {@code "walking"}, with the old target,
+     * until that walk stops, and only then reads {@code "refused_busy"}.
+     * {@link #walkRefusalCount()} shows either refusal at once.</p>
      *
      * <p>With no local player, as during login or a world hop, no walk starts:
      * the status reads {@code "failed"} and a {@code WalkFailedEvent} is
@@ -107,8 +116,11 @@ public interface NavigationAPI {
      * Starts a world-scale walk with full pathfinder configuration.
      *
      * <p>Refused, silently and without starting a walk, if another script is
-     * already walking this character or your own previous walk has not stopped
-     * yet; {@link #getWalkStatus()} then reports {@code "refused_busy"}.</p>
+     * already walking this character; {@link #getWalkStatus()} then reports
+     * {@code "refused_busy"}. Also refused if your own previous walk has not
+     * stopped yet: the status then stays {@code "walking"}, with the old target,
+     * until that walk stops, and only then reads {@code "refused_busy"}.
+     * {@link #walkRefusalCount()} shows either refusal at once.</p>
      *
      * <p>With no local player, as during login or a world hop, no walk starts:
      * the status reads {@code "failed"} and a {@code WalkFailedEvent} is
