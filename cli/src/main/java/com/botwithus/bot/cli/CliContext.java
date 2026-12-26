@@ -105,6 +105,7 @@ import com.botwithus.bot.api.isc.SharedState;
 import com.botwithus.bot.api.script.ManagementContext;
 import com.botwithus.bot.api.script.ManagementScript;
 import com.botwithus.bot.core.cache.CacheHandles;
+import com.botwithus.bot.core.cache.CacheOpening;
 import com.botwithus.bot.core.cache.CacheSourceResolver;
 import com.botwithus.bot.core.cache.NXTCache;
 import com.botwithus.bot.api.gameval.GamevalIndex;
@@ -277,8 +278,7 @@ public class CliContext {
      *                   as the host events are delivered.
      */
     CliContext(LogBuffer logBuffer, LogCapture logCapture, Path groupsFile, Executor background) {
-        this(logBuffer, logCapture, groupsFile, background, new CacheHandles<>(
-                pid -> new CacheSourceResolver(pid).resolve(), CliContext::openWithVarpWarmup));
+        this(logBuffer, logCapture, groupsFile, background, cachePerClient(CliContext::openWithVarpWarmup));
     }
 
     /**
@@ -350,6 +350,14 @@ public class CliContext {
             root = root.getCause();
         }
         return root;
+    }
+
+    /**
+     * Handles on the cache each client itself uses, found from its pid. Package-private
+     * so a test can check that with {@code opener} standing in for {@code NXTCache.dll}.
+     */
+    static CacheHandles<NXTCache> cachePerClient(CacheOpening.LocalOpener<NXTCache> opener) {
+        return new CacheHandles<>(pid -> new CacheSourceResolver(pid).resolve(), opener);
     }
 
     private static NXTCache openWithVarpWarmup(Path directory) throws IOException {

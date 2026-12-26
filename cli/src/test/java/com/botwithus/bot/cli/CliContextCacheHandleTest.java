@@ -5,6 +5,7 @@ import com.botwithus.bot.cli.log.LogBuffer;
 import com.botwithus.bot.cli.log.LogCapture;
 import com.botwithus.bot.core.cache.CacheHandles;
 import com.botwithus.bot.core.cache.CacheSource;
+import com.botwithus.bot.core.cache.GameCacheCandidates;
 import com.botwithus.bot.core.cache.NXTCache;
 import com.botwithus.bot.core.pipe.PipeClient;
 import org.junit.jupiter.api.AfterEach;
@@ -17,6 +18,7 @@ import org.junit.jupiter.api.io.TempDir;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.io.PrintStream;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.List;
@@ -48,14 +50,19 @@ class CliContextCacheHandleTest {
 
     @BeforeEach
     void setUp() {
+        ctx = context(new CacheHandles<>(sources::get, this::recordAndFail));
+    }
+
+    private CliContext context(CacheHandles<NXTCache> caches) {
         PrintStream discard = new PrintStream(OutputStream.nullOutputStream());
         LogBuffer logBuffer = new LogBuffer();
-        CacheHandles<NXTCache> caches = new CacheHandles<>(sources::get, directory -> {
-            opened.add(directory);
-            throw new IOException("no NXTCache.dll in this test");
-        });
-        ctx = new CliContext(logBuffer, new LogCapture(logBuffer, discard, discard),
+        return new CliContext(logBuffer, new LogCapture(logBuffer, discard, discard),
                 tempDir.resolve(GroupsFile.FILE_NAME), Runnable::run, caches);
+    }
+
+    private NXTCache recordAndFail(Path directory) throws IOException {
+        opened.add(directory);
+        throw new IOException("no NXTCache.dll in this test");
     }
 
     @AfterEach
@@ -83,6 +90,37 @@ class CliContextCacheHandleTest {
         connect(BETA_PID);
 
         assertEquals(List.of(live, live), opened);
+    }
+
+    /**
+     * The host's own way of finding a client's cache, with a real process running from
+     * a made-up install. Were the pid ignored, the cache asked for would be one this
+     * machine has installed, or none; the stand-in open never touches it.
+     */
+    @Test
+    void theHostFindsTheCacheOfTheInstallItsClientRunsFrom() throws Throwable {
+        Path cache = Files.createDirectories(tempDir.resolve(GameCacheCandidates.DEFAULT_GAME_NAME));
+        Files.createFile(cache.resolve("js5-2.jcache"));
+        Path launcher = Files.createDirectories(tempDir.resolve("launcher"));
+        Files.writeString(launcher.resolve(GameCacheCandidates.PREFERENCES_FILE), "cache_folder=" + tempDir);
+        ctx = context(CliContext.cachePerClient(this::recordAndFail));
+
+        Process client = startClientIn(launcher);
+        try {
+            connect(client.pid());
+        } finally {
+            client.destroyForcibly().waitFor();
+        }
+
+        assertEquals(List.of(cache), opened);
+    }
+
+    /** A process whose executable is in {@code directory}; it waits on its input, so it cannot outlive this JVM. */
+    private static Process startClientIn(Path directory) throws IOException {
+        Path shell = Path.of(System.getenv("SystemRoot"), "System32", "cmd.exe");
+        Path executable = Files.copy(shell, directory.resolve(shell.getFileName()));
+        return new ProcessBuilder(executable.toString()).redirectErrorStream(true)
+                .redirectOutput(ProcessBuilder.Redirect.DISCARD).start();
     }
 
     private Path clientReads(long pid, String directoryName) {
