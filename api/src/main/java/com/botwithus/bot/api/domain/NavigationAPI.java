@@ -23,8 +23,10 @@ import com.botwithus.bot.api.model.WorldPathConfig;
  *       {@link #getWalkStatus()} reports {@code "refused_busy"} to the script
  *       that was refused. It does not queue and it will not be retried for you
  *       — decide in your own script whether to wait and ask again.</li>
- *   <li>Re-targeting your <em>own</em> walk is always allowed: the walk in
- *       flight is cancelled and joined, then the new one starts.</li>
+ *   <li>Re-targeting your <em>own</em> walk is allowed: the walk in flight is
+ *       cancelled, and the new one starts once it has stopped. That is normally
+ *       prompt. If it has not stopped within a few seconds the new walk is
+ *       refused like any other, because the old one could still click.</li>
  *   <li>{@link #walkCancel()} only cancels a walk you started. Asking to cancel
  *       somebody else's is a no-op, not an error.</li>
  *   <li>{@link #getWalkStatus()} is scoped to the calling script: it reports
@@ -124,6 +126,10 @@ public interface NavigationAPI {
      * Cancels the walk this script started. A no-op if the walk in progress
      * belongs to another script; the host and management scripts may cancel
      * any walk.
+     *
+     * <p>Waits a few seconds at most for the walk to stop. One that is slower,
+     * or whose wait is interrupted, clicks nothing more but keeps the character,
+     * and reads as {@code walking}, until it has stopped.</p>
      */
     void walkCancel();
 

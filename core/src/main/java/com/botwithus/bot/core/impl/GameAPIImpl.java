@@ -171,10 +171,10 @@ public class GameAPIImpl implements GameAPI {
     private static final int DRAW_LIST_PAGE = 128;
 
     /**
-     * How long a cancel waits for the walk executor to drain before taking the
-     * lease away from it anyway. The executor can be parked in an in-flight RPC
-     * or a tick sleep, so the cancel flag alone is not a stop; without a bound
-     * here a stuck executor would wedge every later walk on the connection.
+     * How long a cancel waits for the walk executor to end. The executor can be
+     * parked in an in-flight RPC, so the cancel flag alone is not a stop, and a
+     * script or GUI thread must not wait on it without a bound. Running out does
+     * not free the character: the lease stays up until the executor ends.
      */
     private static final long WALK_JOIN_TIMEOUT_MS = 2000L;
 
@@ -1256,7 +1256,7 @@ public class GameAPIImpl implements GameAPI {
         WorldWalker w;
         try {
             w = lazyWorldWalker();
-        } catch (RuntimeException e) {
+        } catch (RuntimeException | Error e) {
             // Nothing was started, so hand the lease straight back rather than
             // leaving the character unwalkable for the rest of the session.
             releaseWalkLease(lease, WalkState.FAILED);
@@ -1273,7 +1273,7 @@ public class GameAPIImpl implements GameAPI {
             built = Optional.of(overlay);
             worker = newWalkWorker(w, goal, routing,
                     snapSrc, lease, overlay, x, y);
-        } catch (RuntimeException e) {
+        } catch (RuntimeException | Error e) {
             // Nothing was started: shut the overlay's worker and hand the lease back.
             built.ifPresent(WalkPathOverlay::close);
             releaseWalkLease(lease, WalkState.FAILED);
@@ -1282,8 +1282,13 @@ public class GameAPIImpl implements GameAPI {
         // Registered only once nothing between here and the start can throw.
         WalkPathOverlay overlay = built.orElseThrow();
         liveOverlays.add(overlay);
-        if (!startWalkWorker(lease, worker)) {
-            closeWalkOverlay(overlay);
+        boolean isStarted = false;
+        try {
+            isStarted = startWalkWorker(lease, worker);
+        } finally {
+            if (!isStarted) {
+                closeWalkOverlay(overlay);
+            }
         }
     }
 
@@ -1304,9 +1309,9 @@ public class GameAPIImpl implements GameAPI {
                 .name("ww-executor-" + System.nanoTime())
                 .daemon(true)
                 .unstarted(() -> runWalkThenCloseOverlay(
-                        () -> runWalkHearingRefusals(bridge,
-                                () -> runWalk(() -> w.runExecutor(goal, bridge, moves, routing.avoid()), moves, lease,
-                                        publisher, x, y)),
+                        () -> runWalk(() -> runHearingRefusals(bridge,
+                                        () -> w.runExecutor(goal, bridge, moves, routing.avoid())),
+                                moves, lease, publisher, x, y),
                         overlay));
     }
 
@@ -1344,10 +1349,13 @@ public class GameAPIImpl implements GameAPI {
                 WorldWalkerCallbackBridge.Pacing.system(), overlay::onClick, movement);
     }
 
-    /** Runs {@code walk} with {@code bridge} hearing every action the agent refuses meanwhile. */
-    private void runWalkHearingRefusals(WorldWalkerCallbackBridge bridge, Runnable walk) {
+    /**
+     * Runs {@code executor} with {@code bridge} hearing every action the agent refuses meanwhile.
+     * Called inside {@link #runWalk}, so a failure here also hands the lease back.
+     */
+    private WwStatus runHearingRefusals(WorldWalkerCallbackBridge bridge, Supplier<WwStatus> executor) {
         try (ActionRefusalFeed.Subscription _ = refusals.subscribe(bridge::onActionRefused)) {
-            walk.run();
+            return executor.get();
         }
     }
 
@@ -1479,30 +1487,36 @@ public class GameAPIImpl implements GameAPI {
      * into one. The lease goes up as soon as the contention is decided, but the
      * worker cannot exist until the pathfinder is open, and on the first walk of
      * a session that means mapping the artifact and building a search-context
-     * pool. A cancel arriving in that gap finds no thread to join, so on its own
-     * it would withdraw the lease and let a second script start walking while
-     * this one went on to start its executor anyway — two of them clicking into
-     * one action queue, which is precisely what the lease exists to stop.</p>
+     * pool. A cancel arriving in that gap finds no executor to wait for and
+     * withdraws the lease, so the executor must then never start.</p>
      *
-     * <p>The two sides therefore interlock on the cancel flag: this method
-     * writes the worker and then reads the flag, while a canceller writes the
-     * flag and then reads the worker. Whichever writes second sees the other's
-     * write, so the walk is either joined there or never started here.</p>
+     * <p>The two sides therefore take turns on the lease's monitor. This method
+     * reads the flag, starts the worker and attaches it under the monitor; a
+     * canceller sets the flag and then reads the worker under it. So a canceller
+     * either finds no worker, and none will ever start, or finds one that is
+     * already running and can be waited for.</p>
      *
      * <p>Package-private so the race is testable without the native library.</p>
      *
      * @return {@code true} if the worker was started
      */
     boolean startWalkWorker(WalkLease lease, Thread worker) {
-        lease.worker().set(worker);
-        if (lease.cancel().get()) {
-            // The canceller owns the teardown from here: it withdraws the lease
-            // and records the outcome. All that is left is not to start.
-            log.debug("Walk for {} was cancelled before its executor started", lease.owner());
-            return false;
+        synchronized (lease) {
+            if (lease.cancel().get()) {
+                // The canceller owns the teardown from here: it withdraws the lease
+                // and records the outcome. All that is left is not to start.
+                log.debug("Walk for {} was cancelled before its executor started", lease.owner());
+                return false;
+            }
+            try {
+                worker.start();
+            } catch (RuntimeException | Error e) {
+                releaseWalkLease(lease, WalkState.FAILED);
+                throw e;
+            }
+            lease.worker().set(worker);
+            return true;
         }
-        worker.start();
-        return true;
     }
 
     /**
@@ -1511,9 +1525,14 @@ public class GameAPIImpl implements GameAPI {
      * <p>Re-targeting your own walk is normal and stays legal: an owner
      * preempting itself cancels and joins its own executor first. A host
      * caller may take the lease from anyone, and so may anyone when the
-     * incumbent has been revoked — a revoked script's executor is already
-     * dying and will never release the lease itself, so without that branch the
-     * character would stay unwalkable for the rest of the session.</p>
+     * incumbent has been revoked — a revoked script can no longer cancel its own
+     * walk, so without that branch one whose executor never started would leave
+     * the character unwalkable for the rest of the session.</p>
+     *
+     * <p>Taking over still means waiting for the incumbent's executor to end.
+     * One that has not within a single bounded wait keeps the lease, and the
+     * request is refused: it can still queue actions, and two executors must
+     * never drive one character.</p>
      *
      * <p>Everyone else is refused. The incumbent is left running and no thread
      * is started; the refusal is recorded against the caller so its own
@@ -1542,7 +1561,12 @@ public class GameAPIImpl implements GameAPI {
                         x, y, owner, incumbent.owner(), incumbent.targetX(), incumbent.targetY());
                 return refuseWalk(owner, x, y);
             }
-            cancelAndRelease(incumbent);
+            if (!cancelAndRelease(incumbent)) {
+                log.warn("Refusing walk to ({},{}) for {}: the cancelled walk of {} to ({},{})"
+                                + " has not stopped yet",
+                        x, y, owner, incumbent.owner(), incumbent.targetX(), incumbent.targetY());
+                return refuseWalk(owner, x, y);
+            }
         }
         log.warn("Refusing walk to ({},{}) for {}: the movement lease changed hands"
                         + " {} times while acquiring it",
@@ -1587,14 +1611,17 @@ public class GameAPIImpl implements GameAPI {
                 log.debug("WorldWalker walk to ({},{}): disabledMoves=0x{}",
                         x, y, Integer.toHexString(moves.mask()));
             }
-            status = executor.get();
-            log.info("WorldWalker walk to ({},{}) finished: {}", x, y, status);
+            WwStatus reported = executor.get();
+            log.info("WorldWalker walk to ({},{}) finished: {}", x, y, reported);
+            // A cancelled executor has its clicks withheld, so it can give up on a step before it
+            // next looks at the flag. That is still the cancel, not a walk that failed.
+            boolean isCutShort = lease.cancel().get() && reported != WwStatus.ARRIVED;
+            status = isCutShort ? WwStatus.CANCELLED : reported;
         } catch (Throwable t) {
             log.warn("WorldWalker executor threw", t);
         } finally {
-            // Releases only if we are still the holder — a worker that outlives
-            // its cancel-join window must not clobber the state of whoever took
-            // the lease next.
+            // Nothing below touches the character. This is also what withdraws the lease of a
+            // walk whose canceller stopped waiting for it.
             releaseWalkLease(lease, terminalState(status));
             switch (status) {
                 case ARRIVED   -> publisher.accept(new WalkArrivedEvent(x, y));
@@ -1858,27 +1885,48 @@ public class GameAPIImpl implements GameAPI {
     }
 
     /**
-     * Cancel a lease, wait briefly for its executor to drain, then hand the
-     * lease back.
+     * Cancel a lease, wait briefly for its executor to end, and hand the lease
+     * back only if it did.
      *
      * <p>Cancel <em>and</em> join. The flag alone only asks the executor to
-     * stop at its next poll, and it can be parked in a tick sleep or an
-     * in-flight RPC for seconds — during which it keeps queueing actions. Since
-     * this is what a stopping script reaches through {@code Navigation.cleanup},
-     * returning before the executor has quiesced is what let a "stopped" bot
-     * carry on walking and interacting.</p>
+     * stop at its next poll, and it can be parked in an in-flight RPC for
+     * seconds. Since this is what a stopping script reaches through
+     * {@code Navigation.cleanup}, it should not return before the executor has
+     * quiesced if it can help it.</p>
+     *
+     * <p>When the wait runs out or is interrupted, the executor may still act,
+     * so the character stays taken. The walk is recorded as cancelled and
+     * {@link #runWalk} withdraws the lease as the executor ends. An executor
+     * that never started has nobody else to withdraw its lease, so that is done
+     * here; {@link #startWalkWorker} then guarantees it never starts.</p>
+     *
+     * @return {@code true} once {@code lease} no longer holds the character
      */
-    private void cancelAndRelease(WalkLease lease) {
+    private boolean cancelAndRelease(WalkLease lease) {
         lease.cancel().set(true);
-        Thread worker = lease.worker().get();
-        if (worker != null && worker != Thread.currentThread()) {
+        Thread worker;
+        synchronized (lease) {
+            worker = lease.worker().get();
+        }
+        if (worker == null || awaitWalkWorker(worker)) {
+            releaseWalkLease(lease, WalkState.CANCELLED);
+        } else {
+            recordOutcome(lease, WalkState.CANCELLED);
+        }
+        // Not the wait's answer: a worker still telling its listeners has already let go.
+        return activeWalk.get() != lease;
+    }
+
+    /** Waits a bounded time for {@code worker}, already started, to end; true if it has. */
+    private static boolean awaitWalkWorker(Thread worker) {
+        if (worker != Thread.currentThread()) {
             try {
                 worker.join(WALK_JOIN_TIMEOUT_MS);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
         }
-        releaseWalkLease(lease, WalkState.CANCELLED);
+        return !worker.isAlive();
     }
 
     /**
@@ -1895,9 +1943,8 @@ public class GameAPIImpl implements GameAPI {
      * release's own ordering to see the outcome that went with it.</p>
      *
      * <p>Publishing unconditionally is what makes that safe to do before the
-     * hand-back, and it is also what opens the stale-stamp risk the old
-     * CAS-guarded write closed by accident: a worker that outlived its
-     * cancel-join window reports <em>after</em> the walk that replaced it.
+     * hand-back, and it is also what opens a stale-stamp risk: a report can
+     * arrive <em>after</em> that of a newer request.
      * {@link #recordOutcome} settles that by sequence rather than by arrival
      * order, so the late report loses.</p>
      *
@@ -1905,9 +1952,14 @@ public class GameAPIImpl implements GameAPI {
      * the late-report ordering is testable here without one.</p>
      */
     void releaseWalkLease(WalkLease lease, WalkState outcome) {
+        recordOutcome(lease, outcome);
+        activeWalk.compareAndSet(lease, null);
+    }
+
+    /** Records {@code outcome} as what became of the walk {@code lease} was taken for. */
+    private void recordOutcome(WalkLease lease, WalkState outcome) {
         recordOutcome(lease.owner(),
                 new WalkOutcome(outcome, lease.targetX(), lease.targetY(), lease.seq()));
-        activeWalk.compareAndSet(lease, null);
     }
 
     /**
@@ -1917,12 +1969,12 @@ public class GameAPIImpl implements GameAPI {
      * first one rather than the last.
      *
      * <p>Both halves matter, and they close different holes. Ranking by
-     * sequence stops a worker that lost its lease from stamping over the walk
-     * that replaced it. Letting the first writer win a tie stops that same
-     * worker from stamping over <em>its own</em> release: when a cancel's join
-     * times out, the cancel records {@code cancelled} and hands the lease back,
-     * and the executor reports its own terminal status seconds later carrying
-     * the identical sequence. Whoever gave up on it already said what happened;
+     * sequence stops a walk that ends late from stamping over a newer request,
+     * such as one refused while it was still stopping. Letting the first writer
+     * win a tie stops it from stamping over <em>its own</em> cancellation: when
+     * a cancel's join times out, the cancel records {@code cancelled}, and the
+     * executor reports its own terminal status seconds later carrying the
+     * identical sequence. Whoever gave up on it already said what happened;
      * the straggler does not get to revise it to {@code arrived}.</p>
      *
      * @see #releaseWalkLease
@@ -1935,7 +1987,9 @@ public class GameAPIImpl implements GameAPI {
     /**
      * Release the WorldWalker handle. Idempotent; called from the CLI / app
      * shutdown hook. Cancels any in-flight walk first and drops every owner's
-     * recorded outcome, so a reconnect starts from a clean slate.
+     * recorded outcome, so a reconnect starts from a clean slate. A walk that
+     * has not stopped by then keeps its lease until it does; closing the
+     * WorldWalker handle waits for its native call.
      *
      * <p>The refusal counters are the one thing that deliberately survives —
      * see {@link #walkRefusals} for why resetting them is worse than letting
@@ -1944,9 +1998,9 @@ public class GameAPIImpl implements GameAPI {
     public void closeWorldWalker() {
         WalkLease lease = activeWalk.get();
         if (lease != null) {
-            // cancelAndRelease withdraws exactly this lease. Forcing the slot to
-            // null afterwards would silently discard a lease taken in between,
-            // orphaning an executor nobody has cancelled.
+            // cancelAndRelease withdraws exactly this lease, once its executor has
+            // ended. Forcing the slot to null afterwards would silently discard a
+            // live one, orphaning an executor nobody has cancelled.
             cancelAndRelease(lease);
         }
         lastOutcome.clear();
