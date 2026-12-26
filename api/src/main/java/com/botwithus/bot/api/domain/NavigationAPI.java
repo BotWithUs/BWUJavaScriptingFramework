@@ -48,8 +48,8 @@ public interface NavigationAPI {
      * Starts a local A* walk to the given tile. Returns immediately.
      *
      * <p>Refused, silently and without starting a walk, if another script is
-     * already walking this character — check {@link #getWalkStatus()} for
-     * {@code "refused_busy"}.</p>
+     * already walking this character or your own previous walk has not stopped
+     * yet; {@link #getWalkStatus()} then reports {@code "refused_busy"}.</p>
      *
      * <p>With no local player, as during login or a world hop, no walk starts:
      * the status reads {@code "failed"} and a {@code WalkFailedEvent} is
@@ -65,8 +65,8 @@ public interface NavigationAPI {
      * shortcut, and transport support. Returns immediately.
      *
      * <p>Refused, silently and without starting a walk, if another script is
-     * already walking this character — check {@link #getWalkStatus()} for
-     * {@code "refused_busy"}.</p>
+     * already walking this character or your own previous walk has not stopped
+     * yet; {@link #getWalkStatus()} then reports {@code "refused_busy"}.</p>
      *
      * <p>With no local player, as during login or a world hop, no walk starts:
      * the status reads {@code "failed"} and a {@code WalkFailedEvent} is
@@ -107,8 +107,8 @@ public interface NavigationAPI {
      * Starts a world-scale walk with full pathfinder configuration.
      *
      * <p>Refused, silently and without starting a walk, if another script is
-     * already walking this character — check {@link #getWalkStatus()} for
-     * {@code "refused_busy"}.</p>
+     * already walking this character or your own previous walk has not stopped
+     * yet; {@link #getWalkStatus()} then reports {@code "refused_busy"}.</p>
      *
      * <p>With no local player, as during login or a world hop, no walk starts:
      * the status reads {@code "failed"} and a {@code WalkFailedEvent} is
@@ -152,7 +152,8 @@ public interface NavigationAPI {
 
     /**
      * How many of the calling script's walk requests have been refused because
-     * another script held the character.
+     * the character was taken: by another script, or by the caller's own
+     * previous walk that had not stopped yet.
      *
      * <p>Monotonic and caller-scoped. Read it before a walk request and again
      * after: an increase means <em>that</em> request was refused. This is the

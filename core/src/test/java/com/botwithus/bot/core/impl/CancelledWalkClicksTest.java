@@ -25,6 +25,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -34,6 +35,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BooleanSupplier;
 import java.util.random.RandomGenerator;
 import java.util.stream.Stream;
@@ -78,6 +80,11 @@ class CancelledWalkClicksTest {
     private static final long WOKEN_MS = 1_200L;
     /** nextDouble() reads 0.0, so every ability chance roll passes. */
     private static final RandomGenerator ALWAYS_FIRE = () -> 0L;
+    /** As above, and nextInt() reads 1, which draws the 2-tick pause after an ability. */
+    private static final RandomGenerator TWO_TICK_PAUSE = () -> 1L << Integer.SIZE;
+    private static final long ONE_TICK_MS = 600L;
+    /** One tick for the select to settle and at least one more, less a little timer slack. */
+    private static final long SELECT_TO_CLEANUP_MS = 2 * ONE_TICK_MS - 20;
 
     private final GameAPI api = mock(GameAPI.class);
     private final GameSnapshot snapshot = mock(GameSnapshot.class);
@@ -176,33 +183,50 @@ class CancelledWalkClicksTest {
     }
 
     /**
-     * The select is only queued when the cancel lands. A cleanup that did not wait for the client to
-     * run it would find no target mode to clear, and leave the cursor up behind it.
+     * The select is only queued when the cancel lands. A cleanup that came too soon would find no
+     * target mode to clear, and leave the cursor up behind it. Real sleeps: the gap is the point.
+     *
+     * @param cancelledSleep which of the two sleeps after the select the cancel lands in
      */
-    @Test
-    void aCancelAfterTheAbilitySelect_stillPausesInFullBeforeTheCleanup() {
+    @ParameterizedTest
+    @ValueSource(ints = {1, 2})
+    void aCancelAfterTheAbilitySelect_keepsTheWholeGapBeforeTheCleanup(int cancelledSleep) {
         diveOnBar();
-        List<String> order = new ArrayList<>();
+        AtomicLong selectedAt = new AtomicLong();
+        AtomicLong cleanedAt = new AtomicLong();
+        doAnswer(call -> {
+            GameAction action = call.getArgument(0);
+            if (action.actionId() == ActionTypes.SELECT_COMPONENT) {
+                selectedAt.set(System.nanoTime());
+            }
+            return null;
+        }).when(api).queueAction(any());
         when(api.getScriptHandle(anyInt())).thenAnswer(_ -> {
-            order.add("cleanup");
+            cleanedAt.set(System.nanoTime());
             return 0L;
         });
-        WorldWalkerCallbackBridge cancelledAtTheSelect = bridge(new WorldWalkerCallbackBridge.Sleeper() {
-            @Override
-            public void sleep(long millis) {
-                order.add("full pause " + millis);
-            }
 
-            @Override
-            public void sleepUnless(BooleanSupplier isCancelled, long millis) {
-                cancel.set(true);
-                order.add("cancellable pause");
-            }
+        bridge(new CancellingSleeper(cancelledSleep)).walkTo(DIVE_HOP);
+
+        assertTrue(cancel.get());
+        long gapMs = TimeUnit.NANOSECONDS.toMillis(cleanedAt.get() - selectedAt.get());
+        assertTrue(gapMs >= SELECT_TO_CLEANUP_MS, "cleaned up " + gapMs + " ms after the select");
+    }
+
+    /** A random pause would only make a cancelled walk hold the character longer. */
+    @Test
+    void aCancelDuringTheAbilitySettle_takesTheShorterPause() {
+        diveOnBar();
+        List<Long> sleeps = new ArrayList<>();
+        WorldWalkerCallbackBridge drawsTwoTicks = bridge(TWO_TICK_PAUSE, millis -> {
+            sleeps.add(millis);
+            cancel.set(true);
         });
 
-        cancelledAtTheSelect.walkTo(DIVE_HOP);
+        drawsTwoTicks.walkTo(DIVE_HOP);
 
-        assertEquals(List.of("cancellable pause", "full pause 600", "cleanup"), order);
+        assertEquals(List.of(ONE_TICK_MS, ONE_TICK_MS), sleeps);
+        verify(api).getScriptHandle(anyInt());
         verify(api, times(2)).queueAction(any());
     }
 
@@ -237,9 +261,45 @@ class CancelledWalkClicksTest {
 
     // ============================== Helpers ==============================
 
+    /** Really sleeps, and cancels the walk as the given sleep begins. */
+    private final class CancellingSleeper implements WorldWalkerCallbackBridge.Sleeper {
+
+        private final WorldWalkerCallbackBridge.Sleeper real =
+                WorldWalkerCallbackBridge.Pacing.system().sleeper();
+        private int sleepsLeft;
+
+        CancellingSleeper(int cancelledSleep) {
+            sleepsLeft = cancelledSleep;
+        }
+
+        @Override
+        public void sleep(long millis) throws InterruptedException {
+            begin();
+            real.sleep(millis);
+        }
+
+        @Override
+        public void sleepUnless(BooleanSupplier isCancelled, long millis) throws InterruptedException {
+            begin();
+            real.sleepUnless(isCancelled, millis);
+        }
+
+        private void begin() {
+            --sleepsLeft;
+            if (sleepsLeft == 0) {
+                cancel.set(true);
+            }
+        }
+    }
+
     private WorldWalkerCallbackBridge bridge(WorldWalkerCallbackBridge.Sleeper sleeper) {
+        return bridge(ALWAYS_FIRE, sleeper);
+    }
+
+    private WorldWalkerCallbackBridge bridge(RandomGenerator rng,
+                                             WorldWalkerCallbackBridge.Sleeper sleeper) {
         return new WorldWalkerCallbackBridge(api, () -> snapshot, cancel, _ -> { }, null, List.of(),
-                new WorldWalkerCallbackBridge.Pacing(ALWAYS_FIRE, System::currentTimeMillis, sleeper),
+                new WorldWalkerCallbackBridge.Pacing(rng, System::currentTimeMillis, sleeper),
                 clicks::add);
     }
 

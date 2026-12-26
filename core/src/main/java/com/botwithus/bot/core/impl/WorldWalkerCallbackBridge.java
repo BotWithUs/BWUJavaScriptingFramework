@@ -745,13 +745,13 @@ final class WorldWalkerCallbackBridge implements WwCallbacks {
     // Wait a random 1-2 ticks for the ability to go off, then re-queue the
     // same walk so movement carries on. A run cancelled meanwhile queues
     // nothing more, but a tile-targeted ability still gets its target mode
-    // cleaned up first. That pause runs in full even when cancelled: the
-    // cleanup must not overtake the queued select and tile use it follows.
+    // cleaned up first. That pause runs in full even when cancelled, so the
+    // cleanup keeps its distance from the queued select and tile use, but a
+    // walk already cancelled takes the shortest one.
     private void resumeWalkAfterAbility(WwTile target, AbilityFamily family) {
-        int ticks = resumeWalkTicks();
+        int ticks = cancel.get() ? RESUME_WALK_MIN_TICKS : resumeWalkTicks();
         if (family.isTileTargeted()) {
-            retryRefusedWalk();
-            sleepFor(ticks, sleeper::sleep);
+            sleepTicksInFull(ticks);
             clearLeftoverTargetMode(family);
         } else {
             sleepTicks(ticks);
@@ -1122,7 +1122,8 @@ final class WorldWalkerCallbackBridge implements WwCallbacks {
             return false;
         }
         if (isTileTargeted) {
-            sleepTicks(SELECT_SETTLE_TICKS);
+            // In full: with the select queued, the cleanup is owed its whole gap.
+            sleepTicksInFull(SELECT_SETTLE_TICKS);
             queueUnlessCancelled(new GameAction(ActionTypes.SELECT_TILE, SELECT_TILE_PARAM,
                     target.x(), target.y()));
         }
@@ -1482,6 +1483,12 @@ final class WorldWalkerCallbackBridge implements WwCallbacks {
     public void sleepTicks(int ticks) {
         retryRefusedWalk();
         sleepFor(ticks, millis -> sleeper.sleepUnless(cancel::get, millis));
+    }
+
+    /** As {@link #sleepTicks}, but a cancel does not cut it short. */
+    private void sleepTicksInFull(int ticks) {
+        retryRefusedWalk();
+        sleepFor(ticks, sleeper::sleep);
     }
 
     private void sleepFor(int ticks, Sleeper how) {
