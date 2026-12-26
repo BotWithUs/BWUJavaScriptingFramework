@@ -40,6 +40,12 @@ import java.util.Set;
  * away hides the window until the game shows a new one, and unpins it once the
  * game's process has exited.</p>
  *
+ * <p>A game that stops responding owns nothing until it responds again
+ * ({@link HungGames}), because showing or raising a window waits for its owner,
+ * and every window of the host with it. Meanwhile the window keeps its place
+ * on the game as an ordinary window, not topmost, so a game that is itself
+ * topmost covers it until then.</p>
+ *
  * <p>The mouse pass-through is the viewport's {@code NoInputs} flag, set through
  * the window class each frame: the GLFW backend turns it into
  * {@code GLFW_MOUSE_PASSTHROUGH} at the start of every frame, and Dear ImGui
@@ -102,6 +108,8 @@ final class PinnedOverlays {
     private final Map<String, Size> sizes = new HashMap<>();
     /** Game windows Windows would not let own a window: these get the foreground fallback. */
     private final Set<Long> unownable = new HashSet<>();
+    /** Which games have stopped responding: these own no window for now. */
+    private final HungGames hungGames = new HungGames(GameWindows::isHung, System::nanoTime);
     private final double[] cursorX = new double[1];
     private final double[] cursorY = new double[1];
     private final int[] width = new int[1];
@@ -277,27 +285,49 @@ final class PinnedOverlays {
         if (onGame == null || unownable.contains(onGame.game())) {
             return new Applied(handle, window, isPinned, opacity, NO_WINDOW);
         }
-        return new Applied(handle, window, false, opacity, onGame.game());
+        long owner = hungGames.mayOwn(onGame.game()) ? onGame.game() : NO_WINDOW;
+        return new Applied(handle, window, false, opacity, owner);
     }
 
     /** Sets on the OS window what changed since {@code last}; returns what it now has. */
     private Applied apply(Applied last, Applied wanted) {
-        Applied result = wanted;
-        if (wanted.owner() != last.owner() && !GameWindows.setOwner(wanted.window(), wanted.owner())
-                && wanted.owner() != NO_WINDOW) {
-            log.warn("Windows would not let the game window own a pinned overlay; pinning it in front "
-                    + "of the game only while the game is the foreground window instead");
-            unownable.add(wanted.owner());
-            result = new Applied(wanted.handle(), wanted.window(), true, wanted.opacity(), NO_WINDOW);
+        if (last.owner() != NO_WINDOW && wanted.owner() != NO_WINDOW && last.owner() != wanted.owner()) {
+            // By way of no owner: that also undoes the topmost a topmost game gave the window.
+            Applied unowned = new Applied(last.handle(), last.window(), false, last.opacity(), NO_WINDOW);
+            return apply(apply(last, unowned), wanted);
         }
-        long handle = result.handle();
-        if (result.isTopmost() != last.isTopmost()) {
-            GLFW.glfwSetWindowAttrib(handle, GLFW.GLFW_FLOATING, result.isTopmost() ? GLFW.GLFW_TRUE : GLFW.GLFW_FALSE);
+        boolean isTopmost = last.isTopmost();
+        if (isTopmost && wanted.owner() != NO_WINDOW) {
+            // Before the owner is set: on an owned window this waits for the owner to respond.
+            setTopmost(wanted.handle(), false);
+            isTopmost = false;
+        }
+        Applied result = applyOwner(last, wanted);
+        // A topmost game makes the windows it owns topmost, and clearing the owner leaves them so.
+        boolean isOwnerCleared = last.owner() != NO_WINDOW && result.owner() == NO_WINDOW;
+        if (isOwnerCleared || result.isTopmost() != isTopmost) {
+            setTopmost(result.handle(), result.isTopmost());
         }
         if (result.opacity() != last.opacity()) {
-            GLFW.glfwSetWindowOpacity(handle, result.opacity());
+            GLFW.glfwSetWindowOpacity(result.handle(), result.opacity());
         }
         return result;
+    }
+
+    /** Sets the owner if it changed; returns {@code wanted}, or topmost without an owner if Windows refused it. */
+    private Applied applyOwner(Applied last, Applied wanted) {
+        if (wanted.owner() == last.owner() || GameWindows.setOwner(wanted.window(), wanted.owner())
+                || wanted.owner() == NO_WINDOW) {
+            return wanted;
+        }
+        log.warn("Windows would not let the game window own a pinned overlay; pinning it in front "
+                + "of the game only while the game is the foreground window instead");
+        unownable.add(wanted.owner());
+        return new Applied(wanted.handle(), wanted.window(), true, wanted.opacity(), NO_WINDOW);
+    }
+
+    private static void setTopmost(long handle, boolean isTopmost) {
+        GLFW.glfwSetWindowAttrib(handle, GLFW.GLFW_FLOATING, isTopmost ? GLFW.GLFW_TRUE : GLFW.GLFW_FALSE);
     }
 
     /** The Win32 window behind the GLFW window {@code handle}. */
