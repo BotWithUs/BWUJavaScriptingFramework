@@ -121,8 +121,9 @@ public class ScriptSchedulerImpl implements ScriptScheduler {
             if (maxDuration != null) {
                 scheduleAutoStop(id, scriptName, interval, maxDuration);
             }
-        } catch (Exception e) {
-            log.error("Error running '{}': {}", scriptName, e.getMessage());
+        } catch (Throwable t) {
+            // An Error that got past here would end the repetition without a word.
+            log.error("Error running '{}': {}", scriptName, t.getMessage());
         }
     }
 
