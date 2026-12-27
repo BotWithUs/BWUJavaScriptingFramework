@@ -4,6 +4,7 @@ import com.botwithus.bot.core.launcher.FrameChannel.ChannelClosedException;
 import com.botwithus.bot.core.launcher.FrameChannel.ServerRefusedException;
 import com.botwithus.bot.core.launcher.PipeFrameChannel.IdentityQuery;
 import com.botwithus.bot.core.launcher.TestLauncherPipe.Client;
+import com.botwithus.bot.core.launcher.TestLauncherPipe.Creator;
 import com.botwithus.bot.core.pipe.PipeClient;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -76,7 +77,12 @@ class PipeFrameChannelTest {
 
     @Test
     void anotherUsersPipe_isRefused_andNothingIsSent() throws Throwable {
-        assertRefusedUnsent("it belongs to another account", api::identify, () -> OTHER_USER);
+        String user = ServiceScope.current().sid();
+        // States the owner: the default one differs in an administrator session.
+        String security = "O:" + user + TestLauncherPipe.serviceSecurity(user);
+        try (TestLauncherPipe server = TestLauncherPipe.with(name, security, Creator.NORMAL)) {
+            assertRefusedUnsent(server, "it belongs to another account", api::identify, () -> OTHER_USER);
+        }
     }
 
     @Test
@@ -153,11 +159,16 @@ class PipeFrameChannelTest {
 
     private void assertRefusedUnsent(String reason, IdentityQuery query, Supplier<String> userSid) throws Throwable {
         try (TestLauncherPipe server = TestLauncherPipe.service(name)) {
-            ServerRefusedException refused = assertThrows(ServerRefusedException.class,
-                    () -> PipeFrameChannel.opener(api, name, query, userSid).open());
-            assertTrue(refused.getMessage().contains(reason), refused.getMessage());
-            assertEquals(Client.LEFT_SENDING_NOTHING, server.client());
+            assertRefusedUnsent(server, reason, query, userSid);
         }
+    }
+
+    private void assertRefusedUnsent(TestLauncherPipe server, String reason, IdentityQuery query,
+                                     Supplier<String> userSid) throws Throwable {
+        ServerRefusedException refused = assertThrows(ServerRefusedException.class,
+                () -> PipeFrameChannel.opener(api, name, query, userSid).open());
+        assertTrue(refused.getMessage().contains(reason), refused.getMessage());
+        assertEquals(Client.LEFT_SENDING_NOTHING, server.client());
     }
 
     private byte[] readFrame(TestLauncherPipe server) throws IOException {
