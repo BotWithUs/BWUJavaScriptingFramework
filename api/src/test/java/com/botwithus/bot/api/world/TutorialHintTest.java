@@ -6,6 +6,8 @@ import com.botwithus.bot.api.inventory.ActionTypes;
 import com.botwithus.bot.api.model.Component;
 import com.botwithus.bot.api.model.ComponentOp;
 import com.botwithus.bot.api.model.ComponentOps;
+import com.botwithus.bot.api.model.ComponentScroll;
+import com.botwithus.bot.api.model.ComponentVisibility;
 import com.botwithus.bot.api.model.GameAction;
 import com.botwithus.bot.api.snapshot.GameSnapshot;
 import com.botwithus.bot.api.snapshot.LocalPlayer;
@@ -120,6 +122,19 @@ class TutorialHintTest {
         isHintOpen = true;
         setOnScreen(CLOSE, false);
         setOnScreen(CONTINUE, true);
+
+        assertTrue(new LodestoneNetwork(api).open());
+
+        assertEquals(List.of(CLICK_HOME), clicks);
+    }
+
+    @Test
+    void open_closeVisibleByItsOwnFlagUnderAHiddenParent_clicksOnlyHome() {
+        isHintOpen = true;
+        Component underHiddenParent = new Component(HINT, CLOSE, -1, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0,
+                0, 0, 0, 0, 0, "", 0, -1, -1, -1, List.of(), Component.NO_PARENT,
+                new ComponentVisibility(true, false, ComponentVisibility.NO_SLOT), ComponentScroll.NONE);
+        when(api.getComponent(HINT, CLOSE)).thenReturn(underHiddenParent);
 
         assertTrue(new LodestoneNetwork(api).open());
 

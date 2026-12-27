@@ -51,6 +51,7 @@ public final class TutorialHint {
     private static final int NO_SUB_INDEX = -1;
 
     private static final String NOT_CLOSABLE = "a tutorial hint is showing and offers no Close";
+    private static final String CLOSE_NOT_USABLE = "a tutorial hint is showing and its Close could not be used";
     private static final String NOT_CLOSED = "a tutorial hint is still showing after its Close was clicked";
     private static final String NOT_KNOWN = "the tutorial hint window is open, but no hint was seen in it";
 
@@ -118,7 +119,8 @@ public final class TutorialHint {
         OptionalInt op = api.getComponentOps(Interfaces.interfaceIdFromHash(hash),
                 Interfaces.componentIdFromHash(hash), NO_SUB_INDEX).opNamed(CLOSE_OPTION);
         if (op.isEmpty()) {
-            warnOnce(NOT_CLOSABLE);
+            // The list is also empty when the agent could not answer, so this is not "no Close".
+            warnOnce(CLOSE_NOT_USABLE);
             return;
         }
         if (!clicker.test(new GameAction(ActionTypes.COMPONENT, op.getAsInt(), NO_SUB_INDEX, hash))) {

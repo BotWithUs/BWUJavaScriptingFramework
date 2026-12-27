@@ -157,6 +157,20 @@ class WorldWalkerTutorialHintTest {
     }
 
     @Test
+    void homeClick_closeOpUnavailable_clicksHomeAndWarnsOnceThatCloseCouldNotBeUsed() {
+        showHint();
+        when(api.getComponentOps(HINT, CLOSE, -1)).thenReturn(ComponentOps.NONE);
+        WorldWalkerCallbackBridge bridge = bridge(clock::addAndGet);
+
+        run(bridge, CLICK_HOME);
+        run(bridge, CLICK_HOME);
+
+        assertEquals(List.of(CLICK_HOME, CLICK_HOME), clicks);
+        assertEquals(List.of(Level.WARN), logLevels());
+        assertTrue(logs.list.getFirst().getFormattedMessage().contains("its Close could not be used"));
+    }
+
+    @Test
     void homeClick_closeHasNoEffect_waitsUpToTheLimitThenClicksHomeAndWarnsOnce() {
         showHint();
         isCloseWorking = false;
