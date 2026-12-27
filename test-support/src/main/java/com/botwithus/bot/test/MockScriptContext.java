@@ -28,7 +28,7 @@ import java.util.function.Supplier;
  *       to verify the script issued the expected commands.</li>
  *   <li>{@link Builder#recordingKeysInto(List)} and
  *       {@link Builder#recordingFocusModesInto(List)} - every delivered
- *       {@code sendKey} and every applied {@code setFocusMode}, in order.
+ *       {@code sendKey} / {@code holdKey} and every applied {@code setFocusMode}, in order.
  *       {@link Builder#withRealFocus(boolean)},
  *       {@link Builder#withFocusMode(FocusMode)} and
  *       {@link Builder#withAgentFocusAvailable(boolean)} shape how the mock
@@ -157,8 +157,11 @@ public final class MockScriptContext implements ScriptContext {
         /**
          * Records every key the script's {@code sendKey} delivered, as
          * {@code "<virtualKey>/<holdMs>"} ({@code sendKey(49)} records
-         * {@code "49/0"}), in invocation order. A refused key
-         * ({@code NOT_FOCUSED}) is not recorded.
+         * {@code "49/0"}), in invocation order. A {@code holdKey} records
+         * {@code "49/down"} and the {@code releaseKey} that ends it {@code "49/up"}.
+         * A refused key ({@code NOT_FOCUSED}, {@code KEY_HELD}) is not recorded.
+         * Pass the same list to {@link #recordingActionsInto(List)} to see which
+         * actions were queued while the key was down.
          */
         public Builder recordingKeysInto(List<String> sink) {
             if (sink == null) {

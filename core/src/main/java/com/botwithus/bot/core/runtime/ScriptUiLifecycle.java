@@ -14,6 +14,9 @@ import java.util.function.ObjLongConsumer;
  * every later create of the fresh run would fail. Released with the old run's id, it
  * is a no-op once a newer run has opened.</p>
  *
+ * <p>A key the script still holds on the agent is released by the same hooks, since it
+ * has the same owner and the same lifetime.</p>
+ *
  * @param runIds   issues a run id; unique among the runs this lifecycle serves
  * @param opened   called with {@code (owner, runId)} on the run's own thread before any
  *                 script code runs; makes this run the owner's current one

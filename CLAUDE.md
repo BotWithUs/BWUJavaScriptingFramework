@@ -212,7 +212,7 @@ Pure interface module (sole runtime dependency: `slf4j-api`, exposed transitivel
   - `DrawAPI` — debug drawing, behind `api.draw()`
   - `GameUiAPI` — plugin UI, behind `api.gameUi()`
   - `ClientStateAPI` — world list and world change, Grand Exchange offers, target mode, world-to-screen
-  - `KeyboardAPI` — real key presses and the focus mode they need
+  - `KeyboardAPI` — real key presses and the focus mode they need. `sendKey` blocks the pipe for its hold (its deadline is extended by it); `holdKey` / `releaseKey` do not. The agent ties a hold to the pipe, which all scripts on a client share, so `core/impl/KeyHoldBinding.java` records the owner and the plugin-UI release hooks (`ScriptUiLifecycle`) also release its key.
 
   Plus mutations, login/break controls, client-script execution, component reads and interface tree walks (over the pipe), and cache-type lookups (`getItemType` and friends, answered from the local cache). **Per-tick reads of live game state (local player, NPCs, players, locations, ground items, inventories) come from `GameSnapshot`** (obtained from `Client.snapshot()` or `GameAPI.snapshot()`), and changes arrive via the `EventBus`. The `GameAPI` facades for those (`npcs()`, `players()`, `objects()`, `groundItems()`, `backpack()`, …) read the snapshot too.
 - **`snapshot/GameSnapshot`** — Tick-scoped read view backed by the SHM mapping. Exposes `self()`, `npcs()`, `players()`, `locations()`, `inventories()`, `serverTick()`, `gameCycle()`, `publishSeq()`, `gameState()`, `sceneVersion()`. Not safe to cache across ticks.

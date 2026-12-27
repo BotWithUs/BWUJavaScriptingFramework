@@ -17,7 +17,8 @@ import static com.botwithus.bot.core.impl.MapHelper.getString;
 
 /**
  * The {@link KeyboardAPI} half of {@link GameAPIImpl}: {@code send_key},
- * {@code set_focus_mode} and {@code get_focus_mode} on the pipe.
+ * {@code set_focus_mode} and {@code get_focus_mode} on the pipe. Holds that outlive
+ * their call are {@link KeyHoldBinding}'s.
  *
  * <p>Focus refusals come back from the agent as a handler error, which
  * {@link RpcClient#callSync} raises as an {@link RpcRemoteException} carrying
@@ -36,6 +37,8 @@ final class KeyboardBinding {
     static final String NOT_FOCUSED = "not_focused";
     static final String NO_WINDOW = "no_window";
     static final String FOCUS_LOST = "focus_lost";
+    static final String KEY_HELD = "key_held";
+    static final String POST_FAILED = "key_down: post_failed";
     static final String NOT_AVAILABLE = "set_focus_mode: not_available";
     static final String SWAP_FAILED = "set_focus_mode: swap_failed";
 
@@ -50,8 +53,8 @@ final class KeyboardBinding {
 
     /** See {@link KeyboardAPI#sendKey(int, int)}. */
     KeyResult sendKey(int virtualKey, int holdMs) {
-        checkRange("virtualKey", virtualKey, KeyboardAPI.MAX_VIRTUAL_KEY);
-        checkRange("holdMs", holdMs, KeyboardAPI.MAX_HOLD_MS);
+        checkRange("virtualKey", virtualKey, 0, KeyboardAPI.MAX_VIRTUAL_KEY);
+        checkRange("holdMs", holdMs, 0, KeyboardAPI.MAX_HOLD_MS);
         // Neither char nor extended is sent: this version presses keys only, and
         // the agent derives extended from the vk when the field is absent.
         Map<String, Object> reply;
@@ -61,7 +64,7 @@ final class KeyboardBinding {
             // timeout would time out, and a timeout closes the pipe.
             reply = rpc.callSync(SEND_KEY, Map.of("vk", virtualKey, "hold_ms", holdMs), holdMs);
         } catch (RpcRemoteException e) {
-            return focusRefusal(e);
+            return refusal(e);
         }
         return getBool(reply, "sent_vk") ? KeyResult.SENT : KeyResult.NOT_SENT;
     }
@@ -94,11 +97,14 @@ final class KeyboardBinding {
                 getBool(reply, "available"), getBool(reply, "real_focus_on_view"));
     }
 
-    private static KeyResult focusRefusal(RpcRemoteException refusal) {
+    /** The result a refused {@code send_key} or {@code key_down} stands for; rethrows any other refusal. */
+    static KeyResult refusal(RpcRemoteException refusal) {
         return switch (refusal.producerMessage()) {
             case NOT_FOCUSED -> KeyResult.NOT_FOCUSED;
             case NO_WINDOW -> KeyResult.NO_WINDOW;
             case FOCUS_LOST -> KeyResult.FOCUS_LOST;
+            case KEY_HELD -> KeyResult.KEY_HELD;
+            case POST_FAILED -> KeyResult.NOT_SENT;
             default -> throw refusal;
         };
     }
@@ -126,9 +132,9 @@ final class KeyboardBinding {
         };
     }
 
-    private static void checkRange(String name, int value, int max) {
-        if (value < 0 || value > max) {
-            throw new IllegalArgumentException(name + " must be 0.." + max + ", was " + value);
+    static void checkRange(String name, int value, int min, int max) {
+        if (value < min || value > max) {
+            throw new IllegalArgumentException(name + " must be " + min + ".." + max + ", was " + value);
         }
     }
 }
