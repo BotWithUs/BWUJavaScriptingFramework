@@ -47,7 +47,8 @@ import static org.junit.jupiter.api.Assertions.fail;
  * skips on a quiet world, but only once the read has returned the local player's own row
  * ({@link OtherPlayersInView}).
  *
- * <p>Opt in with {@code -Dbotwithus.smoke.live=true}, pin the client with
+ * <p>Run it with {@code :core:harnessTest -PharnessTests=*LiveV25EntityFeaturesSmokeTest*}, which sets
+ * {@code botwithus.smoke.live}; pin the client with
  * {@code -Dbotwithus.harness.pid=<pid>}. The hint-arrow and silent-self reads are read-only. <b>The
  * other four move the character</b>, so they also need {@code -Dbotwithus.live.walks=true}: a walk,
  * a trip to the Rimmington chicks and back, an attack on the ducks by the Lumbridge pond, and a wait

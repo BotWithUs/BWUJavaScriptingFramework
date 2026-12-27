@@ -35,8 +35,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * <p>The file is {@code build/live-screenshots/latest.png}, overwritten on
  * every run, so it can be inspected without piling up.</p>
  *
- * <p>Disabled by default — opt in with {@code -Dbotwithus.smoke.live=true}
- * ({@code :core:harnessTest} sets it). Requires an injected agent.</p>
+ * <p>Disabled by default — run it with
+ * {@code :core:harnessTest -PharnessTests=*LiveScreenshotFileTest*}, which sets
+ * {@code botwithus.smoke.live}. Requires an injected agent.</p>
  */
 class LiveScreenshotFileTest {
 

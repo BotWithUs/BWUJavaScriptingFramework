@@ -25,7 +25,7 @@ Checks:
   `.msgpack` below (SHA-1 over `"blob <length>\0" + bytes`) and fails if one
   differs, is missing, or is present but not listed, and if a file and a
   manifest entry do not pair up.
-- `:core:launcherFixtureDriftTest` (opt-in, needs a launcher checkout) compares
+- `:core:launcherFixtureDriftTest` (opt-in, fails without a launcher checkout) compares
   the files byte for byte with `git show <sha>:<path>`, and the manifest entries
   with the upstream automation-surface entries.
 

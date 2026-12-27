@@ -49,7 +49,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * listening. The wait after the stop is gated on the publisher's own counter
  * rather than on elapsed time, so the test is not a race against a sleep.</p>
  *
- * <p>Disabled by default — opt in with {@code -Dbotwithus.smoke.live=true}.
+ * <p>Disabled by default — run it with {@code :core:liveIscTeardownTest}, which sets
+ * {@code botwithus.smoke.live}.
  * Requires NXTLibrary injected into a running game client.</p>
  */
 class LiveIscTeardownSmokeTest {

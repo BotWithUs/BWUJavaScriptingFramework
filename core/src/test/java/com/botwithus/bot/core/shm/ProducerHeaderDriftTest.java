@@ -31,6 +31,9 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  *         [-Pbotwithus.producer.rev=&lt;sha&gt;]
  * </pre>
  *
+ * <p>Running that task asks for the comparison, so it fails without a checkout. The class skips
+ * only when no task named one (an IDE running it directly).</p>
+ *
  * <p>Every entry in {@link #expectations()} must be stated by the header, as a
  * {@code static_assert(offsetof(T, f) == N)}, a {@code static_assert(sizeof(T) == N)} or a
  * {@code constexpr} constant. A header that no longer states one is a failure, not a pass: an
@@ -137,7 +140,8 @@ class ProducerHeaderDriftTest {
         String repoProperty = System.getProperty(REPO_PROPERTY);
         assumeTrue(repoProperty != null, REPO_PROPERTY + " is not set; not run");
         Path repo = Path.of(repoProperty);
-        assumeTrue(Files.exists(repo.resolve(".git")), "no producer checkout at " + repo + "; not run");
+        assertTrue(Files.exists(repo.resolve(".git")), "no producer checkout at " + repo.toAbsolutePath()
+                + "; name one with -P" + REPO_PROPERTY + "=<path>");
         return new String(git(repo, "show", revision() + ":" + HEADER_PATH), StandardCharsets.UTF_8);
     }
 

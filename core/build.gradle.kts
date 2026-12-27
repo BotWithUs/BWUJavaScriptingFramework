@@ -227,12 +227,21 @@ tasks.register<Test>("worldwalkerE2ETest") {
     description = "End-to-end Panama upcall test against a real worldwalker.dll + artifact"
     group = "verification"
     useJUnitPlatform()
-    // Forward the WW locators to the test JVM. The two @EnabledIfSystemProperty
-    // gates on WorldWalkerExecutorE2ETest cause the case to skip cleanly when
-    // either prop is missing, so this task is safe to run unconditionally.
+    // Forward the WW locators to the test JVM. Each class is off without the DLL and
+    // its own artifact, so a run without the DLL, or with no artifact, would skip
+    // everything and pass. One artifact is enough: it asks for its own class only.
     jvmArgs("--enable-native-access=ALL-UNNAMED")
-    listOf("worldwalker.dll", "worldwalker.testArtifact", "worldwalker.f2pArtifact").forEach { key ->
+    val dll = "worldwalker.dll"
+    val artifacts = listOf("worldwalker.testArtifact", "worldwalker.f2pArtifact")
+    (artifacts + dll).forEach { key ->
         System.getProperty(key)?.let { systemProperty(key, it) }
+    }
+    val canTest = dll in systemProperties && artifacts.any { it in systemProperties }
+    doFirst {
+        if (!canTest) {
+            throw GradleException("worldwalkerE2ETest would skip every test: it needs -D$dll=<path> and " +
+                    artifacts.joinToString(" or ") { "-D$it=<path>" } + ".")
+        }
     }
     testLogging {
         events("passed", "failed", "skipped", "standard_out", "standard_error")
@@ -455,8 +464,7 @@ val PRODUCER_HEADER_DRIFT_TEST = "com.botwithus.bot.core.shm.ProducerHeaderDrift
 // to (ProducerHeaderDriftTest.BOUND_PRODUCER_SHA), or at -Pbotwithus.producer.rev.
 // Needs a producer checkout:
 //   ./gradlew :core:producerHeaderDriftTest -Pbotwithus.producer.repo=<path> [-Pbotwithus.producer.rev=<sha>]
-// It defaults to the sibling ../NXTLibrary and reports skipped (not run) when
-// there is none.
+// It defaults to the sibling ../NXTLibrary and fails when there is none.
 tasks.register<Test>("producerHeaderDriftTest") {
     description = "Compare Layout with the producer's SharedLayout.h at the bound revision"
     group = "verification"
@@ -489,8 +497,7 @@ val DEV_SCOPE_PROPERTY = "botwithus.dev.serviceScope"
 // The vendored fixtures (src/test/resources/launcher-protocol) against the
 // launcher repository at the sha VENDOR.md names. Needs a launcher checkout:
 //   ./gradlew :core:launcherFixtureDriftTest [-Pbotwithus.launcher.repo=<path>]
-// It defaults to the sibling ../BotWithUs-Launcher and reports skipped (not
-// run) when there is none.
+// It defaults to the sibling ../BotWithUs-Launcher and fails when there is none.
 tasks.register<Test>("launcherFixtureDriftTest") {
     description = "Compare the vendored launcher protocol fixtures with the launcher repo"
     group = "verification"
@@ -506,6 +513,8 @@ tasks.register<Test>("launcherFixtureDriftTest") {
     filter {
         includeTestsMatching(LAUNCHER_DRIFT_TEST)
     }
+    // The verdict depends on another repository, not on inputs Gradle can see.
+    outputs.upToDateWhen { false }
 }
 
 // The service scope read through Panama, against whoami and tasklist and any

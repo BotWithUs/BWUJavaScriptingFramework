@@ -17,13 +17,16 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
  * The vendored fixtures against the launcher repository itself, at the sha
  * {@code VENDOR.md} names: same files, same bytes. Opt-in
  * ({@code :core:launcherFixtureDriftTest}), because it needs a launcher
- * checkout beside this repo, which a clean clone and CI do not have.
+ * checkout beside this repo, which a clean clone and CI do not have. Running that task
+ * asks for the comparison, so it fails without a checkout; the class skips only when no
+ * task named one (an IDE running it directly).
  * {@link LauncherFixturesTest} holds the copy to its recorded blob ids on every build.
  */
 class LauncherFixtureDriftTest {
@@ -37,8 +40,8 @@ class LauncherFixtureDriftTest {
         String repoProperty = System.getProperty(REPO_PROPERTY);
         assumeTrue(repoProperty != null, REPO_PROPERTY + " is not set; not run");
         Path repo = Path.of(repoProperty);
-        assumeTrue(Files.isDirectory(repo.resolve(".git")) || Files.isRegularFile(repo.resolve(".git")),
-                "no launcher checkout at " + repo + "; not run");
+        assertTrue(Files.exists(repo.resolve(".git")), "no launcher checkout at " + repo.toAbsolutePath()
+                + "; name one with -P" + REPO_PROPERTY + "=<path>");
         String sha = LauncherFixtures.SOURCE_SHA;
         JsonObject upstreamManifest = JsonParser.parseString(new String(
                 git(repo, "show", sha + ":" + FIXTURE_DIR + "manifest.json"), StandardCharsets.UTF_8))
