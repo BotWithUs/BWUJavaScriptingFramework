@@ -47,16 +47,14 @@ import static org.junit.jupiter.api.Assertions.fail;
  *
  * <h2>Why this fails rather than skips</h2>
  *
- * <p>The rest of the {@code Live*} family self-skips without an injected
- * agent, which is right for them — they test behaviour that needs a game. This
- * one is a gate: the harness guarantees a live agent before it runs, so "no
- * agent" here means the guarantee broke. Skipping would turn the one check
- * built to catch a silent disagreement into a silent pass.</p>
+ * <p>Like the rest of the {@code Live*} family, it fails without an injected
+ * agent once it has been asked for. It is also a gate: the harness guarantees a
+ * live agent before it runs, so "no agent" here means the guarantee broke.
+ * Skipping would turn the one check built to catch a silent disagreement into a
+ * silent pass.</p>
  *
  * <p><b>Consequence for a bare {@code ./gradlew :core:harnessTest} with no
- * agent injected:</b> this class <em>fails</em> where the rest of the family
- * skips. That is deliberate, and it is the only class in the family that
- * behaves that way.</p>
+ * agent injected:</b> this class <em>fails</em>. That is deliberate.</p>
  *
  * <h2>Which agent it checks</h2>
  *

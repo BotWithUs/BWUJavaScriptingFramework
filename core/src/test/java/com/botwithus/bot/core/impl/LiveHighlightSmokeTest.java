@@ -18,7 +18,6 @@ import com.botwithus.bot.core.rpc.RpcRemoteException;
 import com.botwithus.bot.core.test.LiveAgent;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
@@ -54,8 +53,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * than by trusting that the two implementations agree.</p>
  *
  * <p>Read-only with respect to the game: it draws and clears its own overlay commands
- * and queues no actions. Disabled by default — opt in with
- * {@code -Dbotwithus.smoke.live=true}.</p>
+ * and queues no actions. Disabled by default — run it with
+ * {@code :core:harnessTest}, which sets {@code botwithus.smoke.live}. Once asked for, it fails when no client is visible
+ * or the agent has no {@code highlight_*} group.</p>
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @EnabledIfSystemProperty(named = "botwithus.smoke.live", matches = "true")
@@ -84,14 +84,14 @@ class LiveHighlightSmokeTest {
 
     @BeforeAll
     void connect() {
-        AgentSelection.Attach agent = LiveAgent.attachOrSkip();
+        AgentSelection.Attach agent = LiveAgent.attachOrFail();
         rpc = new RpcClient(new PipeClient(agent.pipeName()));
         GameAPI api = new GameAPIImpl(rpc);
         draw = api.draw();
 
-        Assumptions.assumeTrue(hasHighlightSupport(),
-                "SKIPPED, not passed: this agent predates the highlight_* group, so none of "
-                        + "the key formats or refusals below were checked against it.");
+        assertTrue(hasHighlightSupport(),
+                "this agent has no working highlight_* group, so none of the key formats or "
+                        + "refusals below can be checked against it. Rebuild and reinject the agent.");
 
         wasEnabled = draw.isEnabled();
         if (!wasEnabled) {
