@@ -88,6 +88,7 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
     private volatile CountDownLatch stopLatch;
     private volatile Thread thread;
     private volatile Instant lastStartedAt;
+    private volatile Runnable startHook = () -> { };
     private String connectionName;
     /** Set from connection probe threads; read by the script thread and the UI. */
     private volatile String accountUuid;
@@ -372,6 +373,14 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
                 ScriptContextPublisher.NOOP);
     }
 
+    /**
+     * Called at the start of every run, by whatever path it was started, before its
+     * thread exists, so nothing the script does can come first. Must not throw.
+     */
+    void setStartHook(Runnable startHook) {
+        this.startHook = startHook;
+    }
+
     public void start() {
         Liveness current = livenessState.get();
         if (current.isTerminal()) {
@@ -392,6 +401,7 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
             // first loop. Safe to force LIVE here: terminal states returned above.
             livenessState.resetForRestart();
             lastStartedAt = Instant.now();
+            startHook.run();
             stopLatch = new CountDownLatch(1);
             String name = getScriptName();
             // rule-exception: {rule:prefer-virtual-threads} — see CLAUDE.md

@@ -1099,14 +1099,18 @@ public class CliContext {
      * active connection to the oldest remaining one if it was the one removed.
      */
     private boolean unregisterConnection(String name, Connection conn, CloseCause cause) {
+        boolean removed;
         synchronized (connectionLock) {
-            boolean removed = connections.remove(name, conn);
+            removed = connections.remove(name, conn);
             reassignActiveIfGone();
             if (removed) {
                 publishClosed(name, cause);
             }
-            return removed;
         }
+        if (removed) {
+            endAutoStart(conn);
+        }
+        return removed;
     }
 
     /**
@@ -1114,13 +1118,28 @@ public class CliContext {
      * {@code name} maps to.
      */
     private Connection unregisterConnection(String name, CloseCause cause) {
+        Connection removed;
         synchronized (connectionLock) {
-            Connection removed = connections.remove(name);
+            removed = connections.remove(name);
             reassignActiveIfGone();
             if (removed != null) {
                 publishClosed(name, cause);
             }
-            return removed;
+        }
+        if (removed != null) {
+            endAutoStart(removed);
+        }
+        return removed;
+    }
+
+    /**
+     * Ends what auto-start still waits to do on {@code removed}. Called after it left
+     * the table and with {@link #connectionLock} released: auto-start checks the table
+     * once its wait is in place, so one of the two always sees the other.
+     */
+    private void endAutoStart(Connection removed) {
+        if (autoStartManager != null) {
+            autoStartManager.onConnectionClosed(removed);
         }
     }
 
