@@ -69,7 +69,8 @@ public class ScriptRuntime {
     private volatile Consumer<String> onStopAsked = name -> { };
     private volatile Supplier<PipeLink> pipeLink = () -> PipeLink.UNWIRED;
     private Function<String, ScriptContextPublisher> publisherFactory;
-    private ScriptGate scriptGate;
+    /** Read by every script callback, on whatever thread it arrives. */
+    private volatile ScriptGate scriptGate;
     /** Written under {@link #registrationLock}. */
     private RunnerListener runnerListener = RunnerListener.NONE;
     /**
@@ -460,9 +461,10 @@ public class ScriptRuntime {
         // Always scope both buses, publisher factory or not: they are what let
         // cleanup take back the script's subscriptions, and a script whose
         // listeners or ISC handlers outlive it keeps acting on the game after Stop.
-        ScopedEventBus bus = new ScopedEventBus(impl.getEventBus());
-        ScopedMessageBus messages = new ScopedMessageBus(impl.getMessageBus());
         String name = resolveScriptName(script);
+        ScriptCaller caller = new ScriptCaller(() -> scriptGate, name);
+        ScopedEventBus bus = new ScopedEventBus(impl.getEventBus(), caller);
+        ScopedMessageBus messages = new ScopedMessageBus(impl.getMessageBus(), caller);
         ScriptVoice voice = voiceGate.forScript(impl.getVoiceInput(), ScriptIdentity.of(script.getClass(), name));
         // Bound straight to the runner's own liveness state, which is created
         // here and handed to the runner below. isStopRequested() is documented
@@ -482,7 +484,7 @@ public class ScriptRuntime {
                 .withStopSignal(liveness::isStopRequested)
                 .withStopCallback(() -> stopOwnRun(name, liveness))
                 .withControls(liveness.pauseGate(), settings)
-                .withVoiceInput(voice);
+                .withVoiceInput(new CallerVoiceInput(voice, caller));
         Function<String, ScriptContextPublisher> factory = this.publisherFactory;
         if (factory == null) {
             return new ScopedContext(scoped, bus, messages, voice);

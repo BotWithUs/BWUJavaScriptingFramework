@@ -320,9 +320,23 @@ public class ManagementScriptRunner implements Runnable, LivenessWatchdog.Subjec
         currentConfig.set(config);
         settings.saveDefaults(getScriptName(), config.asMap());
         try {
-            script.onConfigUpdate(config);
+            runAsScript(() -> script.onConfigUpdate(config));
         } catch (Exception e) {
             log.error("Error in onConfigUpdate for {}: {}", getScriptName(), e.getMessage());
+        }
+    }
+
+    /**
+     * Runs {@code callback}, a piece of this script's code such as its UI, on the calling
+     * host thread as the script's current or last run. As the host if it never ran.
+     */
+    public void runAsScript(Runnable callback) {
+        ManagementCallerTag tag = this.callerTag;
+        String owner = uiOwner();
+        if (tag == null || owner == null) {
+            callback.run();
+        } else {
+            tag.runAs(owner, callback);
         }
     }
 

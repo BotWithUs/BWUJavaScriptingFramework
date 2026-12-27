@@ -78,6 +78,24 @@ public final class ManagementCallerTag {
         current.set(owner);
     }
 
+    /**
+     * Runs {@code action} with the calling thread tagged as {@code owner}, and puts its
+     * previous tag, or none, back afterwards.
+     */
+    public void runAs(String owner, Runnable action) {
+        String previous = current.get();
+        current.set(owner);
+        try {
+            action.run();
+        } finally {
+            if (previous != null) {
+                current.set(previous);
+            } else {
+                current.remove();
+            }
+        }
+    }
+
     /** Clears the calling thread's tag. */
     public void exit() {
         current.remove();
