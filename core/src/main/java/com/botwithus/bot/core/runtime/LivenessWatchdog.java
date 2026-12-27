@@ -1,5 +1,6 @@
 package com.botwithus.bot.core.runtime;
 
+import com.botwithus.bot.api.domain.KeyboardAPI;
 import com.botwithus.bot.api.runtime.Liveness;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -32,10 +33,21 @@ final class LivenessWatchdog implements AutoCloseable {
     /** After a stop request, how long the thread may stay in {@code onLoop} before STALLED. */
     static final long STOP_STALL_MS = 2_000L;
 
-    /** After a stop request, how long before the runner is cut off from the game. */
-    static final long REVOKE_GRACE_MS = 5_000L;
+    /**
+     * What a script stopped as a full-length {@code sendKey} begins has left once the key is
+     * up: for the reply to arrive, {@code onLoop} to return, {@code onStop}, the cleanup and
+     * the end of the thread. Short, because a script that ignores the stop keeps its access
+     * to the game for as long.
+     */
+    static final long STOP_MARGIN_MS = 1_000L;
 
-    /** After revocation, how long before the thread is written off and quarantined. */
+    /**
+     * After a stop request, how long before the runner is cut off from the game. Longer than
+     * the longest {@code sendKey}, which a stop cannot cut short.
+     */
+    static final long REVOKE_GRACE_MS = KeyboardAPI.MAX_HOLD_MS + STOP_MARGIN_MS;
+
+    /** After a stop request, how long before the thread is written off and quarantined. */
     static final long ABANDON_GRACE_MS = 15_000L;
 
     /**

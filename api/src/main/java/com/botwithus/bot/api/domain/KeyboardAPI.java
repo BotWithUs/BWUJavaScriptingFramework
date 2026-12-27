@@ -82,10 +82,12 @@ public interface KeyboardAPI {
      * at once with {@link KeyResult#KEY_HELD}.</p>
      *
      * <p>The hold always runs to its end or until focus leaves. Stopping the script does
-     * not cut it short: the script stops once this call returns. A script stopped as a hold
-     * close to {@link #MAX_HOLD_MS} begins may take too long to stop and lose its access to
-     * the client, so use {@link #holdKey(int, int)} for holds of several seconds. If the
-     * host exits during the hold, the key still stays down until the hold is over.</p>
+     * not cut it short: the script stops once this call returns. The host waits for one hold
+     * of {@link #MAX_HOLD_MS} and about a second more, then takes the script's access to the
+     * client away. So after a hold of several seconds return from {@code onLoop} soon, and do
+     * not begin another one once a stop was requested; {@link #holdKey(int, int)} avoids the
+     * wait. If the host exits during the hold, the key still stays down until the hold is
+     * over.</p>
      *
      * @param virtualKey Win32 virtual-key code, {@code 0} to {@link #MAX_VIRTUAL_KEY}
      * @param holdMs     how long to hold the key down, {@code 0} to {@link #MAX_HOLD_MS}
