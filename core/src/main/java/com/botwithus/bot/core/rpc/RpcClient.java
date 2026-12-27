@@ -121,6 +121,9 @@ public class RpcClient implements AutoCloseable {
     /** Default per-call deadline before doCall gives up and throws RpcException. */
     public static final long DEFAULT_TIMEOUT_MS = 10_000L;
 
+    /** For calls the agent answers right away: the configured timeout alone is the deadline. */
+    private static final long NO_EXTRA_REPLY_MS = 0L;
+
     /**
      * Reader idle re-poll interval. Bounds worst-case latency for unsolicited
      * server events when no RPC is in flight while keeping the syscall rate
@@ -342,9 +345,28 @@ public class RpcClient implements AutoCloseable {
     /**
      * Synchronous RPC call. Returns the {@code "result"} field as a Map.
      */
-    @SuppressWarnings("unchecked")
     public Map<String, Object> callSync(String method, Map<String, Object> params) {
-        Map<String, Object> response = doCallWithRetry(method, params);
+        return callSync(method, params, NO_EXTRA_REPLY_MS);
+    }
+
+    /**
+     * {@link #callSync(String, Map)} for a method the agent answers only after
+     * doing something that takes a known time, such as holding a key down. This
+     * call's deadline is the configured timeout plus {@code extraReplyMs};
+     * every other call keeps the configured one.
+     *
+     * <p>The pipe lock is held until the reply arrives, so every other call on
+     * this client waits that long too.</p>
+     *
+     * @param extraReplyMs time to allow on top of {@link #getTimeout()}, in milliseconds
+     * @throws IllegalArgumentException if {@code extraReplyMs} is negative
+     */
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> callSync(String method, Map<String, Object> params, long extraReplyMs) {
+        if (extraReplyMs < 0) {
+            throw new IllegalArgumentException("extraReplyMs must not be negative, was " + extraReplyMs);
+        }
+        Map<String, Object> response = doCallWithRetry(method, params, extraReplyMs);
 
         if (response.containsKey("error") && response.get("error") != null) {
             throw new RpcRemoteException(method, String.valueOf(response.get("error")));
@@ -364,7 +386,7 @@ public class RpcClient implements AutoCloseable {
      * Synchronous call that returns the raw result value (may be Map, List, or primitive).
      */
     public Object callSyncRaw(String method, Map<String, Object> params) {
-        Map<String, Object> response = doCallWithRetry(method, params);
+        Map<String, Object> response = doCallWithRetry(method, params, NO_EXTRA_REPLY_MS);
 
         if (response.containsKey("error") && response.get("error") != null) {
             throw new RpcRemoteException(method, String.valueOf(response.get("error")));
@@ -556,8 +578,11 @@ public class RpcClient implements AutoCloseable {
      * blocking {@code ReadFile} with an IOException, which is then translated
      * to {@link RpcTimeoutException}. Without the watchdog, a server that
      * simply stops responding would hang {@code readMessage()} forever.</p>
+     *
+     * <p>The deadline is the configured timeout plus {@code extraReplyMs}, fixed
+     * once per attempt so the watchdog and the exception agree on it.</p>
      */
-    private Map<String, Object> doCall(String method, Map<String, Object> params) {
+    private Map<String, Object> doCall(String method, Map<String, Object> params, long extraReplyMs) {
         int id = idCounter.getAndIncrement();
         Map<String, Object> request = encodeRequest(method, id, params);
 
@@ -570,8 +595,9 @@ public class RpcClient implements AutoCloseable {
         ScheduledFuture<?> watchdogTask = null;
         try {
             pipe.send(MessagePackCodec.encode(request));
-            watchdogTask = scheduleWatchdog(settled);
-            return awaitMatchingResponse(method, id, settled);
+            long deadlineMs = timeoutMs + extraReplyMs;
+            watchdogTask = scheduleWatchdog(settled, deadlineMs);
+            return awaitMatchingResponse(method, id, settled, deadlineMs);
         } catch (PipeException e) {
             // The transport itself failed — most often a write rejected with
             // ERROR_NO_DATA because the agent already closed its handle. The
@@ -605,7 +631,7 @@ public class RpcClient implements AutoCloseable {
         return request;
     }
 
-    private ScheduledFuture<?> scheduleWatchdog(AtomicBoolean settled) {
+    private ScheduledFuture<?> scheduleWatchdog(AtomicBoolean settled, long deadlineMs) {
         return watchdog.schedule(() -> {
             if (settled.compareAndSet(false, true)) {
                 try {
@@ -614,7 +640,7 @@ public class RpcClient implements AutoCloseable {
                     log.debug("watchdog pipe.close threw", e);
                 }
             }
-        }, timeoutMs, TimeUnit.MILLISECONDS);
+        }, deadlineMs, TimeUnit.MILLISECONDS);
     }
 
     /**
@@ -622,14 +648,15 @@ public class RpcClient implements AutoCloseable {
      * {@link PipeException} after the watchdog has already CAS'd settled is
      * translated to {@link RpcTimeoutException}; otherwise it propagates.
      */
-    private Map<String, Object> awaitMatchingResponse(String method, int id, AtomicBoolean settled) throws PipeException {
+    private Map<String, Object> awaitMatchingResponse(String method, int id, AtomicBoolean settled,
+                                                      long deadlineMs) throws PipeException {
         while (true) {
             byte[] responseBytes;
             try {
                 responseBytes = pipe.readMessage();
             } catch (PipeException e) {
                 if (!settled.compareAndSet(false, true)) {
-                    throw new RpcTimeoutException(method, timeoutMs);
+                    throw new RpcTimeoutException(method, deadlineMs);
                 }
                 throw e;
             }
@@ -644,7 +671,7 @@ public class RpcClient implements AutoCloseable {
         }
     }
 
-    private Map<String, Object> doCallWithRetry(String method, Map<String, Object> params) {
+    private Map<String, Object> doCallWithRetry(String method, Map<String, Object> params, long extraReplyMs) {
         // Single gate for the whole game-facing surface: all three callSync*
         // methods funnel through here. Checked before the retry loop and before
         // pipeLock, so a revoked script neither retries (it can never succeed)
@@ -664,7 +691,7 @@ public class RpcClient implements AutoCloseable {
             long startNanos = System.nanoTime();
             boolean error = false;
             try {
-                Map<String, Object> result = doCall(method, params);
+                Map<String, Object> result = doCall(method, params, extraReplyMs);
                 return result;
             } catch (RpcTimeoutException e) {
                 error = true;

@@ -20,6 +20,7 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -59,11 +60,11 @@ class GameAPIImplKeyboardTest {
     }
 
     private void sendKeyReplies(boolean sentVk) {
-        when(rpc.callSync(eq(SEND_KEY), anyMap())).thenReturn(Map.of("sent_vk", sentVk, "sent_char", false));
+        when(rpc.callSync(eq(SEND_KEY), anyMap(), anyLong())).thenReturn(Map.of("sent_vk", sentVk, "sent_char", false));
     }
 
     private void sendKeyRefuses(String error) {
-        when(rpc.callSync(eq(SEND_KEY), anyMap())).thenThrow(new RpcRemoteException(SEND_KEY, error));
+        when(rpc.callSync(eq(SEND_KEY), anyMap(), anyLong())).thenThrow(new RpcRemoteException(SEND_KEY, error));
     }
 
     private void focusReads(String mode, boolean armed, boolean available, boolean realFocus) {
@@ -81,7 +82,7 @@ class GameAPIImplKeyboardTest {
 
             api.sendKey(VK_1);
 
-            verify(rpc).callSync(SEND_KEY, Map.of("vk", VK_1, "hold_ms", 0));
+            verify(rpc).callSync(SEND_KEY, Map.of("vk", VK_1, "hold_ms", 0), 0L);
         }
 
         @Test
@@ -90,7 +91,7 @@ class GameAPIImplKeyboardTest {
 
             api.sendKey(VK_1, HOLD_MS);
 
-            verify(rpc).callSync(SEND_KEY, Map.of("vk", VK_1, "hold_ms", HOLD_MS));
+            verify(rpc).callSync(SEND_KEY, Map.of("vk", VK_1, "hold_ms", HOLD_MS), HOLD_MS);
         }
 
         @Test
@@ -118,14 +119,14 @@ class GameAPIImplKeyboardTest {
         @Test
         void sendKey_otherRefusal_propagates() {
             RpcRemoteException refusal = new RpcRemoteException(SEND_KEY, "send_key: bad_param vk");
-            when(rpc.callSync(eq(SEND_KEY), anyMap())).thenThrow(refusal);
+            when(rpc.callSync(eq(SEND_KEY), anyMap(), anyLong())).thenThrow(refusal);
 
             assertSame(refusal, assertThrows(RpcRemoteException.class, () -> api.sendKey(VK_1)));
         }
 
         @Test
         void sendKey_transportFailure_propagates() {
-            when(rpc.callSync(eq(SEND_KEY), anyMap())).thenThrow(new RpcException("pipe gone"));
+            when(rpc.callSync(eq(SEND_KEY), anyMap(), anyLong())).thenThrow(new RpcException("pipe gone"));
 
             assertThrows(RpcException.class, () -> api.sendKey(VK_1));
         }
@@ -142,22 +143,23 @@ class GameAPIImplKeyboardTest {
         @ValueSource(ints = {-1, 256})
         void sendKey_vkOutOfRange_throwsWithoutACall(int vk) {
             assertThrows(IllegalArgumentException.class, () -> api.sendKey(vk));
-            verify(rpc, never()).callSync(anyString(), anyMap());
+            verify(rpc, never()).callSync(anyString(), anyMap(), anyLong());
         }
 
         @ParameterizedTest
-        @ValueSource(ints = {0, 5000})
-        void sendKey_holdAtBounds_isSent(int holdMs) {
+        @ValueSource(ints = {0, 30_000})
+        void sendKey_holdAtBounds_isSent_withTheHoldAsExtraReplyTime(int holdMs) {
             sendKeyReplies(true);
 
             assertEquals(KeyResult.SENT, api.sendKey(VK_1, holdMs));
+            verify(rpc).callSync(SEND_KEY, Map.of("vk", VK_1, "hold_ms", holdMs), holdMs);
         }
 
         @ParameterizedTest
-        @ValueSource(ints = {-1, 5001})
+        @ValueSource(ints = {-1, 30_001})
         void sendKey_holdOutOfRange_throwsWithoutACall(int holdMs) {
             assertThrows(IllegalArgumentException.class, () -> api.sendKey(VK_1, holdMs));
-            verify(rpc, never()).callSync(anyString(), anyMap());
+            verify(rpc, never()).callSync(anyString(), anyMap(), anyLong());
         }
     }
 

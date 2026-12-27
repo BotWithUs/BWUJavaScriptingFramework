@@ -60,7 +60,7 @@ class MockKeyboardTest {
                 () -> assertThrows(IllegalArgumentException.class, () -> api.sendKey(-1)),
                 () -> assertThrows(IllegalArgumentException.class, () -> api.sendKey(256)),
                 () -> assertThrows(IllegalArgumentException.class, () -> api.sendKey(VK_1, -1)),
-                () -> assertThrows(IllegalArgumentException.class, () -> api.sendKey(VK_1, 5001)));
+                () -> assertThrows(IllegalArgumentException.class, () -> api.sendKey(VK_1, 30_001)));
     }
 
     @Test
