@@ -30,12 +30,22 @@ public class ScriptSchedulerImpl implements ScriptScheduler {
 
     private record ScheduleState(
             String scriptName,
-            Instant nextRun,
             Duration interval,
             Duration maxDuration,
             ScheduledFuture<?> future,
             ScheduledFuture<?> stopFuture
-    ) {}
+    ) {
+        /** Asked of the executor, which moves it on after every tick, also a failed or a late one. */
+        Instant nextRun() {
+            return Instant.now().plusNanos(future.getDelay(TimeUnit.NANOSECONDS));
+        }
+
+        void cancelStopTimer() {
+            if (stopFuture != null) {
+                stopFuture.cancel(false);
+            }
+        }
+    }
 
     public ScriptSchedulerImpl(ScriptManager manager) {
         this.manager = manager;
@@ -55,9 +65,8 @@ public class ScriptSchedulerImpl implements ScriptScheduler {
     @Override
     public String runAfter(String scriptName, Duration delay, Map<String, Object> config) {
         String id = newId();
-        Instant nextRun = Instant.now().plus(delay);
         // Queued inside the map operation: a start due at once must not finish before its entry exists.
-        schedules.compute(id, (key, none) -> new ScheduleState(scriptName, nextRun, null, null,
+        schedules.compute(id, (key, none) -> new ScheduleState(scriptName, null, null,
                 executor.schedule(() -> runOnce(id, scriptName, config), delay.toMillis(), TimeUnit.MILLISECONDS),
                 null));
         log.info("Scheduled '{}' to run after {} (id={})", scriptName, delay, id);
@@ -97,10 +106,9 @@ public class ScriptSchedulerImpl implements ScriptScheduler {
     @Override
     public String runEvery(String scriptName, Duration interval, Duration maxDuration) {
         String id = newId();
-        Instant nextRun = Instant.now().plus(interval);
         // Queued inside the map operation: a first tick that came before the entry would set no stop timer.
-        schedules.compute(id, (key, none) -> new ScheduleState(scriptName, nextRun, interval, maxDuration,
-                executor.scheduleAtFixedRate(() -> recurringTick(id, scriptName, interval, maxDuration),
+        schedules.compute(id, (key, none) -> new ScheduleState(scriptName, interval, maxDuration,
+                executor.scheduleAtFixedRate(() -> recurringTick(id, scriptName, maxDuration),
                         interval.toMillis(), interval.toMillis(), TimeUnit.MILLISECONDS),
                 null));
         if (maxDuration != null) {
@@ -111,15 +119,14 @@ public class ScriptSchedulerImpl implements ScriptScheduler {
         return id;
     }
 
-    private void recurringTick(String id, String scriptName, Duration interval, Duration maxDuration) {
+    private void recurringTick(String id, String scriptName, Duration maxDuration) {
         try {
-            if (manager.isRunning(scriptName)) {
-                manager.restart(scriptName);
-            } else {
-                manager.start(scriptName);
-            }
-            if (maxDuration != null) {
-                scheduleAutoStop(id, scriptName, interval, maxDuration);
+            boolean isStarted = manager.isRunning(scriptName)
+                    ? manager.restart(scriptName)
+                    : manager.start(scriptName);
+            // Otherwise the old run may still be going, and keeps its stop timer.
+            if (isStarted && maxDuration != null) {
+                replaceStopTimer(id, scriptName, maxDuration);
             }
         } catch (Throwable t) {
             // An Error that got past here would end the repetition without a word.
@@ -127,12 +134,15 @@ public class ScriptSchedulerImpl implements ScriptScheduler {
         }
     }
 
-    private void scheduleAutoStop(String id, String scriptName, Duration interval, Duration maxDuration) {
+    /** The old timer belonged to the run that this tick has replaced. */
+    private void replaceStopTimer(String id, String scriptName, Duration maxDuration) {
         // One map operation, so a schedule cancelled meanwhile neither comes back nor gets a stop timer.
-        schedules.computeIfPresent(id, (key, old) -> new ScheduleState(
-                old.scriptName, Instant.now().plus(interval), old.interval, old.maxDuration, old.future,
-                executor.schedule(() -> autoStop(id, scriptName, maxDuration),
-                        maxDuration.toMillis(), TimeUnit.MILLISECONDS)));
+        schedules.computeIfPresent(id, (key, old) -> {
+            old.cancelStopTimer();
+            return new ScheduleState(old.scriptName, old.interval, old.maxDuration, old.future,
+                    executor.schedule(() -> autoStop(id, scriptName, maxDuration),
+                            maxDuration.toMillis(), TimeUnit.MILLISECONDS));
+        });
     }
 
     private void autoStop(String id, String scriptName, Duration maxDuration) {
@@ -150,9 +160,7 @@ public class ScriptSchedulerImpl implements ScriptScheduler {
         }
 
         state.future.cancel(false);
-        if (state.stopFuture != null) {
-            state.stopFuture.cancel(false);
-        }
+        state.cancelStopTimer();
         log.info("Cancelled schedule for '{}' (id={})", state.scriptName, scheduleId);
         return true;
     }
@@ -170,7 +178,7 @@ public class ScriptSchedulerImpl implements ScriptScheduler {
                 .map(e -> new ScheduledEntry(
                         e.getKey(),
                         e.getValue().scriptName,
-                        e.getValue().nextRun,
+                        e.getValue().nextRun(),
                         e.getValue().interval,
                         e.getValue().maxDuration))
                 .toList();
