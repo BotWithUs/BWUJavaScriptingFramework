@@ -4,10 +4,13 @@ import com.botwithus.bot.api.gameval.GamevalEntry;
 import com.botwithus.bot.api.gameval.GamevalIndex;
 import com.botwithus.bot.api.gameval.GamevalType;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalInt;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
 
@@ -31,7 +34,8 @@ public final class SwappableGamevalIndex implements GamevalIndex {
     private final AtomicReference<GamevalIndex> current;
     /** Orders swaps against close, so a swap after close cannot leak the incoming index. */
     private final ReentrantLock lifecycle = new ReentrantLock();
-    private boolean isClosed;
+    /** Counted down once by {@link #close()}, under {@link #lifecycle}. */
+    private final CountDownLatch closed = new CountDownLatch(1);
 
     /** Starts out reading {@code initial}, which this index now owns. */
     public SwappableGamevalIndex(GamevalIndex initial) {
@@ -49,12 +53,27 @@ public final class SwappableGamevalIndex implements GamevalIndex {
         GamevalIndex previous;
         lifecycle.lock();
         try {
-            previous = isClosed ? next : current.getAndSet(next);
+            previous = isClosed() ? next : current.getAndSet(next);
         } finally {
             lifecycle.unlock();
         }
         previous.close();
         return previous != next;
+    }
+
+    /** Whether {@link #close()} has been called. */
+    boolean isClosed() {
+        return closed.getCount() == 0;
+    }
+
+    /**
+     * Waits until this index is closed, for at most {@code limit}. A close before or
+     * during the wait ends it at once.
+     *
+     * @return whether this index is closed
+     */
+    boolean awaitClose(Duration limit) throws InterruptedException {
+        return closed.await(limit.toNanos(), TimeUnit.NANOSECONDS);
     }
 
     /** The index lookups currently go to. */
@@ -98,7 +117,7 @@ public final class SwappableGamevalIndex implements GamevalIndex {
         GamevalIndex previous;
         lifecycle.lock();
         try {
-            isClosed = true;
+            closed.countDown();
             previous = current.get();
         } finally {
             lifecycle.unlock();

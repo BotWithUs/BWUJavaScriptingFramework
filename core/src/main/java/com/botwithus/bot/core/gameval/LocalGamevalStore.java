@@ -40,8 +40,8 @@ import java.util.regex.Pattern;
  * file is swept only once nobody has opened it for {@link #KEEP_UNUSED}; its
  * modified time says when it was last opened ({@link #markUsed}). Installs on the
  * same version share its file. That is right for fully downloaded caches: the
- * version is the cache's table of contents, and a build does not notice an older
- * archive left beside a newer table.</p>
+ * version is the cache's table of contents, and only a new enough library refuses to
+ * build when an older archive is left beside a newer table.</p>
  *
  * <p>A lock file keeps builds one at a time, whatever their version. It is
  * taken without waiting and only around a build; readers never take it.</p>
@@ -65,6 +65,9 @@ final class LocalGamevalStore {
             Pattern.compile(Pattern.quote(PUBLISHED_PREFIX) + "(-?\\d+)" + Pattern.quote(PUBLISHED_SUFFIX));
     /** {@code <pid>-<n>.build}, plus the {@code .partial} the library writes beside it. */
     private static final Pattern BUILD = Pattern.compile("(\\d+)-\\d+" + Pattern.quote(BUILD_SUFFIX) + ".*");
+
+    /** The part of a build's temp name that differs from one build to the next. */
+    private static final Pattern BUILD_NAME = Pattern.compile("\\d+-\\d+(?=" + Pattern.quote(BUILD_SUFFIX) + ")");
 
     private final Path dir;
     private final long pid;
@@ -109,6 +112,11 @@ final class LocalGamevalStore {
     Path newBuildPath() throws IOException {
         Files.createDirectories(dir);
         return dir.resolve(pid + "-" + System.nanoTime() + BUILD_SUFFIX);
+    }
+
+    /** {@code text} with every build temp name made the same, so that messages about two builds compare equal. */
+    static String withoutBuildNames(String text) {
+        return BUILD_NAME.matcher(text).replaceAll("*");
     }
 
     /**

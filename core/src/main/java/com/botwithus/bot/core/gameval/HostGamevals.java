@@ -1,20 +1,22 @@
 package com.botwithus.bot.core.gameval;
 
 import com.botwithus.bot.api.gameval.GamevalIndex;
+import com.botwithus.bot.core.cache.CacheSource;
+import com.botwithus.bot.core.cache.CacheSourceResolver;
 import com.botwithus.bot.core.util.NativeCache;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.Executor;
-import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.stream.Stream;
 
 /**
  * Opens the gameval index for one game cache, keeping it current with that cache.
@@ -38,7 +40,9 @@ import java.util.function.Supplier;
  * {@link LocalGamevalStore}'s business.</p>
  *
  * <p>Opening never waits for a build. A build takes seconds (several, on a real
- * cache); scripts starting before the swap read the shipped DB.</p>
+ * cache); scripts starting before the swap read the shipped DB. A build that fails is
+ * tried again later in the same background task, for about three hours; see
+ * {@link GamevalRefresh}. Closing the index ends that.</p>
  */
 public final class HostGamevals {
 
@@ -57,11 +61,18 @@ public final class HostGamevals {
     private static final Duration DEFAULT_PEER_WAIT = Duration.ofMinutes(2);
     private static final Duration DEFAULT_PEER_POLL = Duration.ofSeconds(1);
 
+    /**
+     * The waits after a build that failed, about three hours in all: short at first,
+     * because a game update under way is usually done within minutes.
+     */
+    static final List<Duration> DEFAULT_RETRY_WAITS =
+            Stream.of(1, 2, 5, 10, 20, 30, 60, 60).map(Duration::ofMinutes).toList();
+
     private static final Logger log = LoggerFactory.getLogger(HostGamevals.class);
 
     /**
      * How long to wait while another build, of any version, holds the lock before
-     * giving up for this session, and how often to try again.
+     * the try counts as failed, and how often to look again.
      */
     record PeerWait(Duration total, Duration poll) {
         PeerWait {
@@ -76,37 +87,51 @@ public final class HostGamevals {
     private final GamevalSourceOpener opener;
     private final Function<Path, GamevalIndex> indexOpener;
     private final Executor background;
-    private final PeerWait peerWait;
+    private final GamevalRefresh refresh;
+
+    /** As the constructor below, waiting {@link #DEFAULT_RETRY_WAITS} between builds that fail. */
+    HostGamevals(Supplier<Optional<GamevalIndex>> override, Path shippedDb, LocalGamevalStore store,
+                 GamevalSourceOpener opener, Function<Path, GamevalIndex> indexOpener,
+                 Executor background, PeerWait peerWait) {
+        this(override, shippedDb, store, opener, indexOpener, background, peerWait, DEFAULT_RETRY_WAITS);
+    }
 
     /**
      * @param override    the override's index when one is configured, else empty;
      *                    consulted first and alone by {@link #open}
      * @param shippedDb   the launcher-installed DB; read, never written
      * @param store       where local builds are published
-     * @param opener      opens the local game cache to probe and build from
+     * @param opener      opens the local game cache to probe and build from; asked again
+     *                    for every retry, so it must keep naming the same cache
      * @param indexOpener opens an index file, throwing when it cannot
      * @param background  runs the build, sweep and swap off the caller's thread
      * @param peerWait    how long to wait on another host's build
+     * @param retryWaits  how long to wait after each failed try before the next; when they
+     *                    run out, this session keeps the index it has
      */
     HostGamevals(Supplier<Optional<GamevalIndex>> override, Path shippedDb, LocalGamevalStore store,
                  GamevalSourceOpener opener, Function<Path, GamevalIndex> indexOpener,
-                 Executor background, PeerWait peerWait) {
+                 Executor background, PeerWait peerWait, List<Duration> retryWaits) {
         this.override = Objects.requireNonNull(override, "override");
         this.shippedDb = Objects.requireNonNull(shippedDb, "shippedDb");
         this.store = Objects.requireNonNull(store, "store");
         this.opener = Objects.requireNonNull(opener, "opener");
         this.indexOpener = Objects.requireNonNull(indexOpener, "indexOpener");
         this.background = Objects.requireNonNull(background, "background");
-        this.peerWait = Objects.requireNonNull(peerWait, "peerWait");
+        this.refresh = new GamevalRefresh(shippedDb, store, opener, indexOpener, peerWait, retryWaits);
     }
 
     /**
      * The index for a host serving the client running as {@code clientPid}, under
      * {@code ~/.botwithus/native/}. Never null and never throws; see the class
-     * comment for what it reads.
+     * comment for what it reads. The client's cache is found once: a retry after the client
+     * has exited must not settle on another install's.
      */
     public static GamevalIndex openForHost(long clientPid) {
-        return reading(NxtCacheGamevalSource.forHost(clientPid)).open();
+        return configuredOverride().orElseGet(() -> {
+            CacheSource cache = new CacheSourceResolver(clientPid).resolve();
+            return reading(NxtCacheGamevalSource.forResolver(() -> cache)).open();
+        });
     }
 
     /** As the host reads and builds them under {@code ~/.botwithus/native/}, from the cache {@code opener} opens. */
@@ -178,7 +203,8 @@ public final class HostGamevals {
         };
     }
 
-    private static GamevalPlan.Probe probeOpened(GamevalCacheSource source) {
+    /** What {@code source} says about its version; a probe that throws is an answer too. */
+    static GamevalPlan.Probe probeOpened(GamevalCacheSource source) {
         try {
             return new GamevalPlan.Probe.Probed(source.probe());
         } catch (RuntimeException e) {
@@ -251,91 +277,7 @@ public final class HostGamevals {
                         + "reading the shipped index while the local one builds",
                 version, shipped.meta(INDEX_VERSION_KEY).orElse("unversioned"));
         SwappableGamevalIndex index = new SwappableGamevalIndex(shipped);
-        background.execute(() -> refresh(version, source, index));
+        background.execute(() -> refresh.run(version, source, index));
         return index;
-    }
-
-    /** The background half: sweep, build (or use a peer's build), swap. */
-    private void refresh(int version, GamevalCacheSource source, SwappableGamevalIndex target) {
-        try (source) {
-            store.sweep(version);
-            Optional<Path> file = buildInTurn(version, source);
-            if (file.isEmpty()) {
-                log.info("gameval: no local build of index_version {} this session; the next start "
-                        + "tries again", version);
-                return;
-            }
-            if (target.swapTo(openPublished(file.get()))) {
-                log.info("gameval: now reading the local build {} (index_version {})", file.get(), version);
-            }
-        } catch (IOException | RuntimeException e) {
-            log.warn("gameval: building the local index (index_version {}) failed; keeping the current "
-                    + "one: {}", version, e.getMessage());
-        }
-    }
-
-    /**
-     * The published file for {@code version}, built here unless a peer publishes it
-     * first. Whoever holds the lock may be building another install's version, so
-     * waiting means trying for the lock again, not only looking for the file.
-     *
-     * @return empty when the lock stayed taken for all of {@link PeerWait#total()}
-     */
-    private Optional<Path> buildInTurn(int version, GamevalCacheSource source) throws IOException {
-        long started = System.nanoTime();
-        Optional<Path> file = buildIfUnlocked(version, source);
-        if (file.isEmpty()) {
-            log.info("gameval: another build is running; waiting up to {} s for a turn to build "
-                    + "index_version {}", peerWait.total().toSeconds(), version);
-        }
-        while (file.isEmpty() && System.nanoTime() - started < peerWait.total().toNanos()) {
-            if (!sleepBetweenTries()) {
-                return Optional.empty();
-            }
-            file = buildIfUnlocked(version, source);
-        }
-        return file;
-    }
-
-    private boolean sleepBetweenTries() {
-        try {
-            Thread.sleep(peerWait.poll());
-            return true;
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return false;
-        }
-    }
-
-    /** One try: the file if it is published, else a build, else empty because the lock is taken. */
-    private Optional<Path> buildIfUnlocked(int version, GamevalCacheSource source) throws IOException {
-        Optional<LocalGamevalStore.BuildLock> lock = store.tryLockForBuild();
-        if (lock.isEmpty()) {
-            return store.published(version);
-        }
-        LocalGamevalStore.BuildLock held = lock.get();
-        try {
-            // Checked under the lock: a peer may have published since the decision to
-            // build, and a second build would be wasted.
-            Optional<Path> existing = store.published(version);
-            return existing.isPresent() ? existing : Optional.of(buildAndPublish(version, source));
-        } finally {
-            held.close();
-        }
-    }
-
-    private Path buildAndPublish(int version, GamevalCacheSource source) throws IOException {
-        Path temp = store.newBuildPath();
-        long started = System.nanoTime();
-        try {
-            source.build(temp);
-        } catch (RuntimeException e) {
-            LocalGamevalStore.deleteQuietly(temp);
-            throw e;
-        }
-        Path published = store.publish(temp, version);
-        log.info("gameval: built index_version {} from the local game cache in {} ms", version,
-                TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started));
-        return published;
     }
 }

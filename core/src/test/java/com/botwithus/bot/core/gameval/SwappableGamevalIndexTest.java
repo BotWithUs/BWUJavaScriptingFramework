@@ -1,12 +1,15 @@
 package com.botwithus.bot.core.gameval;
 
+import com.botwithus.bot.api.gameval.GamevalIndex;
 import com.botwithus.bot.api.gameval.GamevalType;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.Optional;
 import java.util.OptionalInt;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -58,5 +61,34 @@ class SwappableGamevalIndexTest {
                         index.id(GamevalType.ITEM, GamevalFixtures.MARKER_NAME),
                         "memoised answers survive close, as SqliteGamevalIndex promises"),
                 () -> assertEquals(OptionalInt.empty(), index.id(GamevalType.ITEM, "COLD_NAME")));
+    }
+
+    @Test
+    void awaitClose_onAnIndexAlreadyClosed_returnsAtOnce() throws InterruptedException {
+        SwappableGamevalIndex index = new SwappableGamevalIndex(GamevalIndex.empty());
+        AtomicBoolean isClosed = new AtomicBoolean();
+        index.close();
+
+        Thread waiter = Thread.ofVirtual().start(() -> {
+            try {
+                isClosed.set(index.awaitClose(Duration.ofHours(1)));
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+
+        boolean isDone = waiter.join(Duration.ofSeconds(10));
+        waiter.interrupt();
+        assertTrue(isDone, "a close before the wait was missed");
+        assertTrue(isClosed.get());
+    }
+
+    @Test
+    void awaitClose_onAnOpenIndex_saysItIsStillOpenAfterTheLimit() throws InterruptedException {
+        SwappableGamevalIndex index = new SwappableGamevalIndex(GamevalIndex.empty());
+
+        assertFalse(index.awaitClose(Duration.ofMillis(1)));
+        assertFalse(index.isClosed());
+        index.close();
     }
 }
