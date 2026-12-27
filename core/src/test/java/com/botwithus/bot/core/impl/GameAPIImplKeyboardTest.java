@@ -174,7 +174,7 @@ class GameAPIImplKeyboardTest {
         }
 
         @ParameterizedTest
-        @ValueSource(ints = {1, 30_000})
+        @ValueSource(ints = {1, 120_000})
         void holdKey_held_isSent_withVkAndCapOnly(int maxHoldMs) {
             when(rpc.callSync(eq(KEY_DOWN), anyMap())).thenReturn(Map.of("held", true));
 
@@ -200,7 +200,7 @@ class GameAPIImplKeyboardTest {
         }
 
         @ParameterizedTest
-        @CsvSource({"-1, 1", "256, 1", "49, 0", "49, 30001"})
+        @CsvSource({"-1, 1", "256, 1", "49, 0", "49, 120001"})
         void holdKey_outOfRange_throwsWithoutACall(int vk, int maxHoldMs) {
             assertThrows(IllegalArgumentException.class, () -> api.holdKey(vk, maxHoldMs));
             verify(rpc, never()).callSync(anyString(), anyMap());

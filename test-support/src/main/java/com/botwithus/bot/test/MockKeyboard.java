@@ -54,7 +54,7 @@ final class MockKeyboard {
 
     synchronized KeyResult holdKey(int virtualKey, int maxHoldMs) {
         checkRange("virtualKey", virtualKey, 0, KeyboardAPI.MAX_VIRTUAL_KEY);
-        checkRange("maxHoldMs", maxHoldMs, 1, KeyboardAPI.MAX_HOLD_MS);
+        checkRange("maxHoldMs", maxHoldMs, 1, KeyboardAPI.MAX_KEY_DOWN_MS);
         KeyResult result = answerPress();
         if (result == KeyResult.SENT) {
             heldKey = OptionalInt.of(virtualKey);

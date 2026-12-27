@@ -83,7 +83,7 @@ class MockKeyboardTest {
         assertAll(
                 () -> assertThrows(IllegalArgumentException.class, () -> api.holdKey(256, HOLD_MS)),
                 () -> assertThrows(IllegalArgumentException.class, () -> api.holdKey(VK_1, 0)),
-                () -> assertThrows(IllegalArgumentException.class, () -> api.holdKey(VK_1, 30_001)));
+                () -> assertThrows(IllegalArgumentException.class, () -> api.holdKey(VK_1, 120_001)));
     }
 
     @Test
