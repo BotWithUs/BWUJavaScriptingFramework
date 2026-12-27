@@ -386,7 +386,7 @@ tasks.register<Test>("harnessTest") {
     // botwithus.live.expectOpenIfaces names the
     // interfaces the caller opened first, for LiveOpenInterfacesSmokeTest, and
     // botwithus.live.expectOpenIfaceTypes the open type each must have (<id>:<type>).
-    listOf("nxtcache.dll", "nxtcache.path", "nxtcache.live",
+    listOf("nxtcache.dll", "nxtcache.path", "nxtcache.live", "botwithus.gameval",
            "worldwalker.dll", "worldwalker.artifact", "worldwalker.teleports", "botwithus.live.walks",
            "botwithus.live.groundItems", "botwithus.live.groundItemId",
            "botwithus.live.expectOpenIfaces",

@@ -210,7 +210,9 @@ tasks.register<Test>("launcherLiveTest") {
     listOf("botwithus.live.account", "botwithus.live.serviceExe", "botwithus.dev.serviceScope").forEach { key ->
         System.getProperty(key)?.let { systemProperty(key, it) }
     }
-    project.localProperty("nxtcache.dll", "NXTCACHE_DLL")?.let { systemProperty("nxtcache.dll", it) }
+    // The command line's -D wins over the developer's default.
+    (System.getProperty("nxtcache.dll") ?: project.localProperty("nxtcache.dll", "NXTCACHE_DLL"))
+        ?.let { systemProperty("nxtcache.dll", it) }
     doFirst {
         liveHome.deleteRecursively()
         liveHome.mkdirs()
