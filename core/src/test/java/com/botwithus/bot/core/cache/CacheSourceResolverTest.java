@@ -1,11 +1,18 @@
 package com.botwithus.bot.core.cache;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.AclEntry;
+import java.nio.file.attribute.AclEntryPermission;
+import java.nio.file.attribute.AclEntryType;
+import java.nio.file.attribute.AclFileAttributeView;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -79,7 +86,7 @@ class CacheSourceResolverTest {
     @Test
     void thePathOverrideWinsOverAPopulatedCandidate(@TempDir Path dir) throws IOException {
         Files.createFile(dir.resolve(AN_INDEX_FILE));
-        Path named = dir.resolve("somewhere-else");
+        Path named = cacheDirectory(dir.resolve("somewhere-else"));
 
         CacheSource source = resolver(List.of(dir),
                 Map.of(CacheSourceResolver.PATH_PROPERTY, named.toString())).resolve();
@@ -87,18 +94,6 @@ class CacheSourceResolverTest {
         assertEquals(new CacheSource.LocalDirectory(named, true), source,
                 "the dev override must beat discovery, or a dev cannot point the host "
                         + "at a patched cache any more");
-    }
-
-    @Test
-    void thePathOverrideIsTakenAtItsWordEvenWhenItHoldsNoCache(@TempDir Path dir) {
-        Path empty = dir.resolve("empty-but-named");
-
-        CacheSource source = resolver(List.of(),
-                Map.of(CacheSourceResolver.PATH_PROPERTY, empty.toString())).resolve();
-
-        assertEquals(new CacheSource.LocalDirectory(empty, true), source,
-                "a typo'd override must reach the open and fail with the operator's own "
-                        + "path in the message, not degrade to the network");
     }
 
     @Test
@@ -136,7 +131,9 @@ class CacheSourceResolverTest {
     }
 
     @Test
-    void aFalseLiveSwitchIsNotARefusal(@TempDir Path dir) {
+    void aFalseLiveSwitchIsNotARefusal(@TempDir Path dir) throws IOException {
+        Files.createFile(dir.resolve(AN_INDEX_FILE));
+
         CacheSource source = resolver(List.of(), Map.of(
                 CacheSourceResolver.PATH_PROPERTY, dir.toString(),
                 CacheSourceResolver.LIVE_PROPERTY, "false")).resolve();
@@ -164,6 +161,88 @@ class CacheSourceResolverTest {
                 .resolve();
 
         assertEquals(new CacheSource.LocalDirectory(populated, false), source);
+    }
+
+    // ------------------------------------------- An override that is no cache
+
+    @Test
+    void anOverrideThatDoesNotExistIsRefused(@TempDir Path dir) throws IOException {
+        Path missing = dir.resolve("missing");
+        assertOverrideRefused(dir, missing.toString(), missing + " does not exist");
+    }
+
+    @Test
+    void anOverrideThatIsAFileIsRefused(@TempDir Path dir) throws IOException {
+        Path file = Files.createFile(dir.resolve(AN_INDEX_FILE));
+        assertOverrideRefused(dir, file.toString(), file + " is not a folder");
+    }
+
+    @Test
+    void anEmptyOverrideIsRefused(@TempDir Path dir) throws IOException {
+        Path empty = Files.createDirectory(dir.resolve("empty"));
+        assertOverrideRefused(dir, empty.toString(), empty + " holds no js5-*.jcache file");
+    }
+
+    @Test
+    void anOverrideHoldingOnlyClientSettingsIsRefused(@TempDir Path dir) throws IOException {
+        Path settings = Files.createDirectory(dir.resolve("settings"));
+        Files.createFile(settings.resolve("GlobalSettings.jcache"));
+        assertOverrideRefused(dir, settings.toString(), settings + " holds no js5-*.jcache file");
+    }
+
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    void anOverrideThatCannotBeListedIsRefused(@TempDir Path dir) throws IOException {
+        Path locked = cacheDirectory(dir.resolve("locked"));
+        AclFileAttributeView view = Files.getFileAttributeView(locked, AclFileAttributeView.class);
+        List<AclEntry> original = view.getAcl();
+        List<AclEntry> denied = new ArrayList<>(original);
+        denied.addFirst(AclEntry.newBuilder().setType(AclEntryType.DENY).setPrincipal(view.getOwner())
+                .setPermissions(AclEntryPermission.LIST_DIRECTORY).build());
+        view.setAcl(denied);
+        try {
+            assertOverrideRefused(dir, locked.toString(), locked + " cannot be listed");
+        } finally {
+            view.setAcl(original);
+        }
+    }
+
+    /** NUL is in no path on any platform; a stray quote is the likely slip on Windows. */
+    @Test
+    void anOverrideThatIsNotAPathIsRefused(@TempDir Path dir) throws IOException {
+        String text = dir + "\0";
+        assertOverrideRefused(dir, text, text + " is not a valid path");
+    }
+
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    void anOverrideWithAStrayQuoteIsRefused(@TempDir Path dir) throws IOException {
+        String text = "\"" + dir;
+        assertOverrideRefused(dir, text, text + " is not a valid path");
+    }
+
+    @Test
+    void aRelativeOverrideIsNamedByItsAbsolutePath(@TempDir Path dir) throws IOException {
+        Path relative = Path.of("no-such-cache-folder");
+        assertOverrideRefused(dir, relative.toString(), relative.toAbsolutePath() + " does not exist");
+    }
+
+    /**
+     * Refused, naming the property and {@code problem}, although the running client and
+     * a known location both have a good cache: a typo must never silently resolve to a
+     * cache other than the one asked for.
+     */
+    private static void assertOverrideRefused(Path dir, String override, String problem) throws IOException {
+        Path fromClient = cacheDirectory(dir.resolve("the-clients-own-cache"));
+        Path candidate = cacheDirectory(dir.resolve("a-known-install-location"));
+
+        CacheSource source = resolver(List.of(candidate),
+                Map.of(CacheSourceResolver.PATH_PROPERTY, override), fromClient).resolve();
+
+        CacheSource.Unavailable refused = assertUnavailable(source);
+        assertTrue(refused.isExplicit(), "the operator's own setting caused this");
+        String expected = "-D" + CacheSourceResolver.PATH_PROPERTY + "=" + problem;
+        assertTrue(refused.reason().startsWith(expected), () -> expected + " <- " + refused.reason());
     }
 
     // --------------------------------------------- The running-client tier
@@ -200,7 +279,7 @@ class CacheSourceResolverTest {
     void thePathOverrideWinsOverTheRunningClient(@TempDir Path dir) throws IOException {
         Path fromClient = Files.createDirectory(dir.resolve("the-clients-own-cache"));
         Files.createFile(fromClient.resolve(AN_INDEX_FILE));
-        Path named = dir.resolve("what-the-dev-asked-for");
+        Path named = cacheDirectory(dir.resolve("what-the-dev-asked-for"));
 
         CacheSource source = resolver(List.of(), Map.of(
                 CacheSourceResolver.PATH_PROPERTY, named.toString()), fromClient).resolve();
@@ -249,6 +328,13 @@ class CacheSourceResolverTest {
                 "the reason lists where the host looked: " + unavailable.reason());
         assertTrue(unavailable.reason().contains("-D" + CacheSourceResolver.PATH_PROPERTY),
                 "the reason names the override that fixes it: " + unavailable.reason());
+    }
+
+    /** Creates {@code directory} holding one index file, which makes it a cache. */
+    private static Path cacheDirectory(Path directory) throws IOException {
+        Files.createDirectory(directory);
+        Files.createFile(directory.resolve(AN_INDEX_FILE));
+        return directory;
     }
 
     private static CacheSource.Unavailable assertUnavailable(CacheSource source) {

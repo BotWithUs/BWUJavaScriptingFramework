@@ -20,9 +20,8 @@ import java.util.Objects;
  * further policy in it.</p>
  *
  * <p>{@link #isExplicit()} distinguishes a source the operator named with a
- * {@code -D} override from one the host found by itself. It lets the host log a
- * discovered source loudly while leaving a dev override quiet, and it is the
- * property the override-precedence test asserts.</p>
+ * {@code -D} override from one the host found by itself. The log says which it was,
+ * and reports a refusal the operator's own setting caused as an error.</p>
  */
 public sealed interface CacheSource {
 
@@ -46,7 +45,8 @@ public sealed interface CacheSource {
      *
      * @param reason     why there is no cache, written for a log a user sends us
      * @param isExplicit {@code true} when an operator override (a refused
-     *                   {@code -Dnxtcache.live}) caused it
+     *                   {@code -Dnxtcache.live}, or a {@code -Dnxtcache.path}
+     *                   that holds no cache) caused it
      */
     record Unavailable(String reason, boolean isExplicit) implements CacheSource {
         public Unavailable {

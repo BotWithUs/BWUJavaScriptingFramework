@@ -175,7 +175,7 @@ class RunningClientCacheTest {
 
         assertTrue(RunningClientCache.forExecutable(executable).isEmpty(),
                 "picking one of two would silently hand a client the wrong content build; "
-                        + "declining lets the candidate list and live fallback answer instead");
+                        + "declining lets the candidate list answer instead");
     }
 
     // -------------------------------------------------------- The decoy

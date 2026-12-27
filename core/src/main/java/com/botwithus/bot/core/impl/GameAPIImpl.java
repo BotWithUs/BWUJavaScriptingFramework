@@ -1973,8 +1973,8 @@ public class GameAPIImpl implements GameAPI {
 
     // ---------------------------------------------------------------- Config-type lookups (NXTCache-backed)
     //
-    // Each lookup goes through the embedded NXTCache.dll (sqlite + live JS5
-    // fallback) instead of round-tripping over the pipe. The producer-side
+    // Each lookup goes through the embedded NXTCache.dll (the local sqlite
+    // cache only) instead of round-tripping over the pipe. The producer-side
     // get_*_type RPC handlers were removed alongside the nav graph CRUD —
     // these methods are the sole config-type entry point now.
 
