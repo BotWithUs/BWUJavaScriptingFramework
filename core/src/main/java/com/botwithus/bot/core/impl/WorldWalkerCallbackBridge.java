@@ -26,6 +26,7 @@ import com.botwithus.bot.api.snapshot.Location;
 import com.botwithus.bot.api.snapshot.Npc;
 import com.botwithus.bot.api.snapshot.Skill;
 import com.botwithus.bot.api.util.Interfaces;
+import com.botwithus.bot.api.world.TutorialHint;
 import com.botwithus.bot.core.shm.ActionRefusal;
 import com.botwithus.bot.core.worldwalker.ChainStepKind;
 import com.botwithus.bot.core.worldwalker.CapabilitySnapshot;
@@ -191,6 +192,8 @@ final class WorldWalkerCallbackBridge implements WwCallbacks {
     // host's own jitter, dropped while the agent's session layer owns timing.
     private static final int  RESUME_WALK_MIN_TICKS = 1;
     private static final int  RESUME_WALK_MAX_TICKS = 2;
+    // How often a wait for a tutorial hint to close looks again.
+    private static final long HINT_POLL_MS = 100L;
     // LocalPlayer.animationId() when the player is idle.
     private static final int  NO_ANIMATION = -1;
     // Sentinel for "no icon sprite": sprite ids are never negative.
@@ -273,6 +276,7 @@ final class WorldWalkerCallbackBridge implements WwCallbacks {
     // Which movement abilities this run may fire at all; the per-hop gates below
     // only ever narrow it.
     private final MovementOptions movement;
+    private final TutorialHint tutorialHint;
 
     // Per-run movement-ability state. Callbacks arrive on the executor thread
     // only, so none of this is shared.
@@ -367,6 +371,8 @@ final class WorldWalkerCallbackBridge implements WwCallbacks {
         this.eventSink = Objects.requireNonNull(eventSink, "eventSink");
         this.goal = goal;
         this.requirementVarps = List.copyOf(requirementVarps);
+        this.tutorialHint = new TutorialHint(api, this::queueUnlessCancelled, this::waitUnlessCancelled,
+                cancel::get);
     }
 
     @Override
@@ -1312,7 +1318,10 @@ final class WorldWalkerCallbackBridge implements WwCallbacks {
                 // (iface<<16)|comp); the executor already gated the interface.
                 log.info("ww runChainStep CLICK: action id={} p1={} p2={} p3={} (iface={})",
                         a, b, c, d, d >>> 16);
-                queueUnlessCancelled(new GameAction(a, b, c, d));
+                GameAction click = new GameAction(a, b, c, d);
+                if (tutorialHint.closeBefore(click)) {
+                    queueUnlessCancelled(click);
+                }
             }
             case CLICK_ITEM -> {
                 // Executor chose the variant: a=iface, b=comp, c=option, d=sub
@@ -1495,12 +1504,37 @@ final class WorldWalkerCallbackBridge implements WwCallbacks {
         if (ticks <= 0) {
             return;
         }
+        sleepMillis(ticks * TICK_MS, how);
+    }
+
+    /**
+     * Waits for {@code condition}, for up to {@code timeoutMs} or until the walk is cancelled.
+     * Unlike {@link #sleepTicks} it never re-clicks a refused walk: this wait sits between two
+     * clicks of one chain. The poll count bounds it too, so a stepped-back clock cannot extend it.
+     */
+    private boolean waitUnlessCancelled(BooleanSupplier condition, long timeoutMs) {
+        long deadline = clockMs.getAsLong() + timeoutMs;
+        long pollsLeft = timeoutMs / HINT_POLL_MS;
+        while (!cancel.get()) {
+            if (condition.getAsBoolean()) {
+                return true;
+            }
+            if (pollsLeft <= 0 || clockMs.getAsLong() >= deadline) {
+                return false;
+            }
+            pollsLeft--;
+            sleepMillis(HINT_POLL_MS, millis -> sleeper.sleepUnless(cancel::get, millis));
+        }
+        return false;
+    }
+
+    private void sleepMillis(long millis, Sleeper how) {
         try {
-            how.sleep(ticks * TICK_MS);
+            how.sleep(millis);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             cancel.set(true);
-            throw new WorldWalkerException("sleepTicks interrupted", e);
+            throw new WorldWalkerException("walk sleep interrupted", e);
         }
     }
 
