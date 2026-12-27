@@ -373,8 +373,8 @@ public interface GameAPI extends SystemAPI, ActionAPI, NavigationAPI, VariableAP
      * (graphics on a tile, not on an entity). Hits the producer on every call
      * — fetch once per tick and filter client-side.
      *
-     * <p>Plane is {@link SpotAnimation#UNKNOWN_PLANE} when the producer reply
-     * omits it.</p>
+     * <p>No plane is reported today, so every row's plane is
+     * {@link SpotAnimation#UNKNOWN_PLANE} — do not filter on it.</p>
      */
     List<SpotAnimation> querySpotAnims();
 

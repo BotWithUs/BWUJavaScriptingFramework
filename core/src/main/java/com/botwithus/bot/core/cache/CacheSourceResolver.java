@@ -4,8 +4,12 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
+import java.nio.file.DirectoryIteratorException;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.NotDirectoryException;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Objects;
@@ -23,7 +27,8 @@ import java.util.function.UnaryOperator;
  *       {@link CacheSource.Unavailable} naming the property, even when a path
  *       is also given, so an operator asking for the network is told no rather
  *       than quietly handed something else.</li>
- *   <li>{@code -Dnxtcache.path=<dir>} — an operator-named local cache.</li>
+ *   <li>{@code -Dnxtcache.path=<dir>} — an operator-named local cache, or
+ *       {@link CacheSource.Unavailable} saying what is wrong with it.</li>
  *   <li>The cache directory named by the <b>running client's own</b>
  *       {@code preferences.cfg}, when a pid was supplied — see
  *       {@link RunningClientCache}. This is the authoritative answer and it is
@@ -35,11 +40,12 @@ import java.util.function.UnaryOperator;
  *       no network fallback.</li>
  * </ol>
  *
- * <p><b>An override is taken at its word and never validated against the
- * discovery predicate.</b> A typo'd {@code -Dnxtcache.path} must fail at the
- * open with the path in the message, not silently resolve to a different cache
- * — which is precisely the failure mode that would make a dev
- * spend an afternoon wondering why their patched cache had no effect.</p>
+ * <p><b>An override that holds no cache is refused, and nothing is tried in its
+ * place.</b> A typo'd {@code -Dnxtcache.path} must fail with the path in the
+ * message, not silently resolve to a different cache — which is precisely the
+ * failure mode that would make a dev spend an afternoon wondering why their
+ * patched cache had no effect. It has to be refused here because the library
+ * opens a directory that does not exist without complaint.</p>
  *
  * <p><b>Existence of a candidate directory is not the predicate; holding index
  * files is.</b> {@code %ProgramData%\Jagex\RuneScape} is created by the Jagex
@@ -152,7 +158,7 @@ public final class CacheSourceResolver {
         }
         String override = systemProperties.apply(PATH_PROPERTY);
         if (override != null && !override.isBlank()) {
-            return new CacheSource.LocalDirectory(Path.of(override), true);
+            return named(override);
         }
         Optional<Path> fromRunningClient = runningClientCache.get();
         if (fromRunningClient.isPresent()) {
@@ -170,20 +176,46 @@ public final class CacheSourceResolver {
                 + "=<cache dir> to name it", false);
     }
 
+    /** The cache {@code override} names, or a refusal naming the property, the path and the problem. */
+    private static CacheSource named(String override) {
+        Path directory;
+        try {
+            directory = Path.of(override);
+        } catch (InvalidPathException e) {
+            return refused(override, "is not a valid path: " + e.getReason());
+        }
+        return problemWith(directory)
+                .map(problem -> refused(directory.toAbsolutePath().toString(), problem))
+                .orElseGet(() -> new CacheSource.LocalDirectory(directory, true));
+    }
+
+    private static CacheSource refused(String path, String problem) {
+        return new CacheSource.Unavailable("-D" + PATH_PROPERTY + "=" + path + " " + problem
+                + ". Correct or remove it; no other cache is used in its place", true);
+    }
+
     /**
      * {@code true} when {@code directory} exists and holds at least one
      * {@code js5-*.jcache} index file.
      */
     public static boolean holdsGameCache(Path directory) {
         Objects.requireNonNull(directory, "directory");
-        if (!Files.isDirectory(directory)) {
-            return false;
-        }
+        Optional<String> problem = problemWith(directory);
+        problem.ifPresent(why -> log.debug("not an NXT cache: {} {}", directory, why));
+        return problem.isEmpty();
+    }
+
+    /** Why {@code directory} is not a game cache, worded to follow its path; empty when it is one. */
+    private static Optional<String> problemWith(Path directory) {
         try (DirectoryStream<Path> entries = Files.newDirectoryStream(directory, INDEX_FILE_GLOB)) {
-            return entries.iterator().hasNext();
-        } catch (IOException e) {
-            log.debug("cannot list {} while looking for an NXT cache: {}", directory, e.getMessage());
-            return false;
+            return entries.iterator().hasNext() ? Optional.empty()
+                    : Optional.of("holds no " + INDEX_FILE_GLOB + " file");
+        } catch (NoSuchFileException e) {
+            return Optional.of("does not exist");
+        } catch (NotDirectoryException e) {
+            return Optional.of("is not a folder");
+        } catch (IOException | DirectoryIteratorException e) {
+            return Optional.of("cannot be listed (" + e + ")");
         }
     }
 

@@ -59,6 +59,7 @@ class LiveSettingsModelTest {
     private ScriptProfileStore profiles;
     private final List<Path> opened = new ArrayList<>();
     private final List<RpcClient> clients = new ArrayList<>();
+    private final List<String> stoppedWaiting = new ArrayList<>();
     private LiveSettingsModel model;
 
     @BeforeEach
@@ -66,7 +67,8 @@ class LiveSettingsModelTest {
         data = Files.createDirectories(home.resolve(".botwithus"));
         settings = HostSettings.open(data);
         profiles = new ScriptProfileStore(data);
-        LiveSettingsModel.Host host = new LiveSettingsModel.Host(settings, Optional.of(profiles), List::of);
+        LiveSettingsModel.Host host = new LiveSettingsModel.Host(settings, Optional.of(profiles), List::of,
+                Optional::empty, MicrophoneDecisions.none(), () -> false, stoppedWaiting::add);
         LiveSettingsModel.Places places = new LiveSettingsModel.Places(data, home.resolve("scripts"),
                 Files.createDirectories(home.resolve("Downloads")), home, home.resolve("elsewhere"));
         model = new LiveSettingsModel(host, places, opened::add, Runnable::run, CLOCK, () -> WINDOWS_PERCENT);
@@ -97,6 +99,7 @@ class LiveSettingsModelTest {
 
         assertEquals(List.of(new AccountRow(UUID, "Oakheart", List.of(), false)), accounts());
         assertEquals(List.of(), profiles.getAccountScripts(UUID));
+        assertEquals(List.of(UUID), stoppedWaiting, "none still on its way may start");
     }
 
     @Test

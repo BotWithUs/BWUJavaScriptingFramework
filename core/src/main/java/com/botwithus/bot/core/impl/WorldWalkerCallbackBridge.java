@@ -3,6 +3,7 @@ package com.botwithus.bot.core.impl;
 import com.botwithus.bot.api.GameAPI;
 import com.botwithus.bot.api.component.ComponentNode;
 import com.botwithus.bot.api.dialog.Dialog;
+import com.botwithus.bot.api.dialog.DialogOption;
 import com.botwithus.bot.api.inventory.ActionTypes;
 import com.botwithus.bot.api.inventory.Backpack;
 import com.botwithus.bot.api.inventory.Equipment;
@@ -48,8 +49,10 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
@@ -227,12 +230,14 @@ final class WorldWalkerCallbackBridge implements WwCallbacks {
     // STAND-IN: the executor batches every varbit and item id its artifact's
     // requirements reference, but it has no way to name varps to the host --
     // it learns them only from readCapability, and an absent varp reads 0, so
-    // every varp gate is denied. Until the walker exports the artifact's
-    // requirement varp ids (see the WorldWalker datasets README, "A varp gate
-    // is denied by the live bot today"), the host supplies the ones the
-    // shipped dataset uses. Replace this list with the artifact's own once
-    // that export exists; a varp gate added to the dataset without a matching
-    // id here stays denied, which is the safe direction.
+    // every varp gate is denied (see the WorldWalker datasets README, "A varp
+    // gate is denied by the live bot today"). The host therefore supplies the
+    // ones the shipped dataset uses. The walker can now describe each
+    // transition's requirements (ww_transition_describe), which this host does
+    // not bind yet; once it does, replace this list with the artifact's own ids.
+    // Until then, a gate the dataset adds without a matching id here is refused
+    // for everyone, including players who meet it. If the transition was
+    // ungated before, scripts lose a route that used to work.
     private static final int VARP_TREE_GNOME_VILLAGE = 2661;  // spirit trees, complete at 9
     private static final int VARP_THE_GRAND_TREE     = 2740;  // Gnome Stronghold tree, 160
     private static final int VARP_CABIN_FEVER        = 2326;  // Mos Le'Harmless charter, 140
@@ -244,10 +249,16 @@ final class WorldWalkerCallbackBridge implements WwCallbacks {
     private static final int VARP_PRIEST_IN_PERIL    = 2171;  // Paterdomus passage, complete at 60
     private static final int VARP_SEARCH_OF_MYREQUE  = 2696;  // Canifis tavern trapdoor, 105
     private static final int VARP_SHILO_VILLAGE      = 2793;  // Shilo gates + Hajedy's cart, 15
+    private static final int VARP_FISHING_CONTEST    = 2331;  // White Wolf Mountain tunnel, 5
+    private static final int VARP_NATURE_SPIRIT      = 2355;  // Mort Myre swamp boat, 110
+    private static final int VARP_FREMENNIK_TRIALS   = 2262;  // fairy ring CIP, 10
+    private static final int VARP_LEGENDS_QUEST      = 2265;  // fairy ring CJS, 75
+    private static final int VARP_THRONE_OF_MISCELLANIA = 2236;  // Luck of the Dwarves teleport, 100
     static final List<Integer> REQUIREMENT_VARPS = List.of(
             VARP_TREE_GNOME_VILLAGE, VARP_THE_GRAND_TREE, VARP_CABIN_FEVER, VARP_REGICIDE,
             VARP_ONE_SMALL_FAVOUR, VARP_QUEST_POINTS, VARP_HEROES_QUEST, VARP_KEY_RING, VARP_PRIEST_IN_PERIL,
-            VARP_SEARCH_OF_MYREQUE, VARP_SHILO_VILLAGE);
+            VARP_SEARCH_OF_MYREQUE, VARP_SHILO_VILLAGE, VARP_FISHING_CONTEST, VARP_NATURE_SPIRIT,
+            VARP_FREMENNIK_TRIALS, VARP_LEGENDS_QUEST, VARP_THRONE_OF_MISCELLANIA);
 
     private final GameAPI api;
     private final Supplier<GameSnapshot> snapshotSource;
@@ -677,8 +688,13 @@ final class WorldWalkerCallbackBridge implements WwCallbacks {
         if (!target.equals(walkTarget)) {
             startWalkTarget(target);
         }
-        clickSink.accept(target);
-        queueWalk(target);
+        boolean isQueued = actUnlessCancelled(() -> {
+            clickSink.accept(target);
+            queueWalk(target);
+        });
+        if (!isQueued) {
+            return;
+        }
         // Walk queued first, for both abilities. Surge dashes in current
         // facing, so the engine must start the move and orient the avatar
         // along the path BEFORE surge drains off the queue next tick. Dive
@@ -717,8 +733,9 @@ final class WorldWalkerCallbackBridge implements WwCallbacks {
                         slot.family().name(), target.x(), target.y());
                 return;
             }
-            fireAbility(slot, bar.get(), target, now);
-            resumeWalkAfterAbility(target, slot.family());
+            if (fireAbility(slot, bar.get(), target, now)) {
+                resumeWalkAfterAbility(target, slot.family());
+            }
             return;
         }
     }
@@ -726,20 +743,24 @@ final class WorldWalkerCallbackBridge implements WwCallbacks {
     // Surge (and Dive) cancel the walk in progress: the avatar arrives and
     // then stands still until the executor's stall re-click, seconds later.
     // Wait a random 1-2 ticks for the ability to go off, then re-queue the
-    // same walk so movement carries on. Sleeping through sleepTicks keeps it
-    // cancellable; a run cancelled meanwhile queues nothing more, but a
-    // tile-targeted ability still gets its target mode cleaned up first.
+    // same walk so movement carries on. A run cancelled meanwhile queues
+    // nothing more, but a tile-targeted ability still gets its target mode
+    // cleaned up first. That pause runs in full even when cancelled, so the
+    // cleanup keeps its distance from the queued select and tile use, but a
+    // walk already cancelled takes the shortest one.
     private void resumeWalkAfterAbility(WwTile target, AbilityFamily family) {
-        sleepTicks(resumeWalkTicks());
+        int ticks = cancel.get() ? RESUME_WALK_MIN_TICKS : resumeWalkTicks();
         if (family.isTileTargeted()) {
+            sleepTicksInFull(ticks);
             clearLeftoverTargetMode(family);
+        } else {
+            sleepTicks(ticks);
         }
-        if (cancel.get()) {
-            return;
-        }
-        log.info("ww walkTo ({},{},p{}) re-queued after ability",
-                target.x(), target.y(), target.plane());
-        queueWalk(target);
+        actUnlessCancelled(() -> {
+            log.info("ww walkTo ({},{},p{}) re-queued after ability",
+                    target.x(), target.y(), target.plane());
+            queueWalk(target);
+        });
     }
 
     // The agent holds a re-queued walk until its own planned press, so a random
@@ -759,6 +780,26 @@ final class WorldWalkerCallbackBridge implements WwCallbacks {
         hasLoggedRefusalGiveUp = false;
         walksForTarget.clear();
         refusedWalk.set(null);
+    }
+
+    /**
+     * Runs {@code action}, unless the walk is cancelled. Everything this bridge queues goes through
+     * here: the executor looks at the flag only between some of its steps, so it can still ask for
+     * a click after the cancel. The one call that does not is {@link #clearLeftoverTargetMode}.
+     *
+     * @return true if the action ran
+     */
+    private boolean actUnlessCancelled(Runnable action) {
+        if (cancel.get()) {
+            log.info("ww walk is cancelled; click withheld");
+            return false;
+        }
+        action.run();
+        return true;
+    }
+
+    private boolean queueUnlessCancelled(GameAction action) {
+        return actUnlessCancelled(() -> api.queueAction(action));
     }
 
     private void queueWalk(WwTile target) {
@@ -810,11 +851,13 @@ final class WorldWalkerCallbackBridge implements WwCallbacks {
                                                                     : "target on another plane");
             return;
         }
-        ++refusedWalkRetries;
-        log.info("ww walkTo ({},{},p{}) refused; re-clicked shorter at ({},{})", target.x(),
-                target.y(), target.plane(), shorter.get().x(), shorter.get().y());
-        clickSink.accept(shorter.get());
-        queueWalk(shorter.get());
+        actUnlessCancelled(() -> {
+            ++refusedWalkRetries;
+            log.info("ww walkTo ({},{},p{}) refused; re-clicked shorter at ({},{})", target.x(),
+                    target.y(), target.plane(), shorter.get().x(), shorter.get().y());
+            clickSink.accept(shorter.get());
+            queueWalk(shorter.get());
+        });
     }
 
     // Once per target: the refused walk is left to the executor's stall
@@ -854,7 +897,9 @@ final class WorldWalkerCallbackBridge implements WwCallbacks {
     // active and reports whether it was. Check and cancel happen in one client
     // call, so a consumed target mode is never touched. It runs a pause of at
     // least one tick after the tile use was queued, the same settle the select
-    // gets before the tile use, so the use has been dispatched by then.
+    // gets before the tile use, so the use has been dispatched by then. It runs
+    // on a cancelled walk too: it finishes what the walk started rather than
+    // starting anything, and the executor still holds the character meanwhile.
     // Best effort: a failed call only costs the one eaten click.
     private void clearLeftoverTargetMode(AbilityFamily family) {
         long handle;
@@ -1066,23 +1111,26 @@ final class WorldWalkerCallbackBridge implements WwCallbacks {
     //    requires a melee weapon in your main hand." and nothing moves, even
     //    though the slot holds plain Dive. Select-then-use on the very same
     //    slot dives.
-    private void fireAbility(AbilitySlot slot, BarSlot bar, WwTile target, long now) {
+    // False when the walk was cancelled first, so its bar slot was never clicked.
+    private boolean fireAbility(AbilitySlot slot, BarSlot bar, WwTile target, long now) {
         int hash = Interfaces.componentHash(bar.iface(), bar.comp());
-        if (slot.family().isTileTargeted()) {
-            api.queueAction(new GameAction(ActionTypes.SELECT_COMPONENT, SELECT_COMPONENT_PARAM,
-                    NO_SUB_SLOT, hash));
-            sleepTicks(SELECT_SETTLE_TICKS);
-            if (!cancel.get()) {
-                api.queueAction(new GameAction(ActionTypes.SELECT_TILE, SELECT_TILE_PARAM,
-                        target.x(), target.y()));
-            }
-        } else {
-            api.queueAction(new GameAction(ActionTypes.COMPONENT, ABILITY_CLICK_OPTION,
-                    NO_SUB_SLOT, hash));
+        boolean isTileTargeted = slot.family().isTileTargeted();
+        GameAction click = isTileTargeted
+                ? new GameAction(ActionTypes.SELECT_COMPONENT, SELECT_COMPONENT_PARAM, NO_SUB_SLOT, hash)
+                : new GameAction(ActionTypes.COMPONENT, ABILITY_CLICK_OPTION, NO_SUB_SLOT, hash);
+        if (!queueUnlessCancelled(click)) {
+            return false;
+        }
+        if (isTileTargeted) {
+            // In full: with the select queued, the cleanup is owed its whole gap.
+            sleepTicksInFull(SELECT_SETTLE_TICKS);
+            queueUnlessCancelled(new GameAction(ActionTypes.SELECT_TILE, SELECT_TILE_PARAM,
+                    target.x(), target.y()));
         }
         slot.markFired(now);
         log.info("ww {} fired toward ({},{}) via iface={} comp={}",
                 bar.spec().name(), target.x(), target.y(), bar.iface(), bar.comp());
+        return true;
     }
 
     // The ability's bar slot, re-scanning the bars once SLOT_RESCAN_MS has
@@ -1224,9 +1272,11 @@ final class WorldWalkerCallbackBridge implements WwCallbacks {
         }
         WwTile locTile = resolved.get();
         int actionId = ActionTypes.OBJECT_OPTIONS[optionIndex + 1];
-        clickSink.accept(locTile);
-        api.queueAction(new GameAction(actionId, objectId, locTile.x(), locTile.y()));
-        return 1;
+        boolean isQueued = actUnlessCancelled(() -> {
+            clickSink.accept(locTile);
+            api.queueAction(new GameAction(actionId, objectId, locTile.x(), locTile.y()));
+        });
+        return isQueued ? 1 : 0;
     }
 
     /** The tile to click for the transition's loc, or empty (logged once) when there is none. */
@@ -1262,7 +1312,7 @@ final class WorldWalkerCallbackBridge implements WwCallbacks {
                 // (iface<<16)|comp); the executor already gated the interface.
                 log.info("ww runChainStep CLICK: action id={} p1={} p2={} p3={} (iface={})",
                         a, b, c, d, d >>> 16);
-                api.queueAction(new GameAction(a, b, c, d));
+                queueUnlessCancelled(new GameAction(a, b, c, d));
             }
             case CLICK_ITEM -> {
                 // Executor chose the variant: a=iface, b=comp, c=option, d=sub
@@ -1285,7 +1335,7 @@ final class WorldWalkerCallbackBridge implements WwCallbacks {
                 log.info("ww runChainStep CLICK_ITEM: actionId={} iface={} comp={} opt={} "
                         + "sub(slot)={} special={} item={} -> hash={}",
                         actionId, a, b, c, subComponent, e, f, hash);
-                api.queueAction(new GameAction(actionId, c, subComponent, hash));
+                queueUnlessCancelled(new GameAction(actionId, c, subComponent, hash));
             }
             case DIALOGUE_SELECT ->
                 dispatchDialogueSelect(a, b, c, d, DialogueAnswerText.decodeSelection(f, g, h, i));
@@ -1334,7 +1384,7 @@ final class WorldWalkerCallbackBridge implements WwCallbacks {
         int hash = (MODAL_CHOICE_INTERFACE << 16) | comp;
         log.info("ww runChainStep DIALOGUE_SELECT: iface={} text='{}' -> comp={} hash={}",
                 MODAL_CHOICE_INTERFACE, text, comp, hash);
-        api.queueAction(new GameAction(ActionTypes.DIALOGUE, 0, -1, hash));
+        queueUnlessCancelled(new GameAction(ActionTypes.DIALOGUE, 0, -1, hash));
     }
 
     private List<String> readModalChoiceTexts() {
@@ -1372,13 +1422,13 @@ final class WorldWalkerCallbackBridge implements WwCallbacks {
         // Advance to the target page first (best-effort, no inter-click wait —
         // single-page is the common path and needs none).
         for (int p = 0; p < targetPage; p++) {
-            api.queueAction(new GameAction(ActionTypes.DIALOGUE, 0, -1, (iface << 16) | nextComp));
+            queueUnlessCancelled(new GameAction(ActionTypes.DIALOGUE, 0, -1, (iface << 16) | nextComp));
         }
         int comp = optionOnPage < INDEXED_DIALOGUE_OPTIONS
                 ? DIALOGUE_OPTION_COMPS[optionOnPage] : 1;
         log.info("ww runChainStep DIALOGUE_SELECT: iface={} index={} -> page={} comp={} hash={}",
                 iface, index, targetPage, comp, (iface << 16) | comp);
-        api.queueAction(new GameAction(ActionTypes.DIALOGUE, 0, -1, (iface << 16) | comp));
+        queueUnlessCancelled(new GameAction(ActionTypes.DIALOGUE, 0, -1, (iface << 16) | comp));
     }
 
     // The origin of a transition with no loc (a charter ship's crewmember). An
@@ -1402,35 +1452,51 @@ final class WorldWalkerCallbackBridge implements WwCallbacks {
         }
         log.info("ww runChainStep CLICK_NPC: npc {} (index {}) at {},{} op {}",
                 npc.typeId(), npc.serverIndex(), npc.tileX(), npc.tileY(), optionIndex);
-        api.queueAction(new GameAction(
+        queueUnlessCancelled(new GameAction(
                 ActionTypes.NPC_OPTIONS[optionIndex + 1], npc.serverIndex(), 0, 0));
     }
 
     // Pick the first open option whose text contains `answer` (case-insensitive,
-    // markup-stripped: Dialog.select). No list open, or no option matching, is a
-    // no-op: the executor tries the zone's next answer on its next poll.
+    // markup-stripped). No list open, or no option matching, is a no-op: the
+    // executor tries the zone's next answer on its next poll. Not Dialog.select:
+    // it reads the list and clicks in one call, with no place between for the
+    // cancel to be looked at.
     private void answerDialogue(String answer) {
-        if (answer.isEmpty()) {
+        String needle = Dialog.normalize(answer);
+        if (needle.isEmpty()) {
             log.info("ww runChainStep DIALOGUE_ANSWER: empty answer, nothing selected");
             return;
         }
-        boolean isSelected = Dialog.select(api, answer);
-        if (isSelected) {
-            log.info("ww runChainStep DIALOGUE_ANSWER: selected option containing '{}'", answer);
-        } else {
+        Optional<DialogOption> match = Dialog.options(api).stream()
+                .filter(option -> Dialog.normalize(option.text()).contains(needle))
+                .findFirst();
+        if (match.isEmpty()) {
             log.info("ww runChainStep DIALOGUE_ANSWER: no open option contains '{}', nothing selected",
                     answer);
+        } else if (actUnlessCancelled(match.get()::select)) {
+            log.info("ww runChainStep DIALOGUE_ANSWER: selected option containing '{}'", answer);
         }
     }
 
+    /** Sleeps {@code ticks} game ticks, or until the walk is cancelled; the executor polls next. */
     @Override
     public void sleepTicks(int ticks) {
         retryRefusedWalk();
+        sleepFor(ticks, millis -> sleeper.sleepUnless(cancel::get, millis));
+    }
+
+    /** As {@link #sleepTicks}, but a cancel does not cut it short. */
+    private void sleepTicksInFull(int ticks) {
+        retryRefusedWalk();
+        sleepFor(ticks, sleeper::sleep);
+    }
+
+    private void sleepFor(int ticks, Sleeper how) {
         if (ticks <= 0) {
             return;
         }
         try {
-            sleeper.sleep(ticks * TICK_MS);
+            how.sleep(ticks * TICK_MS);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             cancel.set(true);
@@ -1621,6 +1687,36 @@ final class WorldWalkerCallbackBridge implements WwCallbacks {
     @FunctionalInterface
     interface Sleeper {
         void sleep(long millis) throws InterruptedException;
+
+        /** As {@link #sleep}, but may return early once {@code isCancelled} answers true. */
+        default void sleepUnless(BooleanSupplier isCancelled, long millis) throws InterruptedException {
+            sleep(millis);
+        }
+    }
+
+    /**
+     * {@link Thread#sleep(long)}, taken in slices when it can be cancelled. The flag is polled
+     * rather than the thread interrupted: an interrupt could land inside a request on the pipe.
+     */
+    private static final class ThreadSleeper implements Sleeper {
+
+        /** Longest a cancelled sleep carries on. */
+        private static final long CANCEL_POLL_NANOS = TimeUnit.MILLISECONDS.toNanos(50);
+
+        @Override
+        public void sleep(long millis) throws InterruptedException {
+            Thread.sleep(millis);
+        }
+
+        @Override
+        public void sleepUnless(BooleanSupplier isCancelled, long millis) throws InterruptedException {
+            long end = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(millis);
+            long left = end - System.nanoTime();
+            while (left > 0 && !isCancelled.getAsBoolean()) {
+                TimeUnit.NANOSECONDS.sleep(Math.min(left, CANCEL_POLL_NANOS));
+                left = end - System.nanoTime();
+            }
+        }
     }
 
     /**
@@ -1637,10 +1733,10 @@ final class WorldWalkerCallbackBridge implements WwCallbacks {
             Objects.requireNonNull(sleeper, "sleeper");
         }
 
-        /** A fresh default generator, the system clock and {@link Thread#sleep(long)}. */
+        /** A fresh default generator, the system clock and a real, cancellable sleep. */
         static Pacing system() {
             return new Pacing(RandomGenerator.getDefault(), System::currentTimeMillis,
-                    Thread::sleep);
+                    new ThreadSleeper());
         }
     }
 

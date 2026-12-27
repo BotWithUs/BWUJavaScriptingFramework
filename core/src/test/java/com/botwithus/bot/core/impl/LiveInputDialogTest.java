@@ -44,7 +44,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * {@code -Dbotwithus.smoke.input=true} (the {@code :core:liveInputDialogTest}
  * task). It needs the bank open, or {@code -Dbotwithus.input.openBank=a,loc,x,y}
  * to open it with that object action, and at least the amount of the item in
- * the backpack. It self-skips otherwise. Knobs: {@code botwithus.harness.pid}
+ * the backpack. It self-skips without those, and fails when no client is visible. Knobs: {@code botwithus.harness.pid}
  * (required when more than one agent is running), {@code botwithus.input.item}
  * (default 436, copper ore), {@code botwithus.input.amount} (default 3).</p>
  */
@@ -74,7 +74,7 @@ class LiveInputDialogTest {
 
     @BeforeAll
     void connect() throws InterruptedException {
-        AgentSelection.Attach agent = LiveAgent.attachOrSkip();
+        AgentSelection.Attach agent = LiveAgent.attachOrFail();
         long pid = agent.pid();
         region = SharedRegion.open(pid);
         rpc = new RpcClient(new PipeClient(agent.pipeName()));

@@ -2,6 +2,7 @@ package com.botwithus.bot.core.cache;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.event.Level;
 
 import java.io.IOException;
 import java.nio.file.Path;
@@ -37,7 +38,9 @@ public final class CacheOpening {
     }
 
     /**
-     * Opens {@code source} through {@code opener}, logging which source was taken.
+     * Opens {@code source} through {@code opener}, logging which source was taken. A
+     * refusal is only thrown: a connection resolves its cache more than once, so the
+     * caller that owns the connection's handle logs it, with {@link #logRefusal}.
      *
      * @throws NoLocalCacheException when the source is {@link CacheSource.Unavailable};
      *         the opener is not called
@@ -48,8 +51,18 @@ public final class CacheOpening {
         Objects.requireNonNull(opener, "opener");
         return switch (source) {
             case CacheSource.LocalDirectory local -> openLocal(local, opener);
-            case CacheSource.Unavailable unavailable -> throw refuse(unavailable);
+            case CacheSource.Unavailable unavailable -> throw new NoLocalCacheException(unavailable);
         };
+    }
+
+    /**
+     * Logs why a connection has no game cache; call it once for each connection. It is
+     * an error when the operator's own setting caused it, since only they can correct it.
+     */
+    public static void logRefusal(NoLocalCacheException refusal) {
+        Level level = refusal.isExplicit() ? Level.ERROR : Level.WARN;
+        log.atLevel(level).log("NXTCache: {}. Config-type lookups on this connection will fail; the "
+                + "host never reads the cache over the network.", refusal.getMessage());
     }
 
     private static <T> T openLocal(CacheSource.LocalDirectory local, LocalOpener<T> opener)
@@ -63,11 +76,5 @@ public final class CacheOpening {
                     local.directory());
         }
         return cache;
-    }
-
-    private static NoLocalCacheException refuse(CacheSource.Unavailable unavailable) {
-        log.warn("NXTCache: {}. Config-type lookups will fail; the host never reads the cache "
-                + "over the network.", unavailable.reason());
-        return new NoLocalCacheException(unavailable.reason());
     }
 }

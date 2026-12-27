@@ -17,24 +17,23 @@ import java.util.concurrent.atomic.AtomicReference;
  * error.</p>
  *
  * <p>Leases are compared by reference — {@code compareAndSet} on the holder is
- * what decides who owns the character — so a worker that outlived its
- * cancel-join window can tell it is no longer the holder and stay off its
- * successor's state.</p>
+ * what decides who owns the character. A lease is withdrawn only once its worker
+ * can no longer act: by the worker as it ends, or by a canceller that saw it
+ * ended or found it was never started.</p>
  *
  * <p>{@code worker} is a mutable cell rather than a plain component because the
  * executor thread can only be built <em>after</em> the lease exists: the
  * thread's body needs the lease to release it on the way out. A cancel arriving
- * in that gap finds no thread to join, so the two sides interlock on
- * {@code cancel} instead — the starter writes {@code worker} then reads
- * {@code cancel}, the canceller writes {@code cancel} then reads
- * {@code worker}, and one of them always sees the other. See
+ * in that gap finds no thread to join, so starting the worker and reading it to
+ * cancel both happen under this lease's monitor: a canceller sees either no
+ * worker, and none will start, or one that is running. See
  * {@code GameAPIImpl.startWalkWorker}.</p>
  *
  * @param owner   the script that holds the lease, or the host sentinel
  * @param seq     connection-wide issue order, used to keep a late worker from
  *                stamping a stale outcome over a newer walk's
  * @param cancel  polled by the executor's callback bridge; set to stop the walk
- * @param worker  the executor thread, once built
+ * @param worker  the executor thread, once started
  * @param targetX goal world tile X, reported back through {@code getWalkStatus}
  * @param targetY goal world tile Y, reported back through {@code getWalkStatus}
  */

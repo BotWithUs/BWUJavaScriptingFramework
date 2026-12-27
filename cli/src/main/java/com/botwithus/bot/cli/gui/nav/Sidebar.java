@@ -177,6 +177,18 @@ public final class Sidebar {
 
     // ── Item ───────────────────────────────────────────────────────────────
 
+    /**
+     * How highlighted an item is, 0..1. The hover fade waits while the item is
+     * selected and carries on from there once the selection moves away.
+     */
+    private float highlight(String key, boolean isSelected, boolean isHovered) {
+        if (isSelected) {
+            ui.motion().hold(key);
+            return 1f;
+        }
+        return ui.motion().step(key, isHovered ? 1f : 0f, HOVER_SPEED);
+    }
+
     /** One item at the cursor; returns true when it was clicked. */
     private boolean item(Page page, boolean isSelected, float width, boolean isBoxed) {
         Optional<SecondLine> second = page.secondLine();
@@ -185,7 +197,7 @@ public final class Sidebar {
         float h = itemHeight(second.isPresent());
         boolean clicked = ImGui.invisibleButton("##nav-" + page.id().name(), width, h);
         boolean hovered = ImGui.isItemHovered();
-        float t = isSelected ? 1f : ui.motion().step("nav:" + page.id().name(), hovered ? 1f : 0f, HOVER_SPEED);
+        float t = highlight("nav:" + page.id().name(), isSelected, hovered);
         ImDrawList draw = ImGui.getWindowDrawList();
         ImGuiTheme.Metrics m = ui.m();
         draw.addRectFilled(x, y, x + width, y + h, Controls.scaleAlpha(ImGuiTheme.COL_ELEVATED, t), m.radius());

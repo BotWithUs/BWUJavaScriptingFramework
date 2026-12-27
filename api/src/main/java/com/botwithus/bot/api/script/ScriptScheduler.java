@@ -90,7 +90,8 @@ public interface ScriptScheduler {
     String runEvery(String scriptName, Duration interval, Duration maxDuration);
 
     /**
-     * Cancels a scheduled or repeating script.
+     * Cancels a scheduled or repeating script. A run that is already going is left alone,
+     * and is no longer stopped after the schedule's {@code maxDuration}.
      *
      * @param scheduleId the ID returned by a {@code run*} method
      * @return {@code true} if the schedule was found and cancelled

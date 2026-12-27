@@ -7,6 +7,10 @@ import java.lang.foreign.MemorySegment;
 import java.lang.foreign.SymbolLookup;
 import java.lang.foreign.ValueLayout;
 import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -26,6 +30,14 @@ final class User32 {
 
     /** {@code GW_OWNER} for {@code GetWindow}: the window's owner. */
     static final int GW_OWNER = 4;
+    /** {@code GW_HWNDPREV} for {@code GetWindow}: the window directly above. */
+    private static final int GW_HWNDPREV = 3;
+    private static final int SWP_NOSIZE = 0x0001;
+    private static final int SWP_NOMOVE = 0x0002;
+    private static final int SWP_NOACTIVATE = 0x0010;
+    private static final int SWP_NOOWNERZORDER = 0x0200;
+    /** Changes only the window's own place in the stack: not its size, position, activation or owner. */
+    private static final int SWP_ORDER_ONLY = SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
     /** {@code GWLP_HWNDPARENT}: for a top-level window, its owner. */
     static final int GWLP_HWNDPARENT = -8;
     /** A {@code RECT} is four ints: left, top, right, bottom. */
@@ -34,14 +46,22 @@ final class User32 {
     private static final int RECT_BOTTOM = 3;
     /** A {@code POINT} is two ints: x, y. */
     private static final int POINT_FIELDS = 2;
+    /** A {@code WINDOWPLACEMENT} is eleven ints, the last four a {@code RECT}: where the window is when restored. */
+    private static final int PLACEMENT_FIELDS = 11;
+    private static final int PLACEMENT_RESTORED_RECT = 7;
+    /** What an {@code EnumWindows} callback returns to be given the next window. */
+    private static final int CONTINUE = 1;
 
     private static final Linker LINKER = Linker.nativeLinker();
     private static final SymbolLookup USER32 = SymbolLookup.libraryLookup("user32", Arena.global());
 
-    /** {@code HWND FindWindowExW(HWND parent, HWND childAfter, LPCWSTR cls, LPCWSTR title);} */
-    private static final MethodHandle FIND_WINDOW_EX = handle("FindWindowExW", FunctionDescriptor.of(
-            ValueLayout.JAVA_LONG, ValueLayout.JAVA_LONG, ValueLayout.JAVA_LONG, ValueLayout.JAVA_LONG,
-            ValueLayout.JAVA_LONG));
+    /** {@code BOOL EnumWindows(WNDENUMPROC callback, LPARAM parameter);} */
+    private static final MethodHandle ENUM_WINDOWS = handle("EnumWindows",
+            FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
+    /** {@code BOOL WNDENUMPROC(HWND, LPARAM parameter);} */
+    private static final FunctionDescriptor ENUM_CALLBACK =
+            FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_LONG, ValueLayout.JAVA_LONG);
+    private static final MethodHandle COLLECT = collectHandle();
 
     /** {@code DWORD GetWindowThreadProcessId(HWND, LPDWORD processId);} */
     private static final MethodHandle GET_WINDOW_THREAD_PROCESS_ID = handle("GetWindowThreadProcessId",
@@ -67,6 +87,10 @@ final class User32 {
     private static final MethodHandle GET_CLIENT_RECT = handle("GetClientRect",
             FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS));
 
+    /** {@code BOOL GetWindowPlacement(HWND, WINDOWPLACEMENT *);} */
+    private static final MethodHandle GET_WINDOW_PLACEMENT = handle("GetWindowPlacement",
+            FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS));
+
     /** {@code BOOL ClientToScreen(HWND, LPPOINT);} */
     private static final MethodHandle CLIENT_TO_SCREEN = handle("ClientToScreen",
             FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS));
@@ -84,6 +108,21 @@ final class User32 {
     private static final MethodHandle GET_WINDOW_LONG_PTR = handle("GetWindowLongPtrW",
             FunctionDescriptor.of(ValueLayout.JAVA_LONG, ValueLayout.JAVA_LONG, ValueLayout.JAVA_INT));
 
+    /** {@code BOOL SetWindowPos(HWND, HWND insertAfter, int x, int y, int cx, int cy, UINT flags);} */
+    private static final MethodHandle SET_WINDOW_POS = handle("SetWindowPos",
+            FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_LONG, ValueLayout.JAVA_LONG,
+                    ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT,
+                    ValueLayout.JAVA_INT));
+
+    /** {@code BOOL IsHungAppWindow(HWND);} */
+    private static final MethodHandle IS_HUNG_APP_WINDOW = handle("IsHungAppWindow",
+            FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_LONG));
+
+    /** {@code BOOL AttachThreadInput(DWORD thread, DWORD toThread, BOOL attach);} */
+    private static final MethodHandle ATTACH_THREAD_INPUT = handle("AttachThreadInput",
+            FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT,
+                    ValueLayout.JAVA_INT));
+
     private User32() {
     }
 
@@ -91,12 +130,36 @@ final class User32 {
         return LINKER.downcallHandle(USER32.find(name).orElseThrow(), descriptor);
     }
 
-    /** The next top-level window after {@code after} (0 for the first), or 0 past the last. */
-    static long nextTopLevelWindow(long after) {
+    private static MethodHandle collectHandle() {
         try {
-            return (long) FIND_WINDOW_EX.invokeExact(0L, after, 0L, 0L);
+            return MethodHandles.lookup().findStatic(User32.class, "collect",
+                    MethodType.methodType(int.class, List.class, long.class, long.class));
+        } catch (NoSuchMethodException | IllegalAccessException e) {
+            throw new IllegalStateException("the EnumWindows callback is missing", e);
+        }
+    }
+
+    /** The {@code EnumWindows} callback, once bound to the list it fills. */
+    private static int collect(List<Long> windows, long window, long parameter) {
+        windows.add(window);
+        return CONTINUE;
+    }
+
+    /**
+     * The top-level windows of desktop programs, topmost first, as they were at
+     * one moment. Some of the shell's own are not among them. Windows
+     * takes the list before handing any of it out, so a window that is raised
+     * meanwhile is still in it. Stepping from each window to the next instead
+     * would miss one raised past the step.
+     */
+    static List<Long> topLevelWindows() {
+        List<Long> windows = new ArrayList<>();
+        try (Arena scratch = Arena.ofConfined()) {
+            MemorySegment callback = LINKER.upcallStub(COLLECT.bindTo(windows), ENUM_CALLBACK, scratch);
+            int ignored = (int) ENUM_WINDOWS.invokeExact(callback, 0L);
+            return windows;
         } catch (Throwable t) {
-            throw new IllegalStateException("FindWindowExW invocation failed", t);
+            throw new IllegalStateException("EnumWindows invocation failed", t);
         }
     }
 
@@ -106,6 +169,15 @@ final class User32 {
             MemorySegment pid = scratch.allocate(ValueLayout.JAVA_INT);
             int thread = (int) GET_WINDOW_THREAD_PROCESS_ID.invokeExact(window, pid);
             return thread == 0 ? 0L : Integer.toUnsignedLong(pid.get(ValueLayout.JAVA_INT, 0));
+        } catch (Throwable t) {
+            throw new IllegalStateException("GetWindowThreadProcessId invocation failed", t);
+        }
+    }
+
+    /** The id of the thread that created {@code window}, or 0 for no such window. */
+    static int threadIdOf(long window) {
+        try {
+            return (int) GET_WINDOW_THREAD_PROCESS_ID.invokeExact(window, MemorySegment.NULL);
         } catch (Throwable t) {
             throw new IllegalStateException("GetWindowThreadProcessId invocation failed", t);
         }
@@ -137,8 +209,29 @@ final class User32 {
 
     /** {@code window}'s owner, or 0 when it has none. */
     static long ownerOf(long window) {
+        return related(window, GW_OWNER);
+    }
+
+    /** The top-level window directly above {@code window}, or 0 for the topmost one. */
+    static long windowAbove(long window) {
+        return related(window, GW_HWNDPREV);
+    }
+
+    /**
+     * Puts {@code window} directly below {@code above}, or on top for 0, without
+     * moving, activating or resizing it, or moving its owner in the stack.
+     */
+    static void placeBelow(long window, long above) {
         try {
-            return (long) GET_WINDOW.invokeExact(window, GW_OWNER);
+            int ignored = (int) SET_WINDOW_POS.invokeExact(window, above, 0, 0, 0, 0, SWP_ORDER_ONLY);
+        } catch (Throwable t) {
+            throw new IllegalStateException("SetWindowPos invocation failed", t);
+        }
+    }
+
+    private static long related(long window, int relation) {
+        try {
+            return (long) GET_WINDOW.invokeExact(window, relation);
         } catch (Throwable t) {
             throw new IllegalStateException("GetWindow invocation failed", t);
         }
@@ -164,6 +257,24 @@ final class User32 {
         }
     }
 
+    /** The area in pixels {@code window} covers when neither minimised nor maximised, or 0 when Windows cannot say. */
+    static long restoredArea(long window) {
+        try (Arena scratch = Arena.ofConfined()) {
+            MemorySegment placement = scratch.allocate(ValueLayout.JAVA_INT, PLACEMENT_FIELDS);
+            // The structure starts with its own size in bytes.
+            placement.setAtIndex(ValueLayout.JAVA_INT, 0, Math.toIntExact(placement.byteSize()));
+            if ((int) GET_WINDOW_PLACEMENT.invokeExact(window, placement) == 0) {
+                return 0L;
+            }
+            MemorySegment rect = placement.asSlice(ValueLayout.JAVA_INT.scale(0L, PLACEMENT_RESTORED_RECT));
+            long width = rect.getAtIndex(ValueLayout.JAVA_INT, RECT_RIGHT) - rect.getAtIndex(ValueLayout.JAVA_INT, 0);
+            long height = rect.getAtIndex(ValueLayout.JAVA_INT, RECT_BOTTOM) - rect.getAtIndex(ValueLayout.JAVA_INT, 1);
+            return width * height;
+        } catch (Throwable t) {
+            throw new IllegalStateException("GetWindowPlacement invocation failed", t);
+        }
+    }
+
     static long foregroundWindow() {
         try {
             return (long) GET_FOREGROUND_WINDOW.invokeExact();
@@ -178,6 +289,24 @@ final class User32 {
             return (long) SET_WINDOW_LONG_PTR.invokeExact(window, index, value);
         } catch (Throwable t) {
             throw new IllegalStateException("SetWindowLongPtrW invocation failed", t);
+        }
+    }
+
+    /** Whether Windows takes {@code window}'s thread to have stopped handling messages, for about 5 seconds. */
+    static boolean isHungAppWindow(long window) {
+        try {
+            return (int) IS_HUNG_APP_WINDOW.invokeExact(window) != 0;
+        } catch (Throwable t) {
+            throw new IllegalStateException("IsHungAppWindow invocation failed", t);
+        }
+    }
+
+    /** Gives two threads that share one input queue a queue each again. Returns whether they shared one. */
+    static boolean detachThreadInput(int thread, int otherThread) {
+        try {
+            return (int) ATTACH_THREAD_INPUT.invokeExact(thread, otherThread, 0) != 0;
+        } catch (Throwable t) {
+            throw new IllegalStateException("AttachThreadInput invocation failed", t);
         }
     }
 

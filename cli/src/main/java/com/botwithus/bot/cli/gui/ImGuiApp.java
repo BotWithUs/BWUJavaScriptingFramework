@@ -621,7 +621,8 @@ public class ImGuiApp extends Application {
                 LocalScriptLoader.scriptsDir(), LiveSettingsModel.exportFolderIn(home), home, Path.of(""));
         LiveSettingsModel.Host host = new LiveSettingsModel.Host(settings,
                 Optional.ofNullable(ctx.getProfileStore()), ctx::getConnections, ctx::getIntegrations,
-                MicrophoneDecisions.of(ctx.getVoiceConsent()), this::isAutoConnectForcedOff);
+                MicrophoneDecisions.of(ctx.getVoiceConsent()), this::isAutoConnectForcedOff,
+                ctx.getAutoStartManager()::stopWaiting);
         return new SettingsPage(ui, new LiveSettingsModel(host, places, LiveSettingsModel::openOnDesktop,
                 task -> Thread.ofVirtual().name("settings-io").start(task), Clock.systemDefaultZone(),
                 fontRebuild::monitorPercent));

@@ -31,6 +31,7 @@ import java.util.Map;
 import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -86,7 +87,7 @@ class LiveLongWalkLegsTest {
 
     @BeforeAll
     void connect() {
-        AgentSelection.Attach agent = LiveAgent.attachOrSkip();
+        AgentSelection.Attach agent = LiveAgent.attachOrFail();
         long pid = agent.pid();
         region = SharedRegion.open(pid);
         rpc = new RpcClient(new PipeClient(agent.pipeName()));
@@ -145,9 +146,8 @@ class LiveLongWalkLegsTest {
     private long refusedAnchorTimeouts() {
         Map<String, Object> stats = rpc.callSync("click_stats", Map.of());
         Object value = stats.get(REFUSED_ANCHOR_TIMEOUT);
-        Assumptions.assumeTrue(value != null,
-                "SKIPPED, not passed: this agent's click_stats has no " + REFUSED_ANCHOR_TIMEOUT
-                        + " (not an nxt-library #70 build)");
+        assertNotNull(value, "this agent's click_stats has no " + REFUSED_ANCHOR_TIMEOUT
+                + " (not an nxt-library #70 build), so refused walks cannot be counted");
         return Long.parseLong(String.valueOf(value));
     }
 

@@ -15,9 +15,9 @@ plugins {
 dependencies {
     api(project(":api"))
     // gson (tree API only — no reflective binding) parses the recipe.json blob
-    // baked into the Atlas; sqlite-jdbc reads resolved.sqlite. Both ship an
-    // Automatic-Module-Name (com.google.gson / org.xerial.sqlitejdbc), so no
-    // gradlex module-info transform is needed.
+    // baked into the Atlas; sqlite-jdbc reads resolved.sqlite. Both ship a real
+    // module-info (com.google.gson / org.xerial.sqlitejdbc), so no gradlex
+    // module-info transform is needed and jlink can link them.
     implementation(libs.gson)
     implementation(libs.sqlite.jdbc)
 

@@ -6,11 +6,14 @@ import com.botwithus.bot.api.event.ReconnectStateChangedEvent;
 import com.botwithus.bot.api.runtime.ReconnectState;
 import com.botwithus.bot.core.pipe.PipeException;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.OptionalInt;
+import java.util.Queue;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -22,7 +25,16 @@ import java.util.function.Predicate;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+/**
+ * The time limit turns a lost stop into a failure: a test that runs a recovery on
+ * its own thread would otherwise sit out a {@link #LONG_BACKOFF_MS} back-off, over
+ * and over. A separate thread, so the limit holds even if the interrupt is ignored.
+ */
+@Timeout(value = ReconnectControllerTest.TEST_LIMIT_SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 class ReconnectControllerTest {
+
+    /** Far above what any test needs, so only a hang reaches it. */
+    static final long TEST_LIMIT_SECONDS = 60L;
 
     /**
      * Reconnector that throws {@code failures} times then succeeds. Returns
@@ -613,6 +625,260 @@ class ReconnectControllerTest {
             assertTrue(latch.await(PROMPT_MS, TimeUnit.MILLISECONDS), "never released");
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+        }
+    }
+
+    // ── The first attempt after a retry, a stop or a drop ─────────────────
+
+    /**
+     * Records every state and runs scripted reactions from inside the listener,
+     * on the recovery thread itself. That forces the order of a stop or a retry
+     * against the recovery's own steps instead of racing for it.
+     */
+    private static final class ScriptedListener implements Consumer<ReconnectState> {
+        private final StateLog states = new StateLog();
+        private final Queue<Runnable> onReconnecting = new ConcurrentLinkedQueue<>();
+        private final Queue<Runnable> onGivingUp = new ConcurrentLinkedQueue<>();
+        private volatile Thread recoveryThread;
+
+        @Override
+        public void accept(ReconnectState state) {
+            recoveryThread = Thread.currentThread();
+            states.accept(state);
+            Runnable reaction = switch (state) {
+                case ReconnectState.Reconnecting r -> onReconnecting.poll();
+                case ReconnectState.GivingUp g -> onGivingUp.poll();
+                default -> null;
+            };
+            if (reaction != null) {
+                reaction.run();
+            }
+        }
+
+        /** Waits until {@code count} attempts were announced and the last one is waiting out its back-off. */
+        void awaitBackingOff(int count) {
+            states.await(ReconnectControllerTest::isReconnecting, count);
+            long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(PROMPT_MS);
+            while (recoveryThread.getState() != Thread.State.TIMED_WAITING) {
+                assertTrue(System.nanoTime() < deadline, "never waited out a back-off");
+                pause();
+            }
+            assertEquals(count, states.count(ReconnectControllerTest::isReconnecting),
+                    "an attempt that should have waited did not");
+        }
+    }
+
+    private static ReconnectController longBackoffController(ReconnectController.Reconnector reconnector,
+                                                             ScriptedListener listener) {
+        return new ReconnectController(handler -> { }, reconnector, alwaysFound(), "test",
+                longBackoffPolicy(), listener, ev -> { });
+    }
+
+    /** Runs a recovery on its own thread, for a case where it may sit in a back-off. */
+    private static void dropInBackground(ReconnectController controller) {
+        Thread.ofVirtual().start(() -> controller.onDisconnectSync(new RuntimeException("drop")));
+    }
+
+    @Test
+    void retryNow_whileAStopIsBeingPublished_attemptsAtOnce() {
+        CountingReconnector r = new CountingReconnector(0);
+        ScriptedListener listener = new ScriptedListener();
+        AtomicReference<ReconnectController.RetryOutcome> outcome = new AtomicReference<>();
+        try (ReconnectController controller = longBackoffController(r, listener)) {
+            listener.onReconnecting.add(controller::stopRetrying);
+            listener.onGivingUp.add(() -> outcome.set(controller.retryNow()));
+
+            dropInBackground(controller);
+
+            listener.states.await(ReconnectControllerTest::isGivingUp);
+            listener.states.await(ReconnectControllerTest::isConnected);
+            assertEquals(ReconnectController.RetryOutcome.WOKEN, outcome.get());
+            assertEquals(1, r.calls.get());
+        }
+    }
+
+    @Test
+    void retryNow_afterAStoppedRecoveryEnded_attemptsAtOnce() {
+        CountingReconnector r = new CountingReconnector(0);
+        ScriptedListener listener = new ScriptedListener();
+        try (ReconnectController controller = longBackoffController(r, listener)) {
+            listener.onReconnecting.add(controller::stopRetrying);
+            // Returning proves the recovery ended; seeing GivingUp would not.
+            controller.onDisconnectSync(new RuntimeException("drop"));
+            assertTrue(isGivingUp(controller.currentState()));
+
+            assertEquals(ReconnectController.RetryOutcome.RESTARTED, controller.retryNow());
+
+            listener.states.await(ReconnectControllerTest::isConnected);
+            assertEquals(1, r.calls.get());
+        }
+    }
+
+    @Test
+    void retryNow_duringTheLastAllowedAttempt_attemptsAtOnceWhenItFails() {
+        AtomicReference<Runnable> duringFirstAttempt = new AtomicReference<>();
+        AtomicInteger calls = new AtomicInteger();
+        ReconnectController.Reconnector failsOnce = pipeName -> {
+            if (calls.incrementAndGet() == 1) {
+                duringFirstAttempt.get().run();
+                throw new PipeException("the last allowed attempt failed");
+            }
+        };
+        ReconnectPolicy oneAttempt = new ReconnectPolicy(1, LONG_BACKOFF_MS, 1.0, LONG_BACKOFF_MS);
+        ScriptedListener listener = new ScriptedListener();
+        AtomicReference<ReconnectController.RetryOutcome> outcome = new AtomicReference<>();
+        try (ReconnectController controller = new ReconnectController(handler -> { }, failsOnce,
+                alwaysFound(), "test", oneAttempt, listener, ev -> { })) {
+            duringFirstAttempt.set(() -> outcome.set(controller.retryNow()));
+            // Skips the first recovery's own back-off, to reach its only attempt.
+            listener.onReconnecting.add(controller::retryNow);
+
+            dropInBackground(controller);
+
+            listener.states.await(ReconnectControllerTest::isGivingUp);
+            listener.states.await(ReconnectControllerTest::isConnected);
+            assertEquals(ReconnectController.RetryOutcome.WOKEN, outcome.get());
+            assertEquals(2, calls.get(), "the failed attempt, then one in the next recovery");
+        }
+    }
+
+    @Test
+    void retryNow_whileAStopIsBeingPublished_skipsOnlyTheFirstBackOff() {
+        AlwaysFailingReconnector r = new AlwaysFailingReconnector();
+        ScriptedListener listener = new ScriptedListener();
+        try (ReconnectController controller = longBackoffController(r, listener)) {
+            listener.onReconnecting.add(controller::stopRetrying);
+            listener.onGivingUp.add(controller::retryNow);
+
+            dropInBackground(controller);
+
+            listener.awaitBackingOff(3);
+            assertEquals(1, r.calls.get(), "the second attempt after the retry waits its back-off");
+            assertEquals(2, attemptOf(listener.states.last()));
+        }
+    }
+
+    @Test
+    void retryNow_afterAStoppedRecoveryEnded_skipsOnlyTheFirstBackOff() {
+        AlwaysFailingReconnector r = new AlwaysFailingReconnector();
+        ScriptedListener listener = new ScriptedListener();
+        try (ReconnectController controller = longBackoffController(r, listener)) {
+            listener.onReconnecting.add(controller::stopRetrying);
+            controller.onDisconnectSync(new RuntimeException("drop"));
+
+            controller.retryNow();
+
+            listener.awaitBackingOff(3);
+            assertEquals(1, r.calls.get(), "the second attempt after the retry waits its back-off");
+            assertEquals(2, attemptOf(listener.states.last()));
+        }
+    }
+
+    @Test
+    void stopRetrying_afterARetryDuringAStop_stopsWithNoAttempt() {
+        CountingReconnector r = new CountingReconnector(0);
+        ScriptedListener listener = new ScriptedListener();
+        try (ReconnectController controller = longBackoffController(r, listener)) {
+            listener.onReconnecting.add(controller::stopRetrying);
+            listener.onGivingUp.add(controller::retryNow);
+            listener.onReconnecting.add(controller::stopRetrying);
+
+            controller.onDisconnectSync(new RuntimeException("drop"));
+
+            assertEquals(2, listener.states.count(ReconnectControllerTest::isGivingUp));
+            assertTrue(ReconnectController.wasStoppedOnRequest(givingUp(controller.currentState())));
+            assertEquals(0, r.calls.get());
+        }
+    }
+
+    @Test
+    void stopRetrying_afterAStoppedRecoveryWasRestarted_stopsWithNoAttempt() {
+        CountingReconnector r = new CountingReconnector(0);
+        ScriptedListener listener = new ScriptedListener();
+        try (ReconnectController controller = longBackoffController(r, listener)) {
+            listener.onReconnecting.add(controller::stopRetrying);
+            controller.onDisconnectSync(new RuntimeException("drop"));
+            listener.onReconnecting.add(controller::stopRetrying);
+
+            assertEquals(ReconnectController.RetryOutcome.RESTARTED, controller.retryNow());
+
+            listener.states.await(ReconnectControllerTest::isGivingUp, 2);
+            assertTrue(ReconnectController.wasStoppedOnRequest(givingUp(controller.currentState())));
+            assertEquals(0, r.calls.get());
+        }
+    }
+
+    @Test
+    void close_afterARetryDuringAStop_endsSilentlyWithNoAttempt() {
+        CountingReconnector r = new CountingReconnector(0);
+        ScriptedListener listener = new ScriptedListener();
+        try (ReconnectController controller = longBackoffController(r, listener)) {
+            listener.onReconnecting.add(controller::stopRetrying);
+            listener.onGivingUp.add(controller::retryNow);
+            listener.onReconnecting.add(controller::close);
+
+            controller.onDisconnectSync(new RuntimeException("drop"));
+
+            assertTrue(isReconnecting(listener.states.last()), "saw " + listener.states.states);
+            assertEquals(2, listener.states.count(ReconnectControllerTest::isReconnecting));
+            assertEquals(0, r.calls.get());
+        }
+    }
+
+    @Test
+    void retryNow_whileTheClientIsReportedGone_doesNotRetry() {
+        AtomicInteger resolves = new AtomicInteger();
+        ReconnectController.PipeResolver exited = attempt -> {
+            resolves.incrementAndGet();
+            return new PipeResolution.Gone(PipeResolution.Gone.Reason.PROCESS_EXITED, "process exited");
+        };
+        ScriptedListener listener = new ScriptedListener();
+        try (ReconnectController controller = new ReconnectController(handler -> { }, pipeName -> { },
+                exited, "test", zeroDelayPolicy(5), listener, ev -> { })) {
+            listener.onGivingUp.add(controller::retryNow);
+
+            controller.onDisconnectSync(new RuntimeException("drop"));
+
+            assertTrue(controller.isClientGone());
+            assertEquals(1, resolves.get());
+            assertEquals(1, listener.states.count(ReconnectControllerTest::isGivingUp));
+        }
+    }
+
+    @Test
+    void aDrop_waitsItsFirstBackOff() {
+        CountingReconnector r = new CountingReconnector(0);
+        ScriptedListener listener = new ScriptedListener();
+        try (ReconnectController controller = longBackoffController(r, listener)) {
+            dropInBackground(controller);
+
+            listener.awaitBackingOff(1);
+            assertEquals(0, r.calls.get());
+        }
+    }
+
+    /** The retry asked for during the attempt is spent on that attempt, not on the drop that follows it. */
+    @Test
+    void aDropRightAfterASuccessfulReconnect_waitsItsFirstBackOff() {
+        AtomicReference<Runnable> duringAttempt = new AtomicReference<>();
+        AtomicInteger calls = new AtomicInteger();
+        ReconnectController.Reconnector dropsAgain = pipeName -> {
+            calls.incrementAndGet();
+            duringAttempt.get().run();
+        };
+        ScriptedListener listener = new ScriptedListener();
+        try (ReconnectController controller = longBackoffController(dropsAgain, listener)) {
+            duringAttempt.set(() -> {
+                controller.retryNow();
+                controller.onDisconnectSync(new PipeException("dropped again"));
+            });
+            listener.onReconnecting.add(controller::retryNow);
+
+            dropInBackground(controller);
+
+            listener.awaitBackingOff(2);
+            assertEquals(1, calls.get());
+            assertEquals(2, listener.states.count(ReconnectControllerTest::isDisconnected));
         }
     }
 }

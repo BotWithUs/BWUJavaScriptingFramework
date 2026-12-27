@@ -8,7 +8,6 @@ import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 
 import static org.junit.jupiter.api.Assertions.fail;
-import static org.junit.jupiter.api.Assumptions.abort;
 
 /**
  * The one place a live test chooses which injected agent to attach to.
@@ -22,13 +21,13 @@ import static org.junit.jupiter.api.Assumptions.abort;
  *
  * <ul>
  *   <li>{@link AgentSelection.Attach}: the test proceeds against that agent.</li>
- *   <li>{@link AgentSelection.Refused}: the test <em>fails</em>, from either entry
- *       point. A refusal must never become a skip, or a misconfigured harness
- *       run would report green without having tested its client.</li>
- *   <li>{@link AgentSelection.NoAgent}: {@link #attachOrSkip()} skips and
- *       {@link #attachOrFail()} fails, so each test keeps the verdict it gave
- *       before this class existed.</li>
+ *   <li>{@link AgentSelection.Refused} and {@link AgentSelection.NoAgent}: the
+ *       test <em>fails</em>, with the rule's own reason.</li>
  * </ul>
+ *
+ * <p>There is no skipping form. Every live test is behind an opt-in property, so
+ * one that reaches this class was asked for, and a skip would report green
+ * without having tested a client.</p>
  */
 public final class LiveAgent {
 
@@ -47,25 +46,12 @@ public final class LiveAgent {
     }
 
     /**
-     * Chooses the agent, skipping the test when no agent is visible and none
-     * was named, and failing it when attaching would be a guess.
-     */
-    public static AgentSelection.Attach attachOrSkip() {
-        return attachOrSkip(System::getProperty, AgentPin::visiblePipes);
-    }
-
-    /**
      * {@link #attachOrFail()} over an injected property lookup and pipe listing,
      * so its verdict is tested without depending on what runs on the machine or
      * which pin the test task passed.
      */
     static AgentSelection.Attach attachOrFail(UnaryOperator<String> properties, Supplier<List<String>> pipeScan) {
         return orFail(AgentPin.fromEnvironment(properties, pipeScan));
-    }
-
-    /** {@link #attachOrSkip()} over an injected property lookup and pipe listing. */
-    static AgentSelection.Attach attachOrSkip(UnaryOperator<String> properties, Supplier<List<String>> pipeScan) {
-        return orSkip(AgentPin.fromEnvironment(properties, pipeScan));
     }
 
     /** {@link AgentPin#fromEnvironment()}, named here so live tests need only this class. */
@@ -78,15 +64,6 @@ public final class LiveAgent {
         return switch (selection) {
             case AgentSelection.Attach attach -> attach;
             case AgentSelection.NoAgent none -> fail(none.reason());
-            case AgentSelection.Refused refused -> fail(refused.reason());
-        };
-    }
-
-    /** The attach; a skip when there is no agent; a failure when attaching would be a guess. */
-    static AgentSelection.Attach orSkip(AgentSelection selection) {
-        return switch (selection) {
-            case AgentSelection.Attach attach -> attach;
-            case AgentSelection.NoAgent none -> abort("SKIPPED, not passed: " + none.reason());
             case AgentSelection.Refused refused -> fail(refused.reason());
         };
     }

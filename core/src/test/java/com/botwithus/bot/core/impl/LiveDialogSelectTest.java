@@ -42,7 +42,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * selects an option by accident.</p>
  *
  * <p>Requires the multi-choice dialog ({@code DIALOG_OPTIONS}, 1188) open with
- * options; the class self-skips when no pipe is visible or no dialog is open.
+ * options; the class fails when no client is visible and self-skips when no
+ * dialog is open.
  * Which option is clicked comes from {@code -Dbotwithus.dialog.option="<text>"}
  * (case-insensitive substring of the label); unset, it selects the first listed
  * option by resolving that option's own label and querying by it.</p>
@@ -73,7 +74,7 @@ class LiveDialogSelectTest {
 
     @BeforeAll
     void connect() {
-        AgentSelection.Attach agent = LiveAgent.attachOrSkip();
+        AgentSelection.Attach agent = LiveAgent.attachOrFail();
         PipeClient pipe = new PipeClient(agent.pipeName());
         rpc = new RpcClient(pipe);
         api = new GameAPIImpl(rpc);

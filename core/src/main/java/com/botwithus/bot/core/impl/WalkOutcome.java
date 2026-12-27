@@ -11,7 +11,7 @@ package com.botwithus.bot.core.impl;
  *
  * <p>The sequence number is the issue order of the request this records. Two
  * records for the same owner can be written out of order — a worker that
- * outlived its cancel-join window reports after the walk that replaced it — so
+ * outlived its cancel-join window reports after a request refused meanwhile — so
  * the higher sequence wins rather than the later write, and where the sequences
  * are equal the first write wins. See {@code GameAPIImpl.recordOutcome}.</p>
  *

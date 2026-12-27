@@ -1,5 +1,7 @@
 package com.botwithus.bot.cli.gui.usermode;
 
+import com.botwithus.bot.core.runtime.LoopHistory;
+
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -14,8 +16,8 @@ import java.util.List;
  */
 public final class PulseLane {
 
-    /** Bars in a lane. Matches the host-side loop history's capacity. */
-    public static final int SLOTS = 24;
+    /** Bars in a lane: one for every loop the host keeps. */
+    public static final int SLOTS = LoopHistory.DEFAULT_CAPACITY;
 
     /** A loop slower than this multiple of the average is drawn amber. */
     public static final double SPIKE_FACTOR = 2.0;

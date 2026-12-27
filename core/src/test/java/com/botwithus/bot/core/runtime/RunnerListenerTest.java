@@ -9,6 +9,7 @@ import com.botwithus.bot.api.runtime.Phase;
 import com.botwithus.bot.api.script.ManagementContext;
 import com.botwithus.bot.api.script.ManagementScript;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import java.util.concurrent.BlockingQueue;
@@ -31,7 +32,6 @@ import static org.mockito.Mockito.when;
 class RunnerListenerTest {
 
     private static final String PIPE = "BotWithUs_4242";
-    private static final long WAIT_S = 5;
     /** How far past a watchdog threshold a synthetic sweep lands. */
     private static final long PAST_THRESHOLD_MS = 500L;
 
@@ -103,11 +103,17 @@ class RunnerListenerTest {
         }
 
         String next() throws InterruptedException {
-            return calls.poll(WAIT_S, TimeUnit.SECONDS);
+            return calls.poll(ScriptWaits.LIMIT_MS, TimeUnit.MILLISECONDS);
         }
     }
 
     private final Spinner spinner = new Spinner();
+
+    @BeforeAll
+    static void loadRunners() {
+        ScriptWaits.loadScriptRunner();
+        ScriptWaits.loadManagementRunner();
+    }
 
     @AfterEach
     void releaseSpinner() {
@@ -145,7 +151,7 @@ class RunnerListenerTest {
         ScriptRuntime runtime = runtime();
         runtime.setRunnerListener(listener);
         runtime.startScript(spinner);
-        assertTrue(spinner.inLoop.await(WAIT_S, TimeUnit.SECONDS), "script never looped");
+        assertTrue(spinner.inLoop.await(ScriptWaits.LIMIT_MS, TimeUnit.MILLISECONDS), "script never looped");
         assertEquals("started " + PIPE + " Spinner", listener.next());
 
         ScriptRunner runner = runtime.findRunner("Spinner");
@@ -169,7 +175,7 @@ class RunnerListenerTest {
 
         runtime.startScript(script);
 
-        assertTrue(script.looped.await(WAIT_S, TimeUnit.SECONDS),
+        assertTrue(script.looped.await(ScriptWaits.LIMIT_MS, TimeUnit.MILLISECONDS),
                 "a listener that throws must not keep the script out of its loop");
     }
 
@@ -182,9 +188,10 @@ class RunnerListenerTest {
         runtime.startScript(new BrokenManager());
 
         assertEquals("crashed BrokenManager", listener.next());
-        LastCrash crash = listener.crashes.poll(WAIT_S, TimeUnit.SECONDS);
+        LastCrash crash = listener.crashes.poll(ScriptWaits.LIMIT_MS, TimeUnit.MILLISECONDS);
         assertEquals(Phase.ON_START, crash.phase());
         assertEquals("no orchestrator", crash.cause().getMessage());
+        assertTrue(runtime.findRunner("BrokenManager").awaitStop(ScriptWaits.LIMIT_MS));
         assertNull(listener.calls.poll(), "only the crash is reported");
     }
 

@@ -35,7 +35,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * stack against an injected agent, plus the real NXTCache for defaults. One varp is checked
  * in each state, plus a LONG varp and a varbit over a defaulted base.
  *
- * <p>Opt in with {@code -Dbotwithus.smoke.live=true}. Pin the client with
+ * <p>Run it with {@code :core:harnessTest}, which sets {@code botwithus.smoke.live}. Pin the client with
  * {@code -Dbotwithus.harness.pid=<pid>} when more than one is running. The defaults need a
  * varp-capable NXTCache.dll ({@code -Dnxtcache.dll=...}) and a local game cache.</p>
  *
@@ -70,7 +70,7 @@ class LiveVarpStateTest {
 
     @BeforeAll
     void connect() throws IOException, InterruptedException {
-        String pipeName = LiveAgent.attachOrSkip().pipeName();
+        String pipeName = LiveAgent.attachOrFail().pipeName();
         rpc = new RpcClient(new PipeClient(pipeName));
         Assumptions.assumeTrue(NXTCache.supportsVarpInfo(), "NXTCache.dll lacks nxt_get_varp_info");
         cache = NXTCache.openForHost();

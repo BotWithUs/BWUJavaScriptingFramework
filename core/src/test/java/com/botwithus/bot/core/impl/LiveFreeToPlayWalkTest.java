@@ -93,7 +93,7 @@ class LiveFreeToPlayWalkTest {
 
     @BeforeAll
     void connect() {
-        AgentSelection.Attach agent = LiveAgent.attachOrSkip();
+        AgentSelection.Attach agent = LiveAgent.attachOrFail();
         long pid = agent.pid();
         region = SharedRegion.open(pid);
         rpc = new RpcClient(new PipeClient(agent.pipeName()));

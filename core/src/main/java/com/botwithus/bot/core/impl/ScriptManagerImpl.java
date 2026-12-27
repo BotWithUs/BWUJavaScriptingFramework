@@ -75,8 +75,9 @@ public class ScriptManagerImpl implements ScriptManager {
         if (runner.isRunning()) {
             throw new IllegalStateException("Script already running: " + name);
         }
-        runner.start();
-        log.info("Started: {}", runner.getScriptName());
+        if (runner.tryStart()) {
+            log.info("Started: {}", runner.getScriptName());
+        }
         return true;
     }
 
@@ -101,9 +102,10 @@ public class ScriptManagerImpl implements ScriptManager {
             }
         }
 
-        runner.start();
-        log.info("Started: {} with {} config values", runner.getScriptName(),
-                config != null ? config.size() : 0);
+        if (runner.tryStart()) {
+            log.info("Started: {} with {} config values", runner.getScriptName(),
+                    config != null ? config.size() : 0);
+        }
         return true;
     }
 
@@ -127,8 +129,9 @@ public class ScriptManagerImpl implements ScriptManager {
             runner.stop();
             runner.awaitStop(RESTART_AWAIT_STOP_MS);
         }
-        runner.start();
-        log.info("Restarted: {}", runner.getScriptName());
+        if (runner.tryStart()) {
+            log.info("Restarted: {}", runner.getScriptName());
+        }
         return true;
     }
 

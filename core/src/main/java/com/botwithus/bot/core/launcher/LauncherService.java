@@ -3,6 +3,7 @@ package com.botwithus.bot.core.launcher;
 import com.botwithus.bot.api.script.LauncherEvent;
 import com.botwithus.bot.api.script.LauncherException;
 import com.botwithus.bot.core.launcher.FrameChannel.ChannelClosedException;
+import com.botwithus.bot.core.launcher.FrameChannel.ServerRefusedException;
 import com.botwithus.msgpack.MsgMap;
 import com.botwithus.msgpack.MsgValue;
 import org.slf4j.Logger;
@@ -29,7 +30,9 @@ import java.util.function.Function;
  * this process, and while the connection is up a data update waits for this
  * host. After a broken connection or a service restart it reconnects with
  * back-off (1, 2, 4, 8, then every 15 s, forever), says {@code hello} again and
- * so registers again. <b>It never starts the service.</b></p>
+ * so registers again. <b>It never starts the service.</b> A pipe whose server is
+ * not verified as this user's service counts as no service: nothing is sent, and
+ * the same back-off goes on until the real one is there.</p>
  *
  * <p>Between connections every call fails with {@code service_stopped} when the
  * user stopped the service from the tray, and {@code service_unavailable}
@@ -94,6 +97,8 @@ public final class LauncherService implements SdnBundleChannel, AutoCloseable {
     private volatile List<String> subscribedTopics = LauncherProtocol.AUTOMATION_TOPICS;
     private volatile boolean isRunning;
     private volatile Thread connector;
+    /** Why the last attempt was refused; empty when it was not. Connecting thread only. */
+    private String lastRefusal = "";
 
     /**
      * @param opener        opens the automation pipe
@@ -323,8 +328,13 @@ public final class LauncherService implements SdnBundleChannel, AutoCloseable {
             channel = opener.open();
         } catch (ChannelClosedException e) {
             log.debug("Launcher service not reachable: {}", e.getMessage());
+            lastRefusal = "";
+            return null;
+        } catch (ServerRefusedException e) {
+            reportRefusal(e);
             return null;
         }
+        lastRefusal = "";
         ServiceSession candidate = new ServiceSession(channel, timings.readPoll(), new SessionListener());
         candidate.start();
         try {
@@ -339,6 +349,19 @@ public final class LauncherService implements SdnBundleChannel, AutoCloseable {
         log.info("Registered with the launcher service (registration {})", count);
         notifyRegistered();
         return candidate;
+    }
+
+    /** One warning when a refusal starts or its reason changes; the retries that repeat it are quiet. */
+    private void reportRefusal(ServerRefusedException refusal) {
+        String reason = refusal.getMessage();
+        if (reason.equals(lastRefusal)) {
+            log.debug("Launcher service still refused: {}", reason);
+            return;
+        }
+        lastRefusal = reason;
+        log.warn("Launcher not available: a program is using the launcher service's pipe, but {}. "
+                + "Nothing was sent to it; this host keeps trying.", reason);
+        log.debug("The refusal", refusal);
     }
 
     /**

@@ -11,6 +11,7 @@ import com.botwithus.bot.core.impl.MessageBusImpl;
 import com.botwithus.bot.core.impl.ScriptContextImpl;
 import com.botwithus.bot.core.rpc.RpcClient;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -49,8 +50,6 @@ class ScriptGameUiReleaseTest {
     private static final int GAME_AREA_IFACE = 1477;
     private static final int GAME_AREA_COMP = 61;
     private static final int LOOP_DELAY_MS = 10;
-    private static final long AWAIT_SECONDS = 5L;
-    private static final long VERIFY_MS = 5_000L;
     /** Alpha's first run, Beta's run, and Alpha's second run. */
     private static final int RUNS_THAT_CREATED = 3;
     /** How long to keep watching that the survivor's component is left alone. */
@@ -94,7 +93,7 @@ class ScriptGameUiReleaseTest {
         }
 
         long awaitHandle() throws InterruptedException {
-            assertTrue(created.await(AWAIT_SECONDS, TimeUnit.SECONDS), "onStart never created its canvas");
+            assertTrue(created.await(ScriptWaits.LIMIT_MS, TimeUnit.MILLISECONDS), "onStart never created its canvas");
             return handle.get();
         }
     }
@@ -142,6 +141,11 @@ class ScriptGameUiReleaseTest {
     private UiMaker alpha;
     private final UiMaker beta = new UiMaker(Behaviour.IDLE);
 
+    @BeforeAll
+    static void loadRunner() {
+        ScriptWaits.loadScriptRunner();
+    }
+
     @BeforeEach
     void setUp() {
         rpc = mock(RpcClient.class);
@@ -188,7 +192,7 @@ class ScriptGameUiReleaseTest {
     }
 
     private void assertOnlyAlphaDestroyed(long[] handles) {
-        verify(rpc, timeout(VERIFY_MS)).callSync("ui.destroy", Map.of("handle", handles[0]));
+        verify(rpc, timeout(ScriptWaits.LIMIT_MS)).callSync("ui.destroy", Map.of("handle", handles[0]));
         verify(rpc, after(QUIET_MS).never()).callSync("ui.destroy", Map.of("handle", handles[1]));
         verify(rpc, never()).callSync(eq("ui.destroy_all"), any());
     }
@@ -201,7 +205,7 @@ class ScriptGameUiReleaseTest {
 
         runner.stop();
 
-        assertTrue(runner.awaitStop(VERIFY_MS));
+        assertTrue(runner.awaitStop(ScriptWaits.LIMIT_MS));
         assertOnlyAlphaDestroyed(handles);
     }
 
@@ -211,12 +215,12 @@ class ScriptGameUiReleaseTest {
         long[] handles = startBoth(Behaviour.IDLE);
         ScriptRunner runner = runtime.findRunner("UI Alpha");
         runner.stop();
-        assertTrue(runner.awaitStop(VERIFY_MS));
+        assertTrue(runner.awaitStop(ScriptWaits.LIMIT_MS));
         long restartedHandle = Math.max(handles[0], handles[1]) + 1;
 
         runner.start();
 
-        verify(rpc, timeout(VERIFY_MS).times(RUNS_THAT_CREATED)).callSync(eq("ui.create"), anyMap());
+        verify(rpc, timeout(ScriptWaits.LIMIT_MS).times(RUNS_THAT_CREATED)).callSync(eq("ui.create"), anyMap());
         verify(rpc, after(QUIET_MS).never()).callSync("ui.destroy", Map.of("handle", restartedHandle));
     }
 

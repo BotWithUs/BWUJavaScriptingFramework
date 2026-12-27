@@ -36,6 +36,12 @@ public final class ScriptProfileStore {
     private static final Logger log = LoggerFactory.getLogger(ScriptProfileStore.class);
     private final Path profilesDir;
     private final Path groupsDir;
+    /**
+     * Held for every read and every change of a profile file. A change rewrites the whole
+     * file, so two at once would lose one, and a read meanwhile could see it half written.
+     * Nothing else is locked or called while it is held.
+     */
+    private final Object fileLock = new Object();
 
     /**
      * Human-readable summary for an account profile, surfaced through
@@ -74,9 +80,7 @@ public final class ScriptProfileStore {
     }
 
     public void setAccountScripts(String accountUuid, List<String> scripts) {
-        Properties props = loadProfile(accountFile(accountUuid));
-        props.setProperty("scripts", String.join(",", scripts));
-        saveProfile(accountFile(accountUuid), props, profileComment(accountUuid));
+        update(accountFile(accountUuid), profileComment(accountUuid), "scripts", String.join(",", scripts));
     }
 
     public boolean isAutoStart(String accountUuid) {
@@ -85,9 +89,7 @@ public final class ScriptProfileStore {
     }
 
     public void setAutoStart(String accountUuid, boolean enabled) {
-        Properties props = loadProfile(accountFile(accountUuid));
-        props.setProperty("autoStart", String.valueOf(enabled));
-        saveProfile(accountFile(accountUuid), props, profileComment(accountUuid));
+        update(accountFile(accountUuid), profileComment(accountUuid), "autoStart", String.valueOf(enabled));
     }
 
     /**
@@ -97,9 +99,8 @@ public final class ScriptProfileStore {
      * {@code displayName} (the field is then cleared).
      */
     public void setDisplayName(String accountUuid, String displayName) {
-        Properties props = loadProfile(accountFile(accountUuid));
-        props.setProperty("displayName", displayName == null ? "" : displayName);
-        saveProfile(accountFile(accountUuid), props, profileComment(accountUuid));
+        update(accountFile(accountUuid), profileComment(accountUuid), "displayName",
+                displayName == null ? "" : displayName);
     }
 
     public String getDisplayName(String accountUuid) {
@@ -122,9 +123,7 @@ public final class ScriptProfileStore {
     }
 
     public void setGroupScripts(String groupName, List<String> scripts) {
-        Properties props = loadProfile(groupFile(groupName));
-        props.setProperty("scripts", String.join(",", scripts));
-        saveProfile(groupFile(groupName), props, "Profile for group: " + groupName);
+        update(groupFile(groupName), "Profile for group: " + groupName, "scripts", String.join(",", scripts));
     }
 
     public boolean isGroupAutoStart(String groupName) {
@@ -133,9 +132,7 @@ public final class ScriptProfileStore {
     }
 
     public void setGroupAutoStart(String groupName, boolean enabled) {
-        Properties props = loadProfile(groupFile(groupName));
-        props.setProperty("autoStart", String.valueOf(enabled));
-        saveProfile(groupFile(groupName), props, "Profile for group: " + groupName);
+        update(groupFile(groupName), "Profile for group: " + groupName, "autoStart", String.valueOf(enabled));
     }
 
     // --- Listing ---
@@ -198,11 +195,13 @@ public final class ScriptProfileStore {
      */
     public boolean clearAccountProfile(String accountUuid) {
         Path file = accountFile(accountUuid);
-        try {
-            return Files.deleteIfExists(file);
-        } catch (IOException e) {
-            log.error("Failed to clear profile: {}", e.getMessage());
-            return false;
+        synchronized (fileLock) {
+            try {
+                return Files.deleteIfExists(file);
+            } catch (IOException e) {
+                log.error("Failed to clear profile: {}", e.getMessage());
+                return false;
+            }
         }
     }
 
@@ -226,13 +225,24 @@ public final class ScriptProfileStore {
         return name.replaceAll("[^a-zA-Z0-9_\\-]", "_");
     }
 
-    private static Properties loadProfile(Path file) {
+    /** Sets one property of a profile and keeps the others, as one step. */
+    private void update(Path file, String comment, String key, String value) {
+        synchronized (fileLock) {
+            Properties props = loadProfile(file);
+            props.setProperty(key, value);
+            saveProfile(file, props, comment);
+        }
+    }
+
+    private Properties loadProfile(Path file) {
         Properties props = new Properties();
-        if (Files.exists(file)) {
-            try (Reader r = Files.newBufferedReader(file)) {
-                props.load(r);
-            } catch (IOException e) {
-                log.error("Failed to load {}: {}", file, e.getMessage());
+        synchronized (fileLock) {
+            if (Files.exists(file)) {
+                try (Reader r = Files.newBufferedReader(file)) {
+                    props.load(r);
+                } catch (IOException e) {
+                    log.error("Failed to load {}: {}", file, e.getMessage());
+                }
             }
         }
         return props;

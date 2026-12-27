@@ -23,8 +23,13 @@ import com.botwithus.bot.api.model.WorldPathConfig;
  *       {@link #getWalkStatus()} reports {@code "refused_busy"} to the script
  *       that was refused. It does not queue and it will not be retried for you
  *       — decide in your own script whether to wait and ask again.</li>
- *   <li>Re-targeting your <em>own</em> walk is always allowed: the walk in
- *       flight is cancelled and joined, then the new one starts.</li>
+ *   <li>Re-targeting your <em>own</em> walk is allowed: the walk in flight is
+ *       cancelled, and the new one starts once it has stopped. That is normally
+ *       prompt. If it has not stopped within a few seconds the new walk is
+ *       refused, because the old one could still click. Until it stops,
+ *       {@link #getWalkStatus()} still reports the old walk as
+ *       {@code "walking"}; {@link #walkRefusalCount()} shows the refusal at
+ *       once.</li>
  *   <li>{@link #walkCancel()} only cancels a walk you started. Asking to cancel
  *       somebody else's is a no-op, not an error.</li>
  *   <li>{@link #getWalkStatus()} is scoped to the calling script: it reports
@@ -46,8 +51,11 @@ public interface NavigationAPI {
      * Starts a local A* walk to the given tile. Returns immediately.
      *
      * <p>Refused, silently and without starting a walk, if another script is
-     * already walking this character — check {@link #getWalkStatus()} for
-     * {@code "refused_busy"}.</p>
+     * already walking this character; {@link #getWalkStatus()} then reports
+     * {@code "refused_busy"}. Also refused if your own previous walk has not
+     * stopped yet: the status then stays {@code "walking"}, with the old target,
+     * until that walk stops, and only then reads {@code "refused_busy"}.
+     * {@link #walkRefusalCount()} shows either refusal at once.</p>
      *
      * <p>With no local player, as during login or a world hop, no walk starts:
      * the status reads {@code "failed"} and a {@code WalkFailedEvent} is
@@ -63,8 +71,11 @@ public interface NavigationAPI {
      * shortcut, and transport support. Returns immediately.
      *
      * <p>Refused, silently and without starting a walk, if another script is
-     * already walking this character — check {@link #getWalkStatus()} for
-     * {@code "refused_busy"}.</p>
+     * already walking this character; {@link #getWalkStatus()} then reports
+     * {@code "refused_busy"}. Also refused if your own previous walk has not
+     * stopped yet: the status then stays {@code "walking"}, with the old target,
+     * until that walk stops, and only then reads {@code "refused_busy"}.
+     * {@link #walkRefusalCount()} shows either refusal at once.</p>
      *
      * <p>With no local player, as during login or a world hop, no walk starts:
      * the status reads {@code "failed"} and a {@code WalkFailedEvent} is
@@ -105,8 +116,11 @@ public interface NavigationAPI {
      * Starts a world-scale walk with full pathfinder configuration.
      *
      * <p>Refused, silently and without starting a walk, if another script is
-     * already walking this character — check {@link #getWalkStatus()} for
-     * {@code "refused_busy"}.</p>
+     * already walking this character; {@link #getWalkStatus()} then reports
+     * {@code "refused_busy"}. Also refused if your own previous walk has not
+     * stopped yet: the status then stays {@code "walking"}, with the old target,
+     * until that walk stops, and only then reads {@code "refused_busy"}.
+     * {@link #walkRefusalCount()} shows either refusal at once.</p>
      *
      * <p>With no local player, as during login or a world hop, no walk starts:
      * the status reads {@code "failed"} and a {@code WalkFailedEvent} is
@@ -124,6 +138,10 @@ public interface NavigationAPI {
      * Cancels the walk this script started. A no-op if the walk in progress
      * belongs to another script; the host and management scripts may cancel
      * any walk.
+     *
+     * <p>Waits a few seconds at most for the walk to stop. One that is slower,
+     * or whose wait is interrupted, clicks nothing more but keeps the character,
+     * and reads as {@code walking}, until it has stopped.</p>
      */
     void walkCancel();
 
@@ -146,7 +164,8 @@ public interface NavigationAPI {
 
     /**
      * How many of the calling script's walk requests have been refused because
-     * another script held the character.
+     * the character was taken: by another script, or by the caller's own
+     * previous walk that had not stopped yet.
      *
      * <p>Monotonic and caller-scoped. Read it before a walk request and again
      * after: an increase means <em>that</em> request was refused. This is the

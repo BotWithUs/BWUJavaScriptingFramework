@@ -62,11 +62,14 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
     private static final String STATE_ABANDONED = "ABANDONED";
 
     /**
-     * Script threads run one notch below normal so the host's own machinery
-     * (RPC reader, event pump, GUI) still wins the CPU when a script is busy.
+     * Normal, and never lower. On a PC whose cores are all busy, Windows can leave a
+     * lower-priority thread without CPU for over a minute, and the whole host then waits for
+     * it: a garbage collection or JVM exit cannot start until it reaches a safepoint,
+     * and it may be holding a lock such as the RPC pipe's. Set explicitly, because a
+     * thread otherwise takes the priority of the thread that starts it.
      * Shared with {@link ManagementScriptRunner}.
      */
-    static final int SCRIPT_THREAD_PRIORITY = Thread.NORM_PRIORITY - 1;
+    static final int SCRIPT_THREAD_PRIORITY = Thread.NORM_PRIORITY;
 
     private final BotScript script;
     private final ScriptContext context;
@@ -88,6 +91,12 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
     private volatile CountDownLatch stopLatch;
     private volatile Thread thread;
     private volatile Instant lastStartedAt;
+    private volatile Runnable startHook = () -> { };
+    private volatile Supplier<PipeLink> pipeLink = () -> PipeLink.UNWIRED;
+    /** The pipe when the current loop began, or when the run did before its first loop. */
+    private volatile PipeLink linkAtLoopStart = PipeLink.UNWIRED;
+    /** See {@link #isCutOff}. Written before {@link #running} is cleared. */
+    private volatile boolean cutOff;
     private String connectionName;
     /** Set from connection probe threads; read by the script thread and the UI. */
     private volatile String accountUuid;
@@ -372,7 +381,51 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
                 ScriptContextPublisher.NOOP);
     }
 
+    /**
+     * Called at the start of every run, by whatever path it was started, before its
+     * thread exists, so nothing the script does can come first. Must not throw.
+     */
+    void setStartHook(Runnable startHook) {
+        this.startHook = startHook;
+    }
+
+    /** Where this runner reads the state of its client's pipe; see {@link #isCutOff}. */
+    void setPipeLink(Supplier<PipeLink> pipeLink) {
+        this.pipeLink = pipeLink;
+    }
+
+    /**
+     * Whether the last run ended by itself while its client's pipe was down, or in a
+     * loop during which the pipe broke, even if the pipe is back by now. A run that
+     * someone stopped was not cut off, nor was one that went on to a further loop after
+     * the pipe was back. Cleared by the next start.
+     */
+    public boolean isCutOff() {
+        return cutOff && !running.get();
+    }
+
+    /** Has this runner, unless it runs, stand for a cut-off run of the one it replaces in a reload. */
+    public void carryCutOff() {
+        cutOff = !running.get();
+    }
+
+    /** Called as a run ends by itself, before anyone can see it as not running. */
+    void noteIfCutOff() {
+        if (running.get() && linkAtLoopStart.brokeBefore(pipeLink.get())) {
+            cutOff = true;
+        }
+    }
+
     public void start() {
+        tryStart();
+    }
+
+    /**
+     * Does what {@link #start()} does.
+     *
+     * @return whether this call started a run, even one that is already over
+     */
+    public boolean tryStart() {
         Liveness current = livenessState.get();
         if (current.isTerminal()) {
             // The previous run's thread is still alive and can't be killed.
@@ -381,7 +434,7 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
             // start path (auto-start, CLI, GUI, restart) is covered.
             log.warn("Refusing to start {}: previous run is {} and its thread has not exited",
                     getScriptName(), current);
-            return;
+            return false;
         }
         if (running.compareAndSet(false, true)) {
             // Reset the stop bookkeeping before the thread exists. A runner is
@@ -392,6 +445,9 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
             // first loop. Safe to force LIVE here: terminal states returned above.
             livenessState.resetForRestart();
             lastStartedAt = Instant.now();
+            cutOff = false;
+            linkAtLoopStart = pipeLink.get();
+            startHook.run();
             stopLatch = new CountDownLatch(1);
             String name = getScriptName();
             // rule-exception: {rule:prefer-virtual-threads} — see CLAUDE.md
@@ -418,7 +474,9 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
             if (armer != null) {
                 armer.run();
             }
+            return true;
         }
+        return false;
     }
 
     public void stop() {
@@ -770,6 +828,7 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
             // Blocks while paused; a stop interrupts the thread, which ends the wait.
             livenessState.pauseGate().awaitResumed();
             recordTile(gameAPI);
+            linkAtLoopStart = pipeLink.get();
             long loopStart = System.nanoTime();
             livenessState.enterLoop();
             int delay;
@@ -803,6 +862,7 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
      * host-side teardown and the stop latch are owed either way.
      */
     private void cleanup(String name, boolean started) {
+        noteIfCutOff();
         running.set(false);
         // Clear the interrupt for the duration of teardown, then restore it.
         // stop() interrupts the thread, so by the time we get here the flag is

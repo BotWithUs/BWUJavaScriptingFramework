@@ -134,6 +134,20 @@ class ClientViewsTest {
     }
 
     @Test
+    void notResponding_keepsAStoppedScriptStopped() {
+        ClientLifecycle retrying = new ClientLifecycle.NotResponding(ATTEMPT, Optional.of(NEXT),
+                OptionalInt.empty(), NOW);
+
+        ClientView view = ClientViews.of(open(ACCOUNT, retrying, IN_WORLD),
+                facts(List.of(WOODCUTTING, PROBE), List.of(), true), NOW);
+
+        assertAll(
+                () -> assertEquals(List.of("Woodcutting", "Location Probe"), names(view)),
+                () -> assertEquals(List.of(new ScriptState.Waiting(), new ScriptState.Stopped()), states(view),
+                        "a stopped script is not waiting for the client"));
+    }
+
+    @Test
     void notResponding_withACap_andNotRetryingAnyMore() {
         ClientLifecycle stopped = new ClientLifecycle.NotResponding(ATTEMPT, Optional.empty(),
                 OptionalInt.of(CAP), NOW.minus(SILENT));
@@ -196,6 +210,17 @@ class ClientViewsTest {
                 () -> assertEquals(List.of("Woodcutting"), names(view)),
                 () -> assertEquals(List.of(new ScriptState.Waiting()), states(view)),
                 () -> assertEquals(Optional.of(PIPE), view.pipe(), "kept so the card can still be dismissed"));
+    }
+
+    @Test
+    void closedWithNoProfile_keepsAStoppedScriptStopped() {
+        ClientView view = ClientViews.of(closed(CLOSED_FOR),
+                facts(List.of(WOODCUTTING, PROBE), List.of(), true), NOW);
+
+        assertAll(
+                () -> assertEquals(List.of("Woodcutting", "Location Probe"), names(view)),
+                () -> assertEquals(List.of(new ScriptState.Waiting(), new ScriptState.Stopped()), states(view),
+                        "a stopped script is not waiting for the client"));
     }
 
     @Test

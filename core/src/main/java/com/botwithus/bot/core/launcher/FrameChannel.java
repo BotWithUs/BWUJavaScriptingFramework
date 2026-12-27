@@ -41,8 +41,22 @@ public interface FrameChannel extends AutoCloseable {
         /**
          * @return an open channel
          * @throws ChannelClosedException when the service's pipe cannot be opened
+         * @throws ServerRefusedException when the pipe opened, but its server is not
+         *                                verified as the current user's launcher service;
+         *                                nothing was sent to it
          */
         FrameChannel open();
+    }
+
+    /** The pipe's server is not verified as the current user's launcher service, so it was not used. */
+    final class ServerRefusedException extends RuntimeException {
+
+        private static final long serialVersionUID = 1L;
+
+        /** @param cause why the server could not be verified, or {@code null} when it was and failed */
+        public ServerRefusedException(String message, Throwable cause) {
+            super(message, cause);
+        }
     }
 
     /** The channel is closed, broken, or could not be opened. */

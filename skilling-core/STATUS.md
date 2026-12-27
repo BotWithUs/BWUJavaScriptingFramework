@@ -86,9 +86,6 @@ still keeps a `gatherSpotsByLocName("Tree")` fallback as a safety net. Locked by
   interface renumber is fixed by rebuilding the Atlas), falling back to (517, 39)
   with no Atlas; `-Dbotwithus.bank.depositInventoryComponent=<id>` still overrides.
   Locked by `AtlasClosureTest#resolvesBankDepositButtonFromGamevals`.
-- **jlink/jpackage packaging** of the host now pulls in sqlite-jdbc (an
-  *automatic* module) — `:cli:run`/`build`/`test` are fine, but a packaged image
-  needs sqlite-jdbc converted to a proper module (gradlex `module{}`).
 
 ## Build / verify
 

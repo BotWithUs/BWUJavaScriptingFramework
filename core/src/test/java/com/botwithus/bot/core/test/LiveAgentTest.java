@@ -4,7 +4,6 @@ import com.botwithus.bot.core.pipe.AgentSelection;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.opentest4j.AssertionFailedError;
-import org.opentest4j.TestAbortedException;
 
 import java.util.List;
 import java.util.function.Supplier;
@@ -32,48 +31,35 @@ class LiveAgentTest {
     // ------------------------------------------------------- the JUnit verdicts
 
     @Test
-    void orSkip_refusedFailsAndIsNeverMaskedAsASkip() {
+    void orFail_noAgentFailsWithItsReason_ratherThanSkipping() {
         AssertionFailedError failure = assertThrows(AssertionFailedError.class,
-                () -> LiveAgent.orSkip(new AgentSelection.Refused("two clients")));
+                () -> LiveAgent.orFail(new AgentSelection.NoAgent("nothing up")));
+
+        assertEquals("nothing up", failure.getMessage());
+    }
+
+    @Test
+    void orFail_refusedFailsWithItsReason_ratherThanSkipping() {
+        AssertionFailedError failure = assertThrows(AssertionFailedError.class,
+                () -> LiveAgent.orFail(new AgentSelection.Refused("two clients")));
 
         assertEquals("two clients", failure.getMessage());
     }
 
     @Test
-    void orSkip_noAgentSkips() {
-        TestAbortedException skip = assertThrows(TestAbortedException.class,
-                () -> LiveAgent.orSkip(new AgentSelection.NoAgent("nothing up")));
-
-        assertTrue(skip.getMessage().contains("nothing up"), skip.getMessage());
-    }
-
-    @Test
-    void orFail_noAgentFailsRatherThanSkipping() {
-        assertThrows(AssertionFailedError.class, () -> LiveAgent.orFail(new AgentSelection.NoAgent("nothing up")));
-    }
-
-    @Test
-    void orFail_refusedFails() {
-        assertThrows(AssertionFailedError.class, () -> LiveAgent.orFail(new AgentSelection.Refused("two clients")));
-    }
-
-    @Test
-    void orSkipAndOrFail_returnTheAttachUnchanged() {
+    void orFail_returnsTheAttachUnchanged() {
         AgentSelection.Attach attach = new AgentSelection.Attach(HARNESS_PID, HARNESS_CLIENT);
 
-        assertSame(attach, LiveAgent.orSkip(attach));
         assertSame(attach, LiveAgent.orFail(attach));
     }
 
-    // ------------------------------------------------------- the entry points, injected
+    // ------------------------------------------------------- the entry point, injected
 
     /*
-     * The entry points over an injected property lookup and pipe listing. These
+     * The entry point over an injected property lookup and pipe listing. These
      * decide on every machine and in every test task, whatever client happens to
      * be running: the no-agent branch is driven by an empty stub, not by hoping
-     * the machine has no agent up. This is what makes the two delegate swaps
-     * (attachOrFail to orSkip, the masking one, and attachOrSkip to orFail)
-     * fail locally rather than only on CI.
+     * the machine has no agent up.
      */
 
     private static final UnaryOperator<String> NO_PIN = name -> null;
@@ -87,73 +73,53 @@ class LiveAgentTest {
     }
 
     @Test
-    void attachOrSkip_noAgent_skips() {
-        assertThrows(TestAbortedException.class, () -> LiveAgent.attachOrSkip(NO_PIN, NO_PIPES));
-    }
-
-    @Test
-    void bothEntryPoints_refusal_fail_neverSkip() {
+    void attachOrFail_refusal_fails() {
         assertThrows(AssertionFailedError.class, () -> LiveAgent.attachOrFail(IMPOSSIBLE_PIN, NO_PIPES));
-        assertThrows(AssertionFailedError.class, () -> LiveAgent.attachOrSkip(IMPOSSIBLE_PIN, NO_PIPES));
     }
 
     @Test
-    void bothEntryPoints_loneAgent_attach() {
+    void attachOrFail_loneAgent_attaches() {
         Supplier<List<String>> lone = () -> List.of(HARNESS_CLIENT);
 
         assertEquals(HARNESS_PID, LiveAgent.attachOrFail(NO_PIN, lone).pid());
-        assertEquals(HARNESS_PID, LiveAgent.attachOrSkip(NO_PIN, lone).pid());
     }
 
     // ------------------------------------------------------- the no-arg wiring, against this machine
 
     /**
-     * Pins the no-arg entry points' wiring through the real environment. It
+     * Pins the no-arg entry point's wiring through the real environment. It
      * decides only on a machine with no agent and no pin, which is CI; the
      * injected tests above cover the same branch everywhere. On a machine where
      * an agent is up or a pin is set it has nothing to decide and aborts.
      */
     @Test
-    void entryPoints_withNoAgentAndNoPin_failAndSkipRespectively() {
+    void entryPoint_withNoAgentAndNoPin_fails() {
         switch (LiveAgent.fromEnvironment()) {
-            case AgentSelection.NoAgent none -> {
-                assertThrows(AssertionFailedError.class, LiveAgent::attachOrFail);
-                assertThrows(TestAbortedException.class, LiveAgent::attachOrSkip);
-            }
+            case AgentSelection.NoAgent none ->
+                    assertThrows(AssertionFailedError.class, LiveAgent::attachOrFail);
             case AgentSelection.Attach attach -> abort("an agent is visible here (" + attach.pipeName()
-                    + "), so the no-agent verdicts cannot be checked on this machine");
-            case AgentSelection.Refused refused -> abort("selection refused here, so the no-agent verdicts "
+                    + "), so the no-agent verdict cannot be checked on this machine");
+            case AgentSelection.Refused refused -> abort("selection refused here, so the no-agent verdict "
                     + "cannot be checked on this machine: " + refused.reason());
         }
     }
 
     /**
-     * Pins that both no-arg entry points fail a refusal through the real
+     * Pins that the no-arg entry point fails a refusal through the real
      * environment, <em>with that refusal</em>: the failure message must be the
-     * reason {@code AgentPin} gave for the system property. That proves each
+     * reason {@code AgentPin} gave for the system property. That proves the
      * no-arg form passes the system property to the rule. A form that dropped
      * it would see no pin and fail with a different reason, or attach and not
      * fail at all. It decides whenever the environment refuses, which the {@code
      * liveAgentPinTest} task arranges on every build by pinning a pid no process
      * has.
-     *
-     * <p>What no test here can pin: the no-arg forms swapping verdicts
-     * ({@code attachOrFail()} delegating to the skipping form). The verdicts
-     * differ only on {@link AgentSelection.NoAgent}, which needs no pin and an
-     * empty real pipe listing. A pin always refuses, and the real listing is
-     * not the test's to control. The injected forms carry that coverage; the
-     * no-arg wiring is checked by {@link #entryPoints_withNoAgentAndNoPin_failAndSkipRespectively}
-     * only where no agent is up, as on CI.</p>
      */
     @Test
-    void entryPoints_withARefusal_bothFail() {
+    void entryPoint_withARefusal_fails() {
         switch (LiveAgent.fromEnvironment()) {
             case AgentSelection.Refused refused -> {
-                AssertionFailedError viaFail = assertThrows(AssertionFailedError.class, LiveAgent::attachOrFail);
-                AssertionFailedError viaSkip = assertThrows(AssertionFailedError.class, LiveAgent::attachOrSkip,
-                        "a refusal must never skip");
-                assertEquals(refused.reason(), viaFail.getMessage(), "attachOrFail() did not use the system property");
-                assertEquals(refused.reason(), viaSkip.getMessage(), "attachOrSkip() did not use the system property");
+                AssertionFailedError failure = assertThrows(AssertionFailedError.class, LiveAgent::attachOrFail);
+                assertEquals(refused.reason(), failure.getMessage(), "attachOrFail() did not use the system property");
             }
             case AgentSelection.NoAgent none -> abort("nothing refused here: " + none.reason());
             case AgentSelection.Attach attach -> abort("an agent was chosen here: " + attach.pipeName());

@@ -35,7 +35,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * <p><b>This test mutates the game</b> — it advances the conversation. Gated
  * behind {@code -Dbotwithus.smoke.dialog=true} (the
  * {@code :core:liveDialogContinueTest} task). Requires a 1184 "click here to
- * continue" page open; self-skips otherwise. The advancement check (not just the
+ * continue" page open and self-skips without one; it fails when no client is
+ * visible. The advancement check (not just the
  * dispatched action) is load-bearing: a wrong action type executes and lands in
  * history yet leaves the dialogue stuck, so the action alone is not proof.</p>
  */
@@ -61,7 +62,7 @@ class LiveDialogContinueTest {
 
     @BeforeAll
     void connect() {
-        AgentSelection.Attach agent = LiveAgent.attachOrSkip();
+        AgentSelection.Attach agent = LiveAgent.attachOrFail();
         PipeClient pipe = new PipeClient(agent.pipeName());
         rpc = new RpcClient(pipe);
         api = new GameAPIImpl(rpc);

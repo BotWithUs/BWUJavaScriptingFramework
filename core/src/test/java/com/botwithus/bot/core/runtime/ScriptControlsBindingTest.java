@@ -7,6 +7,7 @@ import com.botwithus.bot.api.ScriptManifest;
 import com.botwithus.bot.core.impl.EventBusImpl;
 import com.botwithus.bot.core.impl.MessageBusImpl;
 import com.botwithus.bot.core.impl.ScriptContextImpl;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import java.util.concurrent.atomic.AtomicReference;
@@ -43,6 +44,11 @@ class ScriptControlsBindingTest {
         }
     }
 
+    @BeforeAll
+    static void loadRunner() {
+        ScriptWaits.loadScriptRunner();
+    }
+
     @Test
     void scriptContext_pausesItsRunner_andSharesItsSettings() {
         ScriptRuntime runtime = new ScriptRuntime(new ScriptContextImpl(mock(GameAPI.class),
@@ -50,7 +56,7 @@ class ScriptControlsBindingTest {
         Probe probe = new Probe();
         ScriptRunner runner = runtime.registerScript(probe);
         runner.start();
-        assertTrue(runner.awaitStop(5_000));
+        assertTrue(runner.awaitStop(ScriptWaits.LIMIT_MS));
         ScriptContext ctx = probe.context.get();
 
         ctx.pause();

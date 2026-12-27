@@ -8,6 +8,7 @@ import com.botwithus.bot.api.runtime.Phase;
 import com.botwithus.bot.api.script.ManagementContext;
 import com.botwithus.bot.api.script.ManagementScript;
 import com.botwithus.bot.core.config.ManagementSettingsStore;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -27,6 +28,11 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class ManagementScriptRunnerTest {
+
+    @BeforeAll
+    static void loadRunner() {
+        ScriptWaits.loadManagementRunner();
+    }
 
     private static ManagementScript simpleScript(int loopResult) {
         return new ManagementScript() {
@@ -54,16 +60,24 @@ class ManagementScriptRunnerTest {
 
         @Test
         void startAndStop() throws Exception {
-            ManagementScript script = simpleScript(50);
+            CountDownLatch inLoop = new CountDownLatch(1);
+            ManagementScript script = new ManagementScript() {
+                @Override public void onStart(ManagementContext ctx) {}
+                @Override public int onLoop() {
+                    inLoop.countDown();
+                    return 50;
+                }
+                @Override public void onStop() {}
+            };
             ManagementContext ctx = mock(ManagementContext.class);
             ManagementScriptRunner runner = new ManagementScriptRunner(script, ctx);
 
             runner.start();
             assertTrue(runner.isRunning());
 
-            Thread.sleep(150);
+            assertTrue(inLoop.await(ScriptWaits.LIMIT_MS, TimeUnit.MILLISECONDS), "the script never looped");
             runner.stop();
-            assertTrue(runner.awaitStop(1000));
+            assertTrue(runner.awaitStop(ScriptWaits.LIMIT_MS));
             assertFalse(runner.isRunning());
         }
 
@@ -74,7 +88,7 @@ class ManagementScriptRunnerTest {
             ManagementScriptRunner runner = new ManagementScriptRunner(script, ctx);
 
             runner.start();
-            assertTrue(runner.awaitStop(2000));
+            assertTrue(runner.awaitStop(ScriptWaits.LIMIT_MS));
             assertFalse(runner.isRunning());
         }
 
@@ -89,7 +103,7 @@ class ManagementScriptRunnerTest {
             assertTrue(runner.isRunning());
 
             runner.stop();
-            runner.awaitStop(1000);
+            assertTrue(runner.awaitStop(ScriptWaits.LIMIT_MS));
         }
 
         @Test
@@ -113,7 +127,7 @@ class ManagementScriptRunnerTest {
             ManagementScriptRunner runner = new ManagementScriptRunner(script, ctx);
 
             runner.start();
-            runner.awaitStop(2000);
+            assertTrue(runner.awaitStop(ScriptWaits.LIMIT_MS));
             assertSame(ctx, captured.get());
         }
 
@@ -129,7 +143,7 @@ class ManagementScriptRunnerTest {
             ManagementScriptRunner runner = new ManagementScriptRunner(script, ctx);
 
             runner.start();
-            runner.awaitStop(2000);
+            assertTrue(runner.awaitStop(ScriptWaits.LIMIT_MS));
             assertTrue(stopCalled.get());
         }
 
@@ -150,7 +164,7 @@ class ManagementScriptRunnerTest {
             ManagementScriptRunner runner = new ManagementScriptRunner(script, ctx);
 
             runner.start();
-            runner.awaitStop(2000);
+            assertTrue(runner.awaitStop(ScriptWaits.LIMIT_MS));
             assertEquals(3, loopCount.get());
         }
     }
@@ -174,7 +188,7 @@ class ManagementScriptRunnerTest {
             runner.setErrorHandler((name, phase, error) -> errorPhase.set(phase));
 
             runner.start();
-            Thread.sleep(200);
+            assertTrue(runner.awaitStop(ScriptWaits.LIMIT_MS));
             assertFalse(runner.isRunning());
             assertEquals("onStart", errorPhase.get());
         }
@@ -193,7 +207,7 @@ class ManagementScriptRunnerTest {
             runner.setErrorHandler((name, phase, error) -> errorPhase.set(phase));
 
             runner.start();
-            runner.awaitStop(2000);
+            assertTrue(runner.awaitStop(ScriptWaits.LIMIT_MS));
             assertEquals("onLoop", errorPhase.get());
             assertFalse(runner.isRunning());
         }
@@ -212,7 +226,7 @@ class ManagementScriptRunnerTest {
             runner.setErrorHandler((name, phase, error) -> errorPhase.set(phase));
 
             runner.start();
-            runner.awaitStop(2000);
+            assertTrue(runner.awaitStop(ScriptWaits.LIMIT_MS));
             assertEquals("onStop", errorPhase.get());
         }
 
@@ -227,7 +241,7 @@ class ManagementScriptRunnerTest {
             ManagementScriptRunner runner = new ManagementScriptRunner(script, ctx);
 
             runner.start();
-            runner.awaitStop(2000);
+            assertTrue(runner.awaitStop(ScriptWaits.LIMIT_MS));
             assertFalse(runner.isRunning());
         }
     }
@@ -240,7 +254,6 @@ class ManagementScriptRunnerTest {
     class StartFailure {
 
         private static final String CAUSE = "no orchestrator";
-        private static final long WAIT_MS = 5000L;
 
         @ScriptManifest(name = "BadStartMgmt", version = "1.0", author = "test")
         private static final class BadStart implements ManagementScript {
@@ -266,7 +279,7 @@ class ManagementScriptRunnerTest {
 
             runner.start();
 
-            assertTrue(runner.awaitStop(WAIT_MS),
+            assertTrue(runner.awaitStop(ScriptWaits.LIMIT_MS),
                     "a run that failed to start never released its stop latch");
         }
 
@@ -285,7 +298,7 @@ class ManagementScriptRunnerTest {
             });
 
             runner.start();
-            assertTrue(runner.awaitStop(WAIT_MS));
+            assertTrue(runner.awaitStop(ScriptWaits.LIMIT_MS));
 
             assertAll(
                     () -> assertFalse(runner.isRunning()),
@@ -300,18 +313,12 @@ class ManagementScriptRunnerTest {
         }
 
         @Test
-        void stopAll_afterStartFailure_doesNotQuarantineTheRunner() {
+        void stopAll_afterStartFailure_doesNotQuarantineTheRunner() throws InterruptedException {
             ManagementScriptRuntime runtime =
                     new ManagementScriptRuntime(mock(ManagementContext.class));
             ManagementScriptRunner runner = runtime.registerScript(new BadStart());
             runner.start();
-            long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(WAIT_MS);
-            while (runner.isThreadAlive()) {
-                if (System.nanoTime() > deadline) {
-                    fail("script thread never exited");
-                }
-                Thread.onSpinWait();
-            }
+            ScriptWaits.until(() -> !runner.isThreadAlive(), "script thread never exited");
 
             runtime.stopAll();
 
@@ -373,8 +380,6 @@ class ManagementScriptRunnerTest {
 
     @Nested
     class Config {
-
-        private static final long AWAIT_MS = 2000;
 
         @TempDir
         Path configDir;
@@ -438,7 +443,7 @@ class ManagementScriptRunnerTest {
 
             runner.start();
 
-            assertTrue(updated.await(AWAIT_MS, TimeUnit.MILLISECONDS), "onConfigUpdate was called");
+            assertTrue(updated.await(ScriptWaits.LIMIT_MS, TimeUnit.MILLISECONDS), "onConfigUpdate was called");
             assertEquals(Map.of("delay", "5", "relog", "true"), captured.get().asMap());
         }
     }
@@ -466,7 +471,6 @@ class ManagementScriptRunnerTest {
     class Profiling {
 
         private static final int LOOPS = 3;
-        private static final long AWAIT_MS = 2000;
 
         @Test
         void everyLoop_isRecordedInTheProfiler_andTheStartIsTimed() {
@@ -480,7 +484,7 @@ class ManagementScriptRunnerTest {
             assertNull(runner.lastStartedAt(), "never started");
 
             runner.start();
-            assertTrue(runner.awaitStop(AWAIT_MS));
+            assertTrue(runner.awaitStop(ScriptWaits.LIMIT_MS));
 
             assertAll(
                     () -> assertEquals(LOOPS, runner.getProfiler().getLoopCount()),

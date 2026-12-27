@@ -5,6 +5,7 @@ import com.botwithus.bot.api.Navigation;
 import com.botwithus.bot.api.ScriptContext;
 import com.botwithus.bot.api.config.ConfigField;
 import com.botwithus.bot.api.config.ScriptConfig;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -18,6 +19,11 @@ import static org.mockito.Mockito.*;
  * Tests that ScriptRunner calls navigation.cleanup() after the script stops.
  */
 class ScriptRunnerCleanupTest {
+
+    @BeforeAll
+    static void loadRunner() {
+        ScriptWaits.loadScriptRunner();
+    }
 
     private static BotScript immediateStopScript() {
         return new BotScript() {
@@ -37,7 +43,7 @@ class ScriptRunnerCleanupTest {
 
         ScriptRunner runner = new ScriptRunner(immediateStopScript(), ctx);
         runner.start();
-        assertTrue(runner.awaitStop(2000), "Script should stop within timeout");
+        assertTrue(runner.awaitStop(ScriptWaits.LIMIT_MS), "Script should stop within timeout");
 
         verify(nav).cleanup();
     }
@@ -58,7 +64,7 @@ class ScriptRunnerCleanupTest {
 
         ScriptRunner runner = new ScriptRunner(errorScript, ctx);
         runner.start();
-        assertTrue(runner.awaitStop(2000));
+        assertTrue(runner.awaitStop(ScriptWaits.LIMIT_MS));
 
         verify(nav).cleanup();
     }
@@ -74,7 +80,7 @@ class ScriptRunnerCleanupTest {
             @Override public void onStart(ScriptContext ctx) {}
             @Override public int onLoop() {
                 loopStarted.countDown();
-                return 5000;
+                return Integer.MAX_VALUE; // so only the stop can end the wait
             }
             @Override public void onStop() {}
             @Override public List<ConfigField> getConfigFields() { return List.of(); }
@@ -83,10 +89,10 @@ class ScriptRunnerCleanupTest {
 
         ScriptRunner runner = new ScriptRunner(longRunning, ctx);
         runner.start();
-        assertTrue(loopStarted.await(2, TimeUnit.SECONDS));
+        assertTrue(loopStarted.await(ScriptWaits.LIMIT_MS, TimeUnit.MILLISECONDS));
 
         runner.stop();
-        assertTrue(runner.awaitStop(2000));
+        assertTrue(runner.awaitStop(ScriptWaits.LIMIT_MS));
 
         verify(nav).cleanup();
     }
@@ -100,7 +106,7 @@ class ScriptRunnerCleanupTest {
 
         ScriptRunner runner = new ScriptRunner(immediateStopScript(), ctx);
         runner.start();
-        assertTrue(runner.awaitStop(2000), "Script should stop even if cleanup throws");
+        assertTrue(runner.awaitStop(ScriptWaits.LIMIT_MS), "Script should stop even if cleanup throws");
 
         assertFalse(runner.isRunning());
     }
@@ -127,7 +133,7 @@ class ScriptRunnerCleanupTest {
 
         ScriptRunner runner = new ScriptRunner(orderTracker, ctx);
         runner.start();
-        assertTrue(runner.awaitStop(2000));
+        assertTrue(runner.awaitStop(ScriptWaits.LIMIT_MS));
 
         assertEquals("onStop,cleanup,", callOrder.toString());
     }

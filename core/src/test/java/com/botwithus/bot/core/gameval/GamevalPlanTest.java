@@ -27,7 +27,7 @@ class GamevalPlanTest {
 
     @Test
     void sameVersionAsTheShippedDb_keepsItWithoutRebuilding() {
-        GamevalPlan plan = GamevalPlan.decide(present(VERSION), NO_LOCAL, Optional.of("1729"));
+        GamevalPlan plan = GamevalPlan.decide(present(VERSION), NO_LOCAL, () -> Optional.of("1729"));
 
         assertEquals(new GamevalPlan.UseShippedCurrent(VERSION), plan);
     }
@@ -35,7 +35,7 @@ class GamevalPlanTest {
     @Test
     void differentVersionFromTheShippedDb_rebuilds() {
         GamevalPlan plan = GamevalPlan.decide(present(VERSION), NO_LOCAL,
-                Optional.of(Integer.toString(OTHER_VERSION)));
+                () -> Optional.of(Integer.toString(OTHER_VERSION)));
 
         assertEquals(new GamevalPlan.BuildThenSwap(VERSION), plan);
     }
@@ -43,14 +43,14 @@ class GamevalPlanTest {
     @Test
     void anUnversionedShippedDb_rebuilds() {
         // Every DB baked by the offline Python tool predates meta.index_version.
-        GamevalPlan plan = GamevalPlan.decide(present(VERSION), NO_LOCAL, Optional.empty());
+        GamevalPlan plan = GamevalPlan.decide(present(VERSION), NO_LOCAL, () -> Optional.empty());
 
         assertEquals(new GamevalPlan.BuildThenSwap(VERSION), plan);
     }
 
     @Test
     void aNegativeVersion_comparesAsItsDecimalString() {
-        GamevalPlan plan = GamevalPlan.decide(present(NEGATIVE_VERSION), NO_LOCAL, Optional.of("-12"));
+        GamevalPlan plan = GamevalPlan.decide(present(NEGATIVE_VERSION), NO_LOCAL, () -> Optional.of("-12"));
 
         assertEquals(new GamevalPlan.UseShippedCurrent(NEGATIVE_VERSION), plan);
     }
@@ -58,7 +58,7 @@ class GamevalPlanTest {
     @Test
     void aPaddedShippedVersion_isNotTheSameVersion() {
         // meta stores no padding; a string that merely parses to the same int is not a match.
-        GamevalPlan plan = GamevalPlan.decide(present(VERSION), NO_LOCAL, Optional.of("01729"));
+        GamevalPlan plan = GamevalPlan.decide(present(VERSION), NO_LOCAL, () -> Optional.of("01729"));
 
         assertEquals(new GamevalPlan.BuildThenSwap(VERSION), plan);
     }
@@ -67,7 +67,7 @@ class GamevalPlanTest {
     void aLocalBuildOfTheProbedVersion_winsOverTheShippedDb() {
         IntFunction<Optional<Path>> local = v -> v == VERSION ? Optional.of(LOCAL) : Optional.empty();
 
-        GamevalPlan plan = GamevalPlan.decide(present(VERSION), local, Optional.of("1729"));
+        GamevalPlan plan = GamevalPlan.decide(present(VERSION), local, () -> Optional.of("1729"));
 
         assertEquals(new GamevalPlan.UseLocal(LOCAL, VERSION), plan);
     }
@@ -77,7 +77,7 @@ class GamevalPlanTest {
         IntFunction<Optional<Path>> local =
                 v -> v == OTHER_VERSION ? Optional.of(LOCAL) : Optional.empty();
 
-        GamevalPlan plan = GamevalPlan.decide(present(VERSION), local, Optional.empty());
+        GamevalPlan plan = GamevalPlan.decide(present(VERSION), local, () -> Optional.empty());
 
         assertEquals(new GamevalPlan.BuildThenSwap(VERSION), plan);
     }
@@ -85,7 +85,7 @@ class GamevalPlanTest {
     @Test
     void notFound_keepsTheShippedDb() {
         GamevalPlan plan = GamevalPlan.decide(
-                new GamevalPlan.Probe.Probed(new GamevalIndexVersion.Absent()), NO_LOCAL, Optional.empty());
+                new GamevalPlan.Probe.Probed(new GamevalIndexVersion.Absent()), NO_LOCAL, () -> Optional.empty());
 
         GamevalPlan.UseShipped shipped = assertInstanceOf(GamevalPlan.UseShipped.class, plan);
         assertTrue(shipped.reason().contains("no gameval index"), shipped.reason());
@@ -95,7 +95,7 @@ class GamevalPlanTest {
     void aFailedProbe_keepsTheShippedDb() {
         GamevalPlan plan = GamevalPlan.decide(
                 new GamevalPlan.Probe.Probed(new GamevalIndexVersion.Failed(NXTCache.NXT_ERR_IO, "connection lost")),
-                NO_LOCAL, Optional.empty());
+                NO_LOCAL, () -> Optional.empty());
 
         GamevalPlan.UseShipped shipped = assertInstanceOf(GamevalPlan.UseShipped.class, plan);
         assertTrue(shipped.reason().contains("rc=4: connection lost"), shipped.reason());
@@ -108,7 +108,7 @@ class GamevalPlanTest {
         GamevalPlan plan = GamevalPlan.decide(new GamevalPlan.Probe.Unavailable(reason),
                 v -> {
                     throw new AssertionError("no version, so no local lookup");
-                }, Optional.of("1729"));
+                }, () -> Optional.of("1729"));
 
         assertEquals(new GamevalPlan.UseShipped(reason), plan);
     }

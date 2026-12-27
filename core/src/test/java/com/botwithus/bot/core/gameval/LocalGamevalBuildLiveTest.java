@@ -65,8 +65,8 @@ class LocalGamevalBuildLiveTest {
         cacheDir = explicit != null ? Path.of(explicit)
                 : GameCacheCandidates.forEnvironment(System::getenv).stream()
                         .filter(CacheSourceResolver::holdsGameCache).findFirst().orElse(null);
-        assumeTrue(cacheDir != null && Files.isRegularFile(cacheDir.resolve(GAMEVAL_JCACHE)),
-                "no local game cache with " + GAMEVAL_JCACHE);
+        assertTrue(cacheDir != null && Files.isRegularFile(cacheDir.resolve(GAMEVAL_JCACHE)),
+                () -> "no local game cache with " + GAMEVAL_JCACHE + " (looked at " + cacheDir + ")");
     }
 
     @Test
