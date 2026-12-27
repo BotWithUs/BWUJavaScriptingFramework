@@ -13,8 +13,6 @@ import java.util.OptionalLong;
  */
 public final class GameWindows {
 
-    /** Stops the walk over the desktop's top-level windows should it never end. */
-    private static final int MAX_TOP_LEVEL_WINDOWS = 65_536;
     private static final boolean IS_WINDOWS = System.getProperty("os.name", "").startsWith("Windows");
 
     private GameWindows() {
@@ -22,27 +20,32 @@ public final class GameWindows {
 
     /**
      * The game window of the process {@code pid}: its largest visible top-level
-     * window that no other window owns, or empty when it shows none.
+     * window that no other window owns, or empty when it shows none. One with
+     * nothing to draw into, as while minimised, counts at the size it has when
+     * neither minimised nor maximised, and one of no size even then is not the
+     * game's unless it is minimised ({@link CandidateWindow#largest}).
      */
     public static OptionalLong mainWindowOf(long pid) {
         if (!IS_WINDOWS) {
             return OptionalLong.empty();
         }
-        long best = 0L;
-        long bestArea = -1L;
-        long window = User32.nextTopLevelWindow(0L);
-        for (int seen = 0; window != 0L && seen < MAX_TOP_LEVEL_WINDOWS; seen++) {
-            if (isCandidate(window, pid)) {
-                long area = User32.clientAreaOnScreen(window)
-                        .map(a -> (long) a.width() * a.height()).orElse(0L);
-                if (area > bestArea) {
-                    best = window;
-                    bestArea = area;
-                }
-            }
-            window = User32.nextTopLevelWindow(window);
+        return CandidateWindow.largest(User32.topLevelWindows().stream()
+                .filter(window -> isCandidate(window, pid))
+                .map(GameWindows::describe)
+                .toList());
+    }
+
+    /**
+     * What {@link #mainWindowOf} goes by for {@code window}. A window that is
+     * just being minimised or restored has an empty client area too, for as long
+     * as its thread takes over it, without counting as minimised.
+     */
+    static CandidateWindow describe(long window) {
+        if (User32.isIconic(window)) {
+            return new CandidateWindow(window, true, User32.restoredArea(window));
         }
-        return best == 0L ? OptionalLong.empty() : OptionalLong.of(best);
+        long area = User32.clientAreaOnScreen(window).map(a -> (long) a.width() * a.height()).orElse(0L);
+        return new CandidateWindow(window, false, area > 0L ? area : User32.restoredArea(window));
     }
 
     private static boolean isCandidate(long window, long pid) {
