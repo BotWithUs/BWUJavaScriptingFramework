@@ -45,6 +45,12 @@ public interface KeyboardAPI {
     int MAX_HOLD_MS = 30_000;
 
     /**
+     * Longest hold {@link #holdKey(int, int)} accepts, in milliseconds. Longer than
+     * {@link #MAX_HOLD_MS} because this hold does not block other calls.
+     */
+    int MAX_KEY_DOWN_MS = 120_000;
+
+    /**
      * Presses and releases one key with no hold. Same as
      * {@code sendKey(virtualKey, 0)}.
      *
@@ -90,16 +96,24 @@ public interface KeyboardAPI {
      * Presses one key and returns while it is still down, so the script can act during
      * the hold. The key repeats as a held key does, until {@link #releaseKey()}.
      *
+     * <p>For example, cooking an inventory with Space held, so that it confirms the
+     * make dialog each click on the range opens:</p>
+     *
      * <pre>{@code
-     * if (api.holdKey(VK_1, 2_000) == KeyResult.SENT) {
+     * if (api.holdKey(VK_SPACE, KeyboardAPI.MAX_KEY_DOWN_MS) == KeyResult.SENT) {
      *     try {
-     *         api.queueAction(action);
-     *         Thread.sleep(600); // queueAction returns once queued, not once done
+     *         for (int i = 0; i < rawFood; i++) {
+     *             api.queueAction(clickRange);
+     *             Thread.sleep(1_800); // 3 ticks
+     *         }
      *     } finally {
      *         api.releaseKey();
      *     }
      * }
      * }</pre>
+     *
+     * <p>{@code queueAction} returns once the action is queued, not once it is done, so
+     * wait before releasing a key the last action still needs.</p>
      *
      * <p>The key also comes up by itself after {@code maxHoldMs}, when the render view
      * loses focus, when the connection to the agent closes, and when the script that
@@ -117,7 +131,7 @@ public interface KeyboardAPI {
      *
      * @param virtualKey Win32 virtual-key code, {@code 0} to {@link #MAX_VIRTUAL_KEY}
      * @param maxHoldMs  when the agent releases the key if nothing else has,
-     *                   {@code 1} to {@link #MAX_HOLD_MS}
+     *                   {@code 1} to {@link #MAX_KEY_DOWN_MS}
      * @return {@link KeyResult#SENT} when the key is down; any other result means there is
      *         no hold to release
      * @throws IllegalArgumentException if {@code virtualKey} or {@code maxHoldMs} is out of range

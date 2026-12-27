@@ -56,7 +56,7 @@ final class KeyHoldBinding {
     /** See {@link KeyboardAPI#holdKey(int, int)}. */
     KeyResult holdKey(int virtualKey, int maxHoldMs) {
         KeyboardBinding.checkRange("virtualKey", virtualKey, 0, KeyboardAPI.MAX_VIRTUAL_KEY);
-        KeyboardBinding.checkRange("maxHoldMs", maxHoldMs, MIN_HOLD_MS, KeyboardAPI.MAX_HOLD_MS);
+        KeyboardBinding.checkRange("maxHoldMs", maxHoldMs, MIN_HOLD_MS, KeyboardAPI.MAX_KEY_DOWN_MS);
         String owner = tags.owner();
         refuseRevokedScript();
         synchronized (lock) {
