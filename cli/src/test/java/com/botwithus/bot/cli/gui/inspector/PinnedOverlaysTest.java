@@ -1,5 +1,7 @@
 package com.botwithus.bot.cli.gui.inspector;
 
+import com.botwithus.bot.cli.gui.inspector.PinnedOverlays.Applied;
+import com.botwithus.bot.cli.gui.inspector.PinnedOverlays.OnGame;
 import com.botwithus.bot.cli.gui.inspector.PinnedOverlays.Visibility;
 import com.botwithus.bot.core.window.ClientArea;
 
@@ -20,7 +22,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Whether a pinned window is drawn, hidden or unpinned as its game's window and
- * process come and go, frame by frame, on a desktop and a clock the test sets.
+ * process come and go, and owned by that window as the game stops and starts
+ * responding, frame by frame, on a desktop and a clock the test sets.
  */
 class PinnedOverlaysTest {
 
@@ -31,6 +34,9 @@ class PinnedOverlaysTest {
     private static final long WINDOW = 11L;
     private static final long NEW_WINDOW = 22L;
     private static final long OTHER_WINDOW = 33L;
+    private static final long NO_OWNER = 0L;
+    /** The pinned window's own OS window, new and with nothing set on it yet. */
+    private static final Applied NEW_OVERLAY = new Applied(71L, 72L, false, 1f, NO_OWNER);
     private static final ClientArea AREA = new ClientArea(100, 50, 800, 600);
     private static final long FRAME_NANOS = 16_666_667L;
     /** Just over a second of frames: a change in the game is noticed within this many. */
@@ -47,6 +53,7 @@ class PinnedOverlaysTest {
         private final Set<Long> running = new HashSet<>();
         private final Map<Long, Long> windowOf = new HashMap<>();
         private final Set<Long> minimised = new HashSet<>();
+        private final Set<Long> hung = new HashSet<>();
         private int lookups;
         private int processChecks;
         /** The window whose client area was last asked for. */
@@ -69,6 +76,11 @@ class PinnedOverlaysTest {
             lookups++;
             lastPlacedOn = window;
             return minimised.contains(window) ? Optional.empty() : Optional.of(AREA);
+        }
+
+        @Override
+        public boolean isHung(long window) {
+            return hung.contains(window);
         }
 
         @Override
@@ -129,6 +141,11 @@ class PinnedOverlaysTest {
     /** The class of a window pinned above every window: any title not on a game this frame has it. */
     private Object aboveAllClass() {
         return overlays.windowClass("on no game", false);
+    }
+
+    /** What a window pinned to the game window {@code game}, letting the mouse through, should have now. */
+    private Applied wantedOn(long game) {
+        return overlays.wanted(NEW_OVERLAY.handle(), NEW_OVERLAY, true, false, new OnGame(game, AREA));
     }
 
     private void startShowing(long window) {
@@ -278,5 +295,42 @@ class PinnedOverlaysTest {
         int seconds = Math.toIntExact(TEN_MINUTES * FRAME_NANOS / 1_000_000_000L);
         assertTrue(desktop.processChecks > seconds / 2 && desktop.processChecks <= seconds + 1,
                 desktop.processChecks + " checks in " + seconds + " seconds");
+    }
+
+    @Test
+    void gameHung_doesNotOwnItsWindow_untilItHasRespondedForASecond() {
+        assertEquals(WINDOW, wantedOn(WINDOW).owner(), "owner while the game responds");
+        desktop.hung.add(WINDOW);
+        for (int i = 0; i < NOTICED_WITHIN; i++) {
+            now += FRAME_NANOS;
+            assertEquals(NO_OWNER, wantedOn(WINDOW).owner(), "owner in hung frame " + i);
+        }
+        desktop.hung.clear();
+
+        now += HungGames.STEADY_NANOS - 1;
+        assertEquals(NO_OWNER, wantedOn(WINDOW).owner(), "owner just before a second");
+        now++;
+        assertEquals(WINDOW, wantedOn(WINDOW).owner(), "owner after a second");
+    }
+
+    @Test
+    void oneOfTwoGamesHung_onlyThatOneLosesItsWindow() {
+        desktop.hung.add(WINDOW);
+
+        assertAll(
+                () -> assertEquals(NO_OWNER, wantedOn(WINDOW).owner(), "owner on the hung game"),
+                () -> assertEquals(OTHER_WINDOW, wantedOn(OTHER_WINDOW).owner(), "owner on the other game"));
+    }
+
+    @Test
+    void gameHung_windowStaysOnIt_unowned_notTopmost() {
+        startShowing(WINDOW);
+        desktop.hung.add(WINDOW);
+
+        assertEquals(Visibility.SHOWN, frame());
+
+        assertPinnedOn(WINDOW);
+        assertEquals(new Applied(NEW_OVERLAY.handle(), NEW_OVERLAY.window(), false,
+                PinnedOverlays.PINNED_OPACITY, NO_OWNER), wantedOn(WINDOW));
     }
 }

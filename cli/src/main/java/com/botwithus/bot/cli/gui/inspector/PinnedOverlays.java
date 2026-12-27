@@ -86,7 +86,7 @@ final class PinnedOverlays {
     }
 
     /**
-     * What {@link #visibility} asks the desktop about a game. Package-private
+     * What {@link #visibility} and {@link #wanted} ask the desktop about a game. Package-private
      * so {@code PinnedOverlaysTest} can answer without a game or a display.
      */
     interface GameProbe {
@@ -99,6 +99,9 @@ final class PinnedOverlays {
 
         /** As {@link GameWindows#shownClientArea}. */
         Optional<ClientArea> shownClientArea(long window);
+
+        /** As {@link GameWindows#isHung}. */
+        boolean isHung(long window);
 
         /** Whether the process {@code pid} is still running. */
         boolean isAlive(long pid);
@@ -120,6 +123,11 @@ final class PinnedOverlays {
         @Override
         public Optional<ClientArea> shownClientArea(long window) {
             return GameWindows.shownClientArea(window);
+        }
+
+        @Override
+        public boolean isHung(long window) {
+            return GameWindows.isHung(window);
         }
 
         @Override
@@ -157,23 +165,26 @@ final class PinnedOverlays {
     /** Game windows Windows would not let own a window: these get the foreground fallback. */
     private final Set<Long> unownable = new HashSet<>();
     /** Which games have stopped responding: these own no window for now. */
-    private final HungGames hungGames = new HungGames(GameWindows::isHung, System::nanoTime);
+    private final HungGames hungGames;
     private final double[] cursorX = new double[1];
     private final double[] cursorY = new double[1];
     private final int[] width = new int[1];
     private final int[] height = new int[1];
 
     /**
-     * What was last set on one OS window.
+     * What was last set on one OS window. Package-private for {@code PinnedOverlaysTest}.
      *
      * @param window the Win32 window, or 0 where none was asked for
      * @param owner  the window set as its owner, or 0 for none
      */
-    private record Applied(long handle, long window, boolean isTopmost, float opacity, long owner) {
+    record Applied(long handle, long window, boolean isTopmost, float opacity, long owner) {
     }
 
-    /** A window pinned to the game window {@code game}, whose client area is {@code area} this frame. */
-    private record OnGame(long game, ClientArea area) {
+    /**
+     * A window pinned to the game window {@code game}, whose client area is {@code area} this frame.
+     * Package-private for {@code PinnedOverlaysTest}.
+     */
+    record OnGame(long game, ClientArea area) {
     }
 
     private record Size(float width, float height) {
@@ -187,6 +198,7 @@ final class PinnedOverlays {
     PinnedOverlays(GameProbe probe, LongSupplier nanoClock) {
         this.probe = probe;
         this.nanoClock = nanoClock;
+        this.hungGames = new HungGames(probe::isHung, nanoClock);
         int topmost = PINNED_FLAGS | ImGuiViewportFlags.TopMost;
         passThrough.setViewportFlagsOverrideSet(topmost | ImGuiViewportFlags.NoInputs);
         interactive.setViewportFlagsOverrideSet(topmost);
@@ -333,8 +345,8 @@ final class PinnedOverlays {
         windows.put(title, apply(last, wanted(handle, last, isPinned, isInteractive, onGame)));
     }
 
-    /** What the OS window should have now. */
-    private Applied wanted(long handle, Applied last, boolean isPinned, boolean isInteractive, OnGame onGame) {
+    /** What the OS window should have now. Package-private for {@code PinnedOverlaysTest}. */
+    Applied wanted(long handle, Applied last, boolean isPinned, boolean isInteractive, OnGame onGame) {
         float opacity = isPinned && !isInteractive ? PINNED_OPACITY : OPAQUE;
         long window = onGame != null || last.owner() != NO_WINDOW ? win32Window(handle, last) : last.window();
         if (onGame == null || unownable.contains(onGame.game())) {
