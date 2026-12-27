@@ -4,6 +4,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
+import java.nio.file.DirectoryIteratorException;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -213,9 +214,10 @@ public final class RunningClientCache {
     /**
      * The single immediate subdirectory of {@code cacheFolder} holding a cache.
      * Empty when none does, and <b>also</b> empty when several do — see the
-     * class javadoc for why ambiguity declines rather than guesses.
+     * class javadoc for why ambiguity declines rather than guesses. Package-private so
+     * a test can give it a folder whose listing fails part-way.
      */
-    private static Optional<Resolution> soleCacheUnder(Path cacheFolder) {
+    static Optional<Resolution> soleCacheUnder(Path cacheFolder) {
         List<Path> holders = new ArrayList<>();
         try (DirectoryStream<Path> entries = Files.newDirectoryStream(cacheFolder)) {
             for (Path entry : entries) {
@@ -223,7 +225,7 @@ public final class RunningClientCache {
                     holders.add(entry);
                 }
             }
-        } catch (IOException e) {
+        } catch (IOException | DirectoryIteratorException e) {
             log.debug("cannot list {}: {}", cacheFolder, e.getMessage());
             return Optional.empty();
         }

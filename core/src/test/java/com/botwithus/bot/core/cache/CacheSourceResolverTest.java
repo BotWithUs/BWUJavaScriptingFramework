@@ -7,6 +7,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.nio.file.attribute.AclEntry;
 import java.nio.file.attribute.AclEntryPermission;
@@ -21,6 +22,7 @@ import java.util.function.UnaryOperator;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
@@ -79,6 +81,11 @@ class CacheSourceResolverTest {
     @Test
     void anAbsentDirectoryIsNotAGameCache(@TempDir Path dir) {
         assertFalse(CacheSourceResolver.holdsGameCache(dir.resolve("never-created")));
+    }
+
+    @Test
+    void aFolderWhoseListingFailsPartWayIsNotAGameCache() throws IOException {
+        assertFalse(CacheSourceResolver.holdsGameCache(FailingFolder.listing()));
     }
 
     // ------------------------------------------------------- The precedence
@@ -211,7 +218,8 @@ class CacheSourceResolverTest {
     @Test
     void anOverrideThatIsNotAPathIsRefused(@TempDir Path dir) throws IOException {
         String text = dir + "\0";
-        assertOverrideRefused(dir, text, text + " is not a valid path");
+        String reason = assertThrows(InvalidPathException.class, () -> Path.of(text)).getReason();
+        assertOverrideRefused(dir, text, text + " is not a valid path: " + reason);
     }
 
     @Test
@@ -243,6 +251,8 @@ class CacheSourceResolverTest {
         assertTrue(refused.isExplicit(), "the operator's own setting caused this");
         String expected = "-D" + CacheSourceResolver.PATH_PROPERTY + "=" + problem;
         assertTrue(refused.reason().startsWith(expected), () -> expected + " <- " + refused.reason());
+        assertTrue(refused.reason().endsWith(". Correct or remove it; no other cache is used in its place"),
+                refused::reason);
     }
 
     // --------------------------------------------- The running-client tier
