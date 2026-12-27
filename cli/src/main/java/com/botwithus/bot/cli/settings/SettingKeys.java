@@ -224,9 +224,11 @@ public final class SettingKeys {
     public static final SettingKey<FreeToPlayRouting> WALK_FREE_TO_PLAY = new SettingKey<>(
             "walking.freeToPlay", "Free-to-play routing",
             "Keep a free-to-play account off members routes: no charter ships, gliders, fairy rings "
-                    + "or members transports, and no walking onto members land. A members account is "
-                    + "never restricted. Needs an up-to-date worldwalker.dll and map data.",
-            new SettingType.Choice<>(List.of(FreeToPlayRouting.values())), FreeToPlayRouting.OFF);
+                    + "or members transports, and no walking onto members land. A goal only members can "
+                    + "reach has no route then. A members account is never restricted. "
+                    + "Needs an up-to-date worldwalker.dll and map data.",
+            new SettingType.Choice<>(List.of(FreeToPlayRouting.values())),
+            FreeToPlayRouting.RESTRICT_WHEN_FREE_TO_PLAY);
 
     /** Every known key, in settings-page order. Immutable. */
     public static final List<SettingKey<?>> ALL = catalogue();

@@ -186,6 +186,11 @@ public class GameAPIImpl implements GameAPI {
      */
     private static final int LEASE_ACQUIRE_ATTEMPTS = 3;
 
+    /** Why a free account may have got no route; a script only sees "failed" or "not found". */
+    private static final String FREE_TO_PLAY_NOTE = "It was planned for a free account, without members"
+            + " land and members transport, so a goal only members can reach has no route."
+            + " Setting walking.freeToPlay to OFF plans as a member.";
+
     /**
      * Varps holding the local player's current and maximum life points. The
      * snapshot has no health field — {@code LocalPlayer} in the mapping stops
@@ -347,6 +352,9 @@ public class GameAPIImpl implements GameAPI {
 
     /** Whether walks may plan as free-to-play; see {@link #setRestrictFreeToPlay(boolean)}. */
     private volatile boolean isRestrictingFreeToPlay;
+
+    /** The last goal reported by {@link #reportNoFreeRoute}, so a polling script logs it once. */
+    private final AtomicReference<WwGoal> lastGoalWithoutFreeRoute = new AtomicReference<>();
 
     /**
      * The path overlay of every walk whose executor has not finished, so a
@@ -1589,6 +1597,9 @@ public class GameAPIImpl implements GameAPI {
             }
             status = executor.get();
             log.info("WorldWalker walk to ({},{}) finished: {}", x, y, status);
+            if (status == WwStatus.FAILED && moves.isFreeToPlay()) {
+                log.warn("WorldWalker walk to ({},{}) failed. {}", x, y, FREE_TO_PLAY_NOTE);
+            }
         } catch (Throwable t) {
             log.warn("WorldWalker executor threw", t);
         } finally {
@@ -1703,7 +1714,9 @@ public class GameAPIImpl implements GameAPI {
         WwGoal goal = new WwGoal(x, y, lp.plane(), 0);
         try {
             DisabledMoves moves = DisabledMoves.forWalk(isRestrictingFreeToPlay, lp);
-            return lazyWorldWalker().query(start, goal, null, currentInstance(), moves) != null;
+            WwPathResult route = lazyWorldWalker().query(start, goal, null, currentInstance(), moves);
+            reportNoFreeRoute(route, goal, moves);
+            return route != null;
         } catch (RuntimeException e) {
             log.debug("isReachable query failed: {}", e.toString());
             return false;
@@ -1742,8 +1755,10 @@ public class GameAPIImpl implements GameAPI {
         WwGoal goal = new WwGoal(toX, toY, plane, 0);
         List<WwArea> avoid = avoidAreas(effective);
         try {
-            return toPathResult(lazyWorldWalker().query(start, goal, null, currentInstance(),
-                    walkMoves(effective), avoid));
+            DisabledMoves moves = walkMoves(effective);
+            WwPathResult route = lazyWorldWalker().query(start, goal, null, currentInstance(), moves, avoid);
+            reportNoFreeRoute(route, goal, moves);
+            return toPathResult(route);
         } catch (IllegalStateException e) {
             // A library too old for avoid areas: refusing loudly is the contract, since a
             // "not found" here would read as "no route avoids them".
@@ -1758,11 +1773,26 @@ public class GameAPIImpl implements GameAPI {
         WwTile start = new WwTile(fromX, fromY, plane);
         WwGoal goal = new WwGoal(toX, toY, plane, 0);
         try {
-            return toPathResult(lazyWorldWalker().query(start, goal, null, currentInstance(), walkMoves()));
+            DisabledMoves moves = walkMoves();
+            WwPathResult route = lazyWorldWalker().query(start, goal, null, currentInstance(), moves);
+            reportNoFreeRoute(route, goal, moves);
+            return toPathResult(route);
         } catch (RuntimeException e) {
             log.debug("findPath query failed: {}", e.toString());
             return notFoundPath();
         }
+    }
+
+    /**
+     * Logs why a query planned for a free account found nothing, once per goal in a
+     * row. A script only sees "not found", the same as for a goal nobody can reach.
+     * Package-private so it is testable without the native library.
+     */
+    void reportNoFreeRoute(WwPathResult route, WwGoal goal, DisabledMoves moves) {
+        if (route != null || !moves.isFreeToPlay() || goal.equals(lastGoalWithoutFreeRoute.getAndSet(goal))) {
+            return;
+        }
+        log.info("No route to ({},{},{}). {}", goal.x(), goal.y(), goal.plane(), FREE_TO_PLAY_NOTE);
     }
 
     /** {@code result} as the api shape, links included; not found for {@code null}. */

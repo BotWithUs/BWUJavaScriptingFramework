@@ -2,6 +2,7 @@ package com.botwithus.bot.core.worldwalker;
 
 import com.botwithus.bot.api.model.WorldPathConfig;
 import com.botwithus.bot.api.snapshot.LocalPlayer;
+import com.botwithus.bot.api.snapshot.Skill;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -20,6 +21,12 @@ class DisabledMovesTest {
 
     /** {@code WW_RESTRICT_FREE_TO_PLAY} in {@code worldwalker_c.h}: {@code (1u << 31)}. */
     private static final int HEADER_BIT = 0x8000_0000;
+    private static final int TILE_X = 3222;
+    private static final int TILE_Y = 3218;
+    private static final int UNRESOLVED = -1;
+    /** Constitution as a new account has it. */
+    private static final Skill CONSTITUTION = new Skill(3, 1154, 10, 10);
+    private static final Skill UNTRAINED = new Skill(0, 0, 1, 1);
 
     @Test
     void theBit_matchesTheHeader() {
@@ -46,6 +53,29 @@ class DisabledMovesTest {
     @Test
     void settingOn_withNoLocalPlayer_plansUnrestricted() {
         assertEquals(DisabledMoves.NONE, DisabledMoves.forWalk(true, null));
+    }
+
+    @Test
+    void settingOn_beforeTheStatsArrive_plansUnrestricted() {
+        assertAll(
+                () -> assertEquals(DisabledMoves.NONE,
+                        DisabledMoves.forWalk(true, self(false, TILE_X, TILE_Y, 0, List.of()))),
+                () -> assertEquals(DisabledMoves.NONE,
+                        DisabledMoves.forWalk(true, self(false, TILE_X, TILE_Y, 0, List.of(UNTRAINED)))),
+                () -> assertEquals(DisabledMoves.FREE_TO_PLAY, DisabledMoves.forWalk(true,
+                        self(false, TILE_X, TILE_Y, 0, List.of(UNTRAINED, CONSTITUTION)))));
+    }
+
+    @Test
+    void settingOn_beforeTheTileResolves_plansUnrestricted() {
+        List<Skill> skills = List.of(CONSTITUTION);
+        assertAll(
+                () -> assertEquals(DisabledMoves.NONE,
+                        DisabledMoves.forWalk(true, self(false, UNRESOLVED, TILE_Y, 0, skills))),
+                () -> assertEquals(DisabledMoves.NONE,
+                        DisabledMoves.forWalk(true, self(false, TILE_X, UNRESOLVED, 0, skills))),
+                () -> assertEquals(DisabledMoves.NONE,
+                        DisabledMoves.forWalk(true, self(false, TILE_X, TILE_Y, UNRESOLVED, skills))));
     }
 
     @Test
@@ -165,7 +195,11 @@ class DisabledMovesTest {
     }
 
     private static LocalPlayer self(boolean isMember) {
-        return new LocalPlayer(0, 0, 3222, 3218, 0, 0, -1, -1, 0, -1, 0, isMember, -1,
-                LocalPlayer.HEALTH_UNKNOWN, LocalPlayer.HEALTH_UNKNOWN, List.of());
+        return self(isMember, TILE_X, TILE_Y, 0, List.of(CONSTITUTION));
+    }
+
+    private static LocalPlayer self(boolean isMember, int x, int y, int plane, List<Skill> skills) {
+        return new LocalPlayer(0, 0, x, y, plane, 0, -1, -1, 0, -1, 0, isMember, -1,
+                LocalPlayer.HEALTH_UNKNOWN, LocalPlayer.HEALTH_UNKNOWN, skills);
     }
 }

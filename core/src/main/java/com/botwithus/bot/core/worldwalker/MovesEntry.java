@@ -18,7 +18,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *   <li>a non-empty mask takes the twin when the library has it;</li>
  *   <li>otherwise it falls back to the plain entry point, unrestricted, and warns
  *       once per entry point for the life of the process. Refusing the walk instead
- *       would turn an opt-in routing preference into a dead walker on every host
+ *       would turn a routing preference into a dead walker on every host
  *       that has not updated its library.</li>
  * </ul>
  *
