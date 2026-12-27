@@ -65,12 +65,10 @@ public class RpcClient implements AutoCloseable {
     private static final int ID_RECONNECT_STRIDE = 1_000_000;
     private final ReentrantLock pipeLock = new ReentrantLock();
     private final Condition dataAvailable = pipeLock.newCondition();
-    private final ScheduledExecutorService watchdog =
-            Executors.newSingleThreadScheduledExecutor(r -> {
-                Thread t = new Thread(r, "rpc-watchdog");
-                t.setDaemon(true);
-                return t;
-            });
+    /** Its thread is created by the first call, often a script's, and inherits nothing from it. */
+    private final ScheduledExecutorService watchdog = Executors.newSingleThreadScheduledExecutor(
+            r -> Thread.ofPlatform().name("rpc-watchdog").daemon(true).inheritInheritableThreadLocals(false)
+                    .unstarted(r));
 
     private Consumer<Throwable> disconnectHandler;
     private volatile boolean running;
@@ -327,19 +325,29 @@ public class RpcClient implements AutoCloseable {
             return;
         }
         running = true;
-        String connName = this.connectionName;
         // Platform, not virtual: this is the thread every RPC response arrives
         // on, so it must never be starved by whatever else is running. A
         // virtual reader shares its carrier pool with script threads, and a
         // CPU-bound script (which is never preempted off a carrier) would
         // otherwise stall RPC for every connected client. See ScriptRunner's
         // rule-exception note and CLAUDE.md "Java rules exceptions".
-        Thread.ofPlatform().name("rpc-reader").daemon(true).start(() -> {
-            if (connName != null) {
-                ConnectionContext.set(connName);
+        Thread.ofPlatform().name("rpc-reader").daemon(true).inheritInheritableThreadLocals(false)
+                .start(forThisConnection(this::readerLoop));
+    }
+
+    /**
+     * {@code action} with its thread's output attributed to this connection. For threads
+     * that inherit nothing from whoever started them, which would be the script whose
+     * call did.
+     */
+    private Runnable forThisConnection(Runnable action) {
+        String name = this.connectionName;
+        return () -> {
+            if (name != null) {
+                ConnectionContext.set(name);
             }
-            readerLoop();
-        });
+            action.run();
+        };
     }
 
     /**
@@ -557,16 +565,24 @@ public class RpcClient implements AutoCloseable {
         }
     }
 
+    /**
+     * Tells the disconnect handler on a thread of its own, which runs the recovery. That is
+     * the host's work, but the thread is started by whichever call found the pipe broken.
+     * If it inherited that caller's script, a recovery that outlives the script's access
+     * would be refused, and every topic lost for all scripts.
+     */
     private void notifyDisconnect(Throwable disconnectCause) {
         Consumer<Throwable> cb = this.disconnectHandler;
         if (cb == null) {
             return;
         }
-        Thread.startVirtualThread(() -> {
-            try { cb.accept(disconnectCause); } catch (RuntimeException ex) {
+        Thread.ofVirtual().inheritInheritableThreadLocals(false).start(forThisConnection(() -> {
+            try {
+                cb.accept(disconnectCause);
+            } catch (RuntimeException ex) {
                 log.warn("disconnectHandler threw: {}", ex.getMessage());
             }
-        });
+        }));
     }
 
     /**

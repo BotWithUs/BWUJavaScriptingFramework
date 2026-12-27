@@ -22,6 +22,7 @@ import com.botwithus.bot.cli.management.Target;
 import com.botwithus.bot.cli.management.TargetLabels;
 import com.botwithus.bot.core.config.ManagementSettingsStore;
 import com.botwithus.bot.core.impl.GameAPIImpl;
+import com.botwithus.bot.core.runtime.ManagementCallerTag;
 import com.botwithus.bot.core.runtime.ManagementScriptRunner;
 import com.botwithus.bot.core.runtime.ManagementScriptRuntime;
 import com.botwithus.bot.core.runtime.RunnerListener;
@@ -43,6 +44,7 @@ import java.util.function.Supplier;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
@@ -57,6 +59,7 @@ import static org.mockito.Mockito.when;
 class LiveInspectorSourceTest {
 
     private static final int ITEM = 1515;
+    private static final long STOP_LIMIT_MS = 60_000L;
     private static final String BREAKS_NAME = "Break Scheduler";
     private static final InspectorSubject.ManagementScript BREAKS =
             new InspectorSubject.ManagementScript(BREAKS_NAME);
@@ -137,6 +140,26 @@ class LiveInspectorSourceTest {
                 () -> assertEquals(List.of(TestScripts.WithUi.NAME, TestScripts.WithUi.NAME, TestScripts.WithUi.NAME),
                         tags),
                 () -> assertNull(gate.current(), "the drawing thread is the host's again"));
+    }
+
+    @Test
+    void aManagementScriptsUi_runsAsTheManagementScript() {
+        ManagementCallerTag tag = new ManagementCallerTag();
+        List<String> tags = new ArrayList<>();
+        runtime.setCallerTag(tag);
+        ManagementScriptRunner runner = runtime.registerScript(
+                new TestScripts.ManagementWithUi(new TagRecorder(tag::current, tags)));
+        runner.start();
+        assertTrue(runner.awaitStop(STOP_LIMIT_MS), "it ends after its first loop");
+
+        ScriptUI ui = source.resolve(new InspectorSubject.ManagementScript(TestScripts.ManagementWithUi.NAME))
+                .orElseThrow().customUi();
+        ui.render();
+
+        assertAll(
+                () -> assertNotNull(runner.uiOwner()),
+                () -> assertEquals(List.of(runner.uiOwner()), tags),
+                () -> assertNull(tag.current(), "the drawing thread is the host's again"));
     }
 
     /** Records whom each call into the UI runs as. */

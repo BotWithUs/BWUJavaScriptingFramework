@@ -2,6 +2,7 @@ package com.botwithus.bot.core.impl;
 
 import com.botwithus.bot.api.isc.MessageBus;
 import com.botwithus.bot.api.isc.ScriptMessage;
+import com.botwithus.bot.api.runtime.ScriptRevokedException;
 import com.botwithus.bot.core.runtime.ScriptCaller;
 import com.botwithus.bot.core.runtime.ScriptGate;
 import org.junit.jupiter.api.DisplayName;
@@ -17,11 +18,14 @@ import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ScopedMessageBusTest {
 
     private static final long DELIVERY_TIMEOUT_SECONDS = 5L;
+    /** Well under the gate's wait for a revoked caller, and well over a refusal without one. */
+    private static final long MIN_WAIT_MS = 100L;
 
     /**
      * Records what the scope registers with the shared bus, so a test can invoke a
@@ -107,6 +111,24 @@ class ScopedMessageBusTest {
         shared.registered.getFirst().accept(anyMessage());
 
         assertEquals(0, seen.get());
+    }
+
+    @Test
+    @DisplayName("a handler has a thread of its own, so its refused calls wait")
+    void handler_refusedCallsWait() {
+        RecordingBus shared = new RecordingBus();
+        ScriptGate gate = new ScriptGate();
+        ScopedMessageBus scoped = new ScopedMessageBus(shared, new ScriptCaller(() -> gate, "Receiver"));
+        scoped.subscribe("ch", message -> {
+            gate.revoke("Receiver");
+            assertThrows(ScriptRevokedException.class, gate::checkCaller);
+        });
+
+        long startNanos = System.nanoTime();
+        shared.registered.getFirst().accept(anyMessage());
+        long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
+
+        assertTrue(elapsedMs >= MIN_WAIT_MS, "refused after " + elapsedMs + " ms");
     }
 
     @Test

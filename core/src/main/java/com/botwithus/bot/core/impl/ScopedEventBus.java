@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
 /**
@@ -28,7 +29,8 @@ import java.util.function.Consumer;
  *
  * <p>A revoked script's listeners are not called any more, and one that throws because
  * its script was stopped or revoked meanwhile does not cost the listeners after it the
- * event. Everything else reaches the publisher as on the shared bus.</p>
+ * event. Everything else reaches the publisher as on the shared bus, also from a listener
+ * that unsubscribed itself first.</p>
  *
  * <p>Usable again after {@link #unsubscribeAll}: a script that is restarted keeps the
  * context it was registered with.</p>
@@ -46,6 +48,8 @@ public final class ScopedEventBus implements EventBus {
     private final List<Registration> registrations = new ArrayList<>();
     /** Guards {@link #registrations}, and keeps each change to it in step with the shared bus. */
     private final Object lock = new Object();
+    /** How often the script was stopped, to tell whether that happened while a listener ran. */
+    private final AtomicInteger stops = new AtomicInteger();
 
     /**
      * A live subscription. {@code undo} is captured at {@code subscribe} while {@code T}
@@ -109,24 +113,23 @@ public final class ScopedEventBus implements EventBus {
         synchronized (lock) {
             registrations.forEach(registration -> registration.undo().run());
             registrations.clear();
+            stops.incrementAndGet();
         }
     }
 
     private void deliver(AtomicBoolean isLive, Runnable call) {
-        if (isOver(isLive)) {
+        int stopsBefore = stops.get();
+        if (!isLive.get() || caller.isRevoked()) {
             return;
         }
         try {
             caller.runShared(call);
         } catch (RuntimeException e) {
-            if (!isOver(isLive)) {
+            if (stops.get() == stopsBefore && !caller.isRevoked()) {
                 throw e;
             }
-            log.warn("Event listener of {} threw after its script was stopped: {}", caller.script(), e.toString());
+            log.warn("Event listener of {} threw after its script was stopped or revoked: {}",
+                    caller.script(), e.toString());
         }
-    }
-
-    private boolean isOver(AtomicBoolean isLive) {
-        return !isLive.get() || caller.isRevoked();
     }
 }

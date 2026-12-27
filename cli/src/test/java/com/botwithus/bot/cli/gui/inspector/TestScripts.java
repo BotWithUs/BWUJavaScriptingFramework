@@ -84,6 +84,22 @@ final class TestScripts {
         }
     }
 
+    /** A management script that draws {@code ui}. */
+    @ScriptManifest(name = ManagementWithUi.NAME)
+    static final class ManagementWithUi extends QuietManagementScript {
+        static final String NAME = "Management With UI";
+        private final ScriptUI ui;
+
+        ManagementWithUi(ScriptUI ui) {
+            this.ui = ui;
+        }
+
+        @Override
+        public ScriptUI getUI() {
+            return ui;
+        }
+    }
+
     /** A management script whose fields throw, as buggy script code may. */
     @ScriptManifest(name = "Broken")
     static final class Broken extends QuietManagementScript {

@@ -460,7 +460,7 @@ public class GameAPIImpl implements GameAPI {
         this.eventPublisher = eventPublisher;
         this.gamevals = gamevals;
         OwnerTags ownerTags = new OwnerTags(() -> scriptGate, () -> managementCallerTag, HOST_OWNER);
-        this.keyHolds = new KeyHoldBinding(rpc, ownerTags);
+        this.keyHolds = new KeyHoldBinding(rpc, ownerTags, System::nanoTime);
         this.gameUiBinding = new GameUiBinding(rpc, ownerTags, UiEventDispatcher.DEFAULT_CAPACITY);
         this.gameUiFacade = new GameUi(this, gamevals);
     }

@@ -17,6 +17,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
@@ -310,6 +311,19 @@ class ScopedEventBusTest {
             assertDoesNotThrow(() -> shared.publish(anyEvent()));
 
             assertEquals(List.of(BETA), tags);
+        }
+
+        @Test
+        @DisplayName("a listener that unsubscribes itself and then throws belongs to a running script; the publisher sees it")
+        void unsubscribedItself_thePublisherStillSeesTheException() {
+            AtomicReference<Consumer<ChatMessageEvent>> self = new AtomicReference<>();
+            self.set(e -> {
+                alpha.unsubscribe(ChatMessageEvent.class, self.get());
+                throw new IllegalStateException("script bug");
+            });
+            alpha.subscribe(ChatMessageEvent.class, self.get());
+
+            assertThrows(IllegalStateException.class, () -> shared.publish(anyEvent()));
         }
 
         @Test

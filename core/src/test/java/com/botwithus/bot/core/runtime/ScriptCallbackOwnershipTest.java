@@ -9,6 +9,7 @@ import com.botwithus.bot.api.domain.KeyboardAPI;
 import com.botwithus.bot.api.event.TickEvent;
 import com.botwithus.bot.api.gameui.CanvasProps;
 import com.botwithus.bot.api.gameui.GameUi;
+import com.botwithus.bot.api.runtime.ScriptRevokedException;
 import com.botwithus.bot.api.script.ManagementContext;
 import com.botwithus.bot.api.script.ManagementScript;
 import com.botwithus.bot.api.voice.Heard;
@@ -31,10 +32,12 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.eq;
@@ -65,6 +68,9 @@ class ScriptCallbackOwnershipTest {
     private static final int COMP = 61;
     private static final long JAGEX_HANDLE = 10L;
     private static final long CREATED = 100L;
+    /** Refused calls in one callback; at the gate's normal wait they would take ten seconds. */
+    private static final int REFUSED_CALLS = 40;
+    private static final long WAITED_MS = 5_000L;
 
     /** Registers what the test wants in {@code onStart} and idles. */
     @ScriptManifest(name = NAME, version = "1.0", author = "test", description = "listens")
@@ -261,6 +267,69 @@ class ScriptCallbackOwnershipTest {
         voice.onHeard.get().accept(mock(Heard.class));
 
         assertReleasedByStopping(runner);
+    }
+
+    @Test
+    @DisplayName("a revoked script's voice callback is not called any more")
+    void voiceCallback_ofARevokedScript_isSkipped() throws Exception {
+        AtomicInteger heardCount = new AtomicInteger();
+        start(ctx -> ctx.getVoiceInput().listen(List.of("hold"), heard -> heardCount.incrementAndGet()));
+        gate.revoke(NAME);
+
+        voice.onHeard.get().accept(mock(Heard.class));
+
+        assertEquals(0, heardCount.get());
+    }
+
+    /** What a script does that is revoked while the host's thread is in its code, and keeps trying. */
+    private void beRevokedAndRetry() {
+        gate.revoke(NAME);
+        for (int i = 0; i < REFUSED_CALLS; i++) {
+            assertThrows(ScriptRevokedException.class, gate::checkCaller);
+        }
+    }
+
+    private static void assertDoesNotWait(Runnable hostCall) {
+        long startNanos = System.nanoTime();
+        hostCall.run();
+        long tookMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
+        assertTrue(tookMs < WAITED_MS, "took " + tookMs + " ms");
+    }
+
+    @Test
+    @DisplayName("refused calls in a voice callback do not hold up the thread every script's callbacks share")
+    void voiceCallback_refusedCallsDoNotWait() throws Exception {
+        CountDownLatch retried = new CountDownLatch(1);
+        start(ctx -> ctx.getVoiceInput().listen(List.of("hold"), heard -> {
+            beRevokedAndRetry();
+            retried.countDown();
+        }));
+
+        assertDoesNotWait(() -> voice.onHeard.get().accept(mock(Heard.class)));
+
+        assertEquals(0, retried.getCount());
+    }
+
+    @Test
+    @DisplayName("refused calls in onConfigUpdate do not hold up the thread that applies the settings")
+    void configUpdate_refusedCallsDoNotWait() throws Exception {
+        CountDownLatch retried = new CountDownLatch(1);
+        ScriptRunner runner = start(ctx -> { }, config -> {
+            beRevokedAndRetry();
+            retried.countDown();
+        });
+
+        assertDoesNotWait(() -> runner.applyConfig(new ScriptConfig(Map.of())));
+
+        assertEquals(0, retried.getCount());
+    }
+
+    @Test
+    @DisplayName("refused calls in a script's UI do not hold up the thread that draws it")
+    void hostRunCode_refusedCallsDoNotWait() throws Exception {
+        ScriptRunner runner = start(ctx -> { });
+
+        assertDoesNotWait(() -> runner.runAsScript(this::beRevokedAndRetry));
     }
 
     @Test

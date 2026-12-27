@@ -2,6 +2,7 @@ package com.botwithus.bot.core.impl;
 
 import com.botwithus.bot.api.script.ScriptManager;
 import com.botwithus.bot.api.script.ScriptScheduler;
+import com.botwithus.bot.core.runtime.ConnectionContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -49,12 +50,25 @@ public class ScriptSchedulerImpl implements ScriptScheduler {
 
     public ScriptSchedulerImpl(ScriptManager manager) {
         this.manager = manager;
-        ScheduledThreadPoolExecutor pool = new ScheduledThreadPoolExecutor(1, r -> {
-            Thread t = Thread.ofPlatform().daemon().name("script-scheduler").unstarted(r);
-            return t;
-        });
+        ScheduledThreadPoolExecutor pool =
+                new ScheduledThreadPoolExecutor(1, ScriptSchedulerImpl::newSchedulerThread);
         pool.setRemoveOnCancelPolicy(true);
         this.executor = pool;
+    }
+
+    /**
+     * The first schedule creates the thread, often from a script. It takes over only the
+     * connection its output is logged under: the later schedules are not that script's.
+     */
+    private static Thread newSchedulerThread(Runnable worker) {
+        String connection = ConnectionContext.get();
+        return Thread.ofPlatform().daemon().name("script-scheduler").inheritInheritableThreadLocals(false)
+                .unstarted(() -> {
+                    if (connection != null) {
+                        ConnectionContext.set(connection);
+                    }
+                    worker.run();
+                });
     }
 
     @Override

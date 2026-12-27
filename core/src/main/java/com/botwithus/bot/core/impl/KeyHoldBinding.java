@@ -13,6 +13,8 @@ import java.util.HashSet;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
+import java.util.function.LongSupplier;
 
 import static com.botwithus.bot.core.impl.MapHelper.getBool;
 
@@ -37,9 +39,12 @@ import static com.botwithus.bot.core.impl.MapHelper.getBool;
  * current one, or that the hold it came to release is still the recorded one. A hold
  * whose run ends while the agent is answering is released by the thread that made it.</p>
  *
- * <p>A record can outlive its hold (the cap, lost focus, a replaced pipe); that is
- * harmless, as the next accepted hold replaces it and the agent answers a needless
- * {@code key_up} with {@code false}.</p>
+ * <p><b>When a hold runs out.</b> The key comes up by itself at its cap, and nothing says
+ * so. The record is forgotten {@value #FORGET_MARGIN_MS} ms after that, so an owner whose
+ * hold ran out does not wait for {@code calls} either. The cap is counted from the agent's
+ * answer, which it gives after the key went down: a key still down is always on record.
+ * A hold that ended sooner (lost focus, a replaced pipe) stays on record until then; that
+ * is harmless, as the agent answers a needless {@code key_up} with {@code false}.</p>
  */
 final class KeyHoldBinding {
 
@@ -48,22 +53,27 @@ final class KeyHoldBinding {
     static final String KEY_DOWN = "key_down";
     static final String KEY_UP = "key_up";
     private static final int MIN_HOLD_MS = 1;
+    /** How long after its cap a hold stays on record, for an agent that is late to end it. */
+    static final long FORGET_MARGIN_MS = 2_000L;
 
     /**
      * One {@code key_down}, sent or accepted, by {@code owner} in its run {@code run}
      * ({@code null} for an owner that opens none, as the host). The number tells an owner's
      * holds apart, so a release that had to wait cannot end a later hold of the same owner.
      */
-    private record Hold(String owner, Long run, long number) { }
+    private record Hold(String owner, Long run, long number, int maxHoldMs) { }
 
     private final RpcClient rpc;
     private final OwnerTags tags;
+    private final LongSupplier nanoClock;
     /** Orders the agent calls. See the class comment. */
     private final Object calls = new Object();
     /** Guards every field below; never held across an agent call. */
     private final Object state = new Object();
-    /** The latest accepted hold; {@code null} when none is outstanding. */
+    /** The latest accepted hold; {@code null} when none is outstanding. Read it with {@link #recorded}. */
     private Hold held;
+    /** When {@link #held} is forgotten, on {@link #nanoClock}. */
+    private long forgetAtNanos;
     /** The hold the agent is being asked for now, or {@code null}. */
     private Hold pending;
     /** The number of the latest hold asked for. */
@@ -73,9 +83,11 @@ final class KeyHoldBinding {
     /** The run each owner last opened. */
     private final Map<String, Long> runs = new HashMap<>();
 
-    KeyHoldBinding(RpcClient rpc, OwnerTags tags) {
+    /** @param nanoClock a monotonic clock, as {@link System#nanoTime} */
+    KeyHoldBinding(RpcClient rpc, OwnerTags tags, LongSupplier nanoClock) {
         this.rpc = rpc;
         this.tags = tags;
+        this.nanoClock = nanoClock;
     }
 
     /** See {@link KeyboardAPI#holdKey(int, int)}. */
@@ -86,7 +98,7 @@ final class KeyHoldBinding {
         refuseRevokedScript();
         Long run = currentRun(owner);
         synchronized (calls) {
-            Hold hold = begin(owner, run);
+            Hold hold = begin(owner, run, maxHoldMs);
             boolean isDown = false;
             boolean isOver;
             try {
@@ -150,7 +162,8 @@ final class KeyHoldBinding {
             if (current == null || current == run) {
                 hold = close(owner);
             } else {
-                hold = isHeldBy(owner) && Objects.equals(held.run(), run) ? held : null;
+                Hold own = holdOf(owner);
+                hold = own != null && Objects.equals(own.run(), run) ? own : null;
             }
         }
         release(hold);
@@ -173,12 +186,21 @@ final class KeyHoldBinding {
     /** Closes {@code owner}; returns its hold, or {@code null}. Call with {@link #state} held. */
     private Hold close(String owner) {
         closed.add(owner);
-        return isHeldBy(owner) ? held : null;
+        return holdOf(owner);
     }
 
-    /** Call with {@link #state} held. */
-    private boolean isHeldBy(String owner) {
-        return held != null && held.owner().equals(owner);
+    /** The hold on record, forgetting one that has run out. Call with {@link #state} held. */
+    private Hold recorded() {
+        if (held != null && nanoClock.getAsLong() - forgetAtNanos >= 0) {
+            held = null;
+        }
+        return held;
+    }
+
+    /** The hold on record if it is {@code owner}'s, or {@code null}. Call with {@link #state} held. */
+    private Hold holdOf(String owner) {
+        Hold hold = recorded();
+        return hold != null && hold.owner().equals(owner) ? hold : null;
     }
 
     /** Releases {@code hold} unless it has been released or replaced since. */
@@ -188,7 +210,7 @@ final class KeyHoldBinding {
         }
         synchronized (calls) {
             synchronized (state) {
-                if (!hold.equals(held)) {
+                if (!hold.equals(recorded())) {
                     return;
                 }
             }
@@ -214,13 +236,13 @@ final class KeyHoldBinding {
     }
 
     /** Records that the agent is about to be asked, or refuses a caller whose run is over. */
-    private Hold begin(String owner, Long run) {
+    private Hold begin(String owner, Long run, int maxHoldMs) {
         synchronized (state) {
             if (isOver(owner, run)) {
                 throw ended(owner);
             }
             lastNumber++;
-            pending = new Hold(owner, run, lastNumber);
+            pending = new Hold(owner, run, lastNumber, maxHoldMs);
             return pending;
         }
     }
@@ -235,6 +257,8 @@ final class KeyHoldBinding {
             pending = null;
             if (isDown) {
                 held = hold;
+                forgetAtNanos = nanoClock.getAsLong()
+                        + TimeUnit.MILLISECONDS.toNanos(hold.maxHoldMs() + FORGET_MARGIN_MS);
             }
             return isOver(hold.owner(), hold.run());
         }
@@ -250,8 +274,10 @@ final class KeyHoldBinding {
      * {@code owner}'s. Call with {@link #state} held.
      */
     private boolean isAnothersKey(String owner) {
+        Hold hold = recorded();
+        boolean isHeldHere = hold != null && hold.owner().equals(owner);
         boolean isPendingHere = pending != null && pending.owner().equals(owner);
-        return (held != null || pending != null) && !isHeldBy(owner) && !isPendingHere;
+        return (hold != null || pending != null) && !isHeldHere && !isPendingHere;
     }
 
     private static IllegalStateException ended(String owner) {

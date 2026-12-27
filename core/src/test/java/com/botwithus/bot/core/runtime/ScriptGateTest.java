@@ -4,6 +4,7 @@ import com.botwithus.bot.api.runtime.ScriptRevokedException;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -85,6 +86,71 @@ class ScriptGateTest {
         long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
 
         assertTrue(elapsedMs >= 100L, "refused after " + elapsedMs + " ms");
+    }
+
+    private static long refuseAndTime(ScriptGate gate, int calls) {
+        long startNanos = System.nanoTime();
+        for (int i = 0; i < calls; i++) {
+            assertThrows(ScriptRevokedException.class, gate::checkCaller);
+        }
+        return TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
+    }
+
+    @Test
+    @DisplayName("a thread is the script's own again once a loan of it ends")
+    void afterALoan_theFullWaitIsBack() {
+        ScriptGate gate = new ScriptGate();
+        gate.revoke("Miner");
+        gate.runLent("Miner", () -> refuseAndTime(gate, 1));
+        gate.enter("Miner");
+
+        long elapsedMs = refuseAndTime(gate, 1);
+
+        assertTrue(elapsedMs >= 100L, "refused after " + elapsedMs + " ms");
+    }
+
+    @Test
+    @DisplayName("a thread the script starts from a lent one is its own, and waits")
+    void threadStartedFromALentOne_isNotLent() throws Exception {
+        ScriptGate gate = new ScriptGate();
+        gate.revoke("Miner");
+        CompletableFuture<Long> elapsedMs = new CompletableFuture<>();
+
+        gate.runLent("Miner", () -> Thread.ofPlatform().daemon()
+                .start(() -> elapsedMs.complete(refuseAndTime(gate, 1))));
+
+        long waited = elapsedMs.get(ScriptWaits.LIMIT_MS, TimeUnit.MILLISECONDS);
+        assertTrue(waited >= 100L, "refused after " + waited + " ms");
+    }
+
+    @Test
+    @DisplayName("a lent thread waits briefly at each refusal after the first hundred, so a retry loop can't spin")
+    void lentThread_isBrakedAfterManyRefusals() {
+        ScriptGate gate = new ScriptGate();
+        gate.revoke("Miner");
+        int waiting = 20;
+
+        gate.runLent("Miner", () -> {
+            long elapsedMs = refuseAndTime(gate, ScriptGate.LENT_FREE_REFUSALS + waiting);
+            assertTrue(elapsedMs >= waiting * ScriptGate.LENT_THROTTLE_MS / 2, "took " + elapsedMs + " ms");
+        });
+    }
+
+    @Test
+    @DisplayName("each loan of a thread counts its own refusals")
+    void eachLoan_startsAfresh() {
+        ScriptGate gate = new ScriptGate();
+        gate.revoke("Miner");
+        int loans = 11;
+
+        long startNanos = System.nanoTime();
+        for (int i = 0; i < loans; i++) {
+            gate.runLent("Miner", () -> refuseAndTime(gate, ScriptGate.LENT_FREE_REFUSALS));
+        }
+        long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
+
+        // Ten loans of waits would take ten seconds.
+        assertTrue(elapsedMs < 5_000L, "took " + elapsedMs + " ms");
     }
 
     @Test
