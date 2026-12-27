@@ -425,7 +425,7 @@ public final class LiveClientBoard implements ClientBoard {
 
         @Override
         public void stopScript(ClientKey client, String scriptName) {
-            runnerOf(client, scriptName).ifPresent(ScriptRunner::stop);
+            connectionOf(client).ifPresent(conn -> conn.getRuntime().stopScript(scriptName));
         }
 
         @Override

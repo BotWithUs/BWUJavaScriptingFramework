@@ -393,7 +393,8 @@ The auto-start system remembers which scripts were running on each account and c
 1. When you connect to a pipe, the app probes for account info (display name)
 2. If a profile exists for that account, the configured scripts are auto-started
 3. When scripts are started or stopped, the profile is automatically updated
-4. On app shutdown, all running script states are saved
+4. When you disconnect, and on app shutdown, the scripts running at that moment are saved
+5. When a connection is lost, rebuilt or forgotten, the profile keeps what it had, so the account's next connection starts the same scripts
 
 ### File Layout
 

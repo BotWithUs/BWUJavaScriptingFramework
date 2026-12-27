@@ -337,19 +337,19 @@ class LiveInstalledModelTest {
     // ── Actions ────────────────────────────────────────────────────────────
 
     @Test
-    void stopEverywhere_stopsEachRunningRunner_offTheRenderThread() {
+    void stopEverywhere_stopsTheScriptOnEachClient_offTheRenderThread() {
         ScriptRunner running = runner(new Woodcutting(), true, Liveness.LIVE, STARTED);
         ScriptRunner stopped = runner(new Woodcutting(), false, Liveness.LIVE, STARTED);
-        client("BotWithUs_1", "Oakheart", true, running);
-        client("BotWithUs_2", "Wrenfield", true, stopped);
+        Connection first = client("BotWithUs_1", "Oakheart", true, running);
+        Connection second = client("BotWithUs_2", "Wrenfield", true, stopped);
 
         model.stopEverywhere(WOODCUTTING);
-        verify(running, never()).stop();
+        verify(first.getRuntime(), never()).stopScript(anyString());
 
         drain();
 
-        verify(running).stop();
-        verify(stopped, never()).stop();
+        verify(first.getRuntime()).stopScript(WOODCUTTING);
+        verify(second.getRuntime()).stopScript(WOODCUTTING);
     }
 
     @Test

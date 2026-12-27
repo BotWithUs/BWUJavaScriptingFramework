@@ -89,6 +89,11 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
     private volatile Thread thread;
     private volatile Instant lastStartedAt;
     private volatile Runnable startHook = () -> { };
+    private volatile Supplier<PipeLink> pipeLink = () -> PipeLink.UNWIRED;
+    /** The pipe when the current loop began, or when the run did before its first loop. */
+    private volatile PipeLink linkAtLoopStart = PipeLink.UNWIRED;
+    /** See {@link #isCutOff}. Written before {@link #running} is cleared. */
+    private volatile boolean cutOff;
     private String connectionName;
     /** Set from connection probe threads; read by the script thread and the UI. */
     private volatile String accountUuid;
@@ -381,6 +386,33 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
         this.startHook = startHook;
     }
 
+    /** Where this runner reads the state of its client's pipe; see {@link #isCutOff}. */
+    void setPipeLink(Supplier<PipeLink> pipeLink) {
+        this.pipeLink = pipeLink;
+    }
+
+    /**
+     * Whether the last run ended by itself while its client's pipe was down, or in a
+     * loop during which the pipe broke, even if the pipe is back by now. A run that
+     * someone stopped was not cut off, nor was one that went on to a further loop after
+     * the pipe was back. Cleared by the next start.
+     */
+    public boolean isCutOff() {
+        return cutOff && !running.get();
+    }
+
+    /** Has this runner, unless it runs, stand for a cut-off run of the one it replaces in a reload. */
+    public void carryCutOff() {
+        cutOff = !running.get();
+    }
+
+    /** Called as a run ends by itself, before anyone can see it as not running. */
+    void noteIfCutOff() {
+        if (running.get() && linkAtLoopStart.brokeBefore(pipeLink.get())) {
+            cutOff = true;
+        }
+    }
+
     public void start() {
         Liveness current = livenessState.get();
         if (current.isTerminal()) {
@@ -401,6 +433,8 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
             // first loop. Safe to force LIVE here: terminal states returned above.
             livenessState.resetForRestart();
             lastStartedAt = Instant.now();
+            cutOff = false;
+            linkAtLoopStart = pipeLink.get();
             startHook.run();
             stopLatch = new CountDownLatch(1);
             String name = getScriptName();
@@ -780,6 +814,7 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
             // Blocks while paused; a stop interrupts the thread, which ends the wait.
             livenessState.pauseGate().awaitResumed();
             recordTile(gameAPI);
+            linkAtLoopStart = pipeLink.get();
             long loopStart = System.nanoTime();
             livenessState.enterLoop();
             int delay;
@@ -813,6 +848,7 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
      * host-side teardown and the stop latch are owed either way.
      */
     private void cleanup(String name, boolean started) {
+        noteIfCutOff();
         running.set(false);
         // Clear the interrupt for the duration of teardown, then restore it.
         // stop() interrupts the thread, so by the time we get here the flag is

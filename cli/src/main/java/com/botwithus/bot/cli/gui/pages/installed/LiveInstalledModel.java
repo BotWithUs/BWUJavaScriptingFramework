@@ -281,16 +281,13 @@ public final class LiveInstalledModel implements InstalledModel {
     @Override
     public void stopEverywhere(String key) {
         submit("stop " + key, () -> ctx.getConnections().stream()
-                .map(conn -> conn.getRuntime().findRunner(key))
-                .filter(r -> r != null && r.isRunning())
-                .forEach(ScriptRunner::stop));
+                .forEach(conn -> conn.getRuntime().stopScript(key)));
     }
 
     @Override
     public void stop(String key, String clientId) {
         submit("stop " + key, () -> find(clientId)
-                .map(conn -> conn.getRuntime().findRunner(key))
-                .ifPresent(ScriptRunner::stop));
+                .ifPresent(conn -> conn.getRuntime().stopScript(key)));
     }
 
     @Override

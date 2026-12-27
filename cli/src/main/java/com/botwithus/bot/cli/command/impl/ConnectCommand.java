@@ -340,7 +340,7 @@ public class ConnectCommand implements Command {
         final Connection conn = found;
 
         // Wire the state-change callback for auto-saving
-        conn.getRuntime().setOnStateChange(() -> asm.saveState(conn));
+        conn.getRuntime().setOnStateChange(() -> asm.onScriptsChanged(conn));
 
         try {
             // Stores the reply whether or not it names the account yet, so the

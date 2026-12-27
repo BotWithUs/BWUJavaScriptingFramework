@@ -72,8 +72,8 @@ final class StoreWaits {
         find(conn).ifPresent(StoreWait::clear);
     }
 
-    /** {@code name} was started on {@code conn}, by auto-start or by anyone else, so it is no longer waited for. */
-    void scriptStarted(Connection conn, String name) {
+    /** {@code conn} no longer waits for {@code name}: it was started there, by anyone, or is not wanted any more. */
+    void drop(Connection conn, String name) {
         find(conn).ifPresent(wait -> wait.drop(name));
     }
 
