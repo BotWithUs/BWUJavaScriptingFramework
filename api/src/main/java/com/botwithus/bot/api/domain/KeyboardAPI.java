@@ -167,11 +167,12 @@ public interface KeyboardAPI {
      * </ul>
      *
      * <p>Switching back to {@link FocusMode#REAL} needs any held key released
-     * first. During a hold made through this client, this call waits for the hold
-     * to end like any other call. For a key held through another connection to the
-     * same game, the agent waits about 5.5 seconds; if the key is still down then,
-     * the mode is left unchanged, the returned state says so, and the caller may
-     * retry. This call presses no key and synthesises no input; key presses still
+     * first. While a key is held with {@link #holdKey(int, int)}, the agent refuses
+     * at once. During a {@link #sendKey(int, int)} hold made through this client,
+     * this call waits for the hold to end like any other call; for one made through
+     * another connection to the same game, the agent waits about 5.5 seconds. When
+     * refused, the mode is left unchanged, the returned state says so, and the
+     * caller may retry. This call presses no key and synthesises no input; key presses still
      * need focus as described on {@link #sendKey(int, int)}, one key at a time.</p>
      *
      * @param mode the mode to switch to
