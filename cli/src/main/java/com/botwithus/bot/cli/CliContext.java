@@ -106,10 +106,10 @@ import com.botwithus.bot.api.script.ManagementContext;
 import com.botwithus.bot.api.script.ManagementScript;
 import com.botwithus.bot.core.cache.CacheHandles;
 import com.botwithus.bot.core.cache.CacheOpening;
+import com.botwithus.bot.core.cache.CacheSource;
 import com.botwithus.bot.core.cache.CacheSourceResolver;
 import com.botwithus.bot.core.cache.NXTCache;
-import com.botwithus.bot.api.gameval.GamevalIndex;
-import com.botwithus.bot.core.gameval.HostGamevals;
+import com.botwithus.bot.core.gameval.GamevalIndexes;
 import com.botwithus.bot.core.voice.VoiceConsent;
 import com.botwithus.bot.core.voice.VoiceConsentFile;
 import com.botwithus.bot.core.voice.VoiceInputService;
@@ -196,7 +196,7 @@ public class CliContext {
      */
     private final ManagementCallerTag managementCallerTag = new ManagementCallerTag();
     private final CacheHandles<NXTCache> nxtCaches;
-    private GamevalIndex gamevals;
+    private final GamevalIndexes gamevals;
     private final GroupStore groupStore;
     private final StartWhenBackQueue startWhenBack;
     private final StartWhenBackDrain startWhenBackDrain;
@@ -278,16 +278,20 @@ public class CliContext {
      *                   as the host events are delivered.
      */
     CliContext(LogBuffer logBuffer, LogCapture logCapture, Path groupsFile, Executor background) {
-        this(logBuffer, logCapture, groupsFile, background, cachePerClient(CliContext::openWithVarpWarmup));
+        this(logBuffer, logCapture, groupsFile, background, cachePerClient(CliContext::openWithVarpWarmup),
+                GamevalIndexes.forHost(CliContext::cacheOfClient));
     }
 
     /**
      * @param nxtCaches the game cache handles connections read. Package-private so a
      *                  test can see which caches are opened without {@code NXTCache.dll}.
+     * @param gamevals  the gameval name indexes connections read, package-private for the
+     *                  same reason
      */
     CliContext(LogBuffer logBuffer, LogCapture logCapture, Path groupsFile, Executor background,
-               CacheHandles<NXTCache> nxtCaches) {
+               CacheHandles<NXTCache> nxtCaches, GamevalIndexes gamevals) {
         this.nxtCaches = nxtCaches;
+        this.gamevals = gamevals;
         this.logBuffer = logBuffer;
         this.logCapture = logCapture;
         this.background = background;
@@ -357,7 +361,11 @@ public class CliContext {
      * so a test can check that with {@code opener} standing in for {@code NXTCache.dll}.
      */
     static CacheHandles<NXTCache> cachePerClient(CacheOpening.LocalOpener<NXTCache> opener) {
-        return new CacheHandles<>(pid -> new CacheSourceResolver(pid).resolve(), opener);
+        return new CacheHandles<>(CliContext::cacheOfClient, opener);
+    }
+
+    private static CacheSource cacheOfClient(long clientPid) {
+        return new CacheSourceResolver(clientPid).resolve();
     }
 
     private static NXTCache openWithVarpWarmup(Path directory) throws IOException {
@@ -367,37 +375,13 @@ public class CliContext {
     }
 
     /**
-     * Lazy-init the process-wide gameval name index, sharing one handle across
-     * every GameAPIImpl, because reopening it per connection would waste startup time.
-     * Never null and never throws: when no {@code gameval.sqlite} is deployed
-     * (or it fails to open) this is {@link GamevalIndex#empty()}, whose lookups
-     * all come back empty, so scripts degrade instead of crashing. No separate
-     * "attempted" flag is needed — the empty index is itself a valid result.
-     *
-     * <p>The first connection's pid picks the game cache the index is checked
-     * against ({@link HostGamevals}): a stale index is rebuilt from that cache in
-     * the background and swapped in, with the shipped one served meanwhile. A client
-     * connected later from another install still reads these names, although its
-     * config types come from its own cache ({@link #nxtCacheFor(long)}).</p>
-     */
-    private synchronized GamevalIndex getOrInitGamevals(long clientPid) {
-        if (gamevals == null) {
-            gamevals = HostGamevals.openForHost(clientPid);
-        }
-        return gamevals;
-    }
-
-    /**
-     * Release the shared gameval index. Called from the two shutdown paths
+     * Release the gameval indexes. Called from the two shutdown paths
      * (the {@code exit} command and the GUI's close handler) — not from
      * {@link #disconnectAll(boolean)}, which is also a mid-session operation.
-     * Clears the field, so a later connection simply reopens the index.
+     * A later connection simply opens its index again.
      */
-    public synchronized void closeGamevals() {
-        if (gamevals != null) {
-            gamevals.close();
-            gamevals = null;
-        }
+    public void closeGamevals() {
+        gamevals.close();
     }
 
     /**
@@ -945,7 +929,7 @@ public class CliContext {
                 () -> new GameSnapshotImpl(pump.region().snapshot()),
                 new StubGuard(),
                 eventBus::publish,
-                getOrInitGamevals(pid),
+                gamevals.forClient(pid),
                 pump.refusals());
         CharacterNameSource characterName =
                 new CharacterNameSource(statusTracker::requestRefresh, clock::instant);

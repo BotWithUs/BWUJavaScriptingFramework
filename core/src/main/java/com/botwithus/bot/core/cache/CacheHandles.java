@@ -6,6 +6,7 @@ import org.slf4j.LoggerFactory;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.LongFunction;
@@ -22,9 +23,10 @@ import java.util.function.LongFunction;
  * be found or opened gets the failure, and the next call resolves and tries
  * again.</p>
  *
- * <p><b>Handles stay open for the life of the process.</b> They are not closed
- * when a client disconnects, because scripts and other clients may still be
- * reading; their number is bounded by the installs the clients run from.</p>
+ * <p><b>Handles stay open until the owner {@linkplain #drain() drains} them</b>, if
+ * it ever does. They are not closed when a client disconnects, because scripts and
+ * other clients may still be reading; their number is bounded by the installs the
+ * clients run from.</p>
  *
  * <p>Generic over the handle type, with the local open passed in, for the same
  * reason as {@link CacheOpening}: it is testable without {@code NXTCache.dll}.
@@ -63,6 +65,18 @@ public final class CacheHandles<T> {
             case CacheSource.LocalDirectory local -> reuseOrOpen(local);
             case CacheSource.Unavailable unavailable -> CacheOpening.open(unavailable, opener);
         };
+    }
+
+    /**
+     * Forgets every open handle and returns them, for the caller to close. An open
+     * under way finishes first and is included; the next {@link #forClient} opens anew.
+     */
+    public List<T> drain() {
+        synchronized (handles) {
+            List<T> open = List.copyOf(handles.values());
+            handles.clear();
+            return open;
+        }
     }
 
     private T reuseOrOpen(CacheSource.LocalDirectory local) throws IOException {

@@ -12,6 +12,9 @@ import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.FileTime;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalLong;
@@ -33,13 +36,23 @@ import java.util.regex.Pattern;
  * <p>The shipped {@code gameval.sqlite} beside this directory belongs to the
  * launcher's data.zip install and is never written here.</p>
  *
- * <p>A lock file stops two hosts building the same version at once. It is
+ * <p><b>Several versions can be in use at once</b>, one per game install, so a
+ * file is swept only once nobody has opened it for {@link #KEEP_UNUSED}; its
+ * modified time says when it was last opened ({@link #markUsed}). Installs on the
+ * same version share its file. That is right for fully downloaded caches: the
+ * version is the cache's table of contents, and a build does not notice an older
+ * archive left beside a newer table.</p>
+ *
+ * <p>A lock file keeps builds one at a time, whatever their version. It is
  * taken without waiting and only around a build; readers never take it.</p>
  */
 final class LocalGamevalStore {
 
     /** Directory name under the native cache root. */
     static final String DIR_NAME = "gameval-local";
+
+    /** How long a published file stays after it was last opened. */
+    static final Duration KEEP_UNUSED = Duration.ofDays(14);
 
     private static final Logger log = LoggerFactory.getLogger(LocalGamevalStore.class);
 
@@ -77,6 +90,19 @@ final class LocalGamevalStore {
     Optional<Path> published(int version) {
         Path path = publishedPath(version);
         return Files.isRegularFile(path) ? Optional.of(path) : Optional.empty();
+    }
+
+    /**
+     * Records that {@code published} is about to be opened, which keeps it from
+     * {@link #sweep} for another {@link #KEEP_UNUSED}. Best effort: a file that cannot
+     * be marked can still be read, and at worst is rebuilt later.
+     */
+    void markUsed(Path published) {
+        try {
+            Files.setLastModifiedTime(published, FileTime.from(Instant.now()));
+        } catch (IOException e) {
+            log.debug("could not mark {} as used: {}", published, e.toString());
+        }
     }
 
     /** A fresh temp path for one build by this process. Creates the directory. */
@@ -129,8 +155,8 @@ final class LocalGamevalStore {
     }
 
     /**
-     * Deletes published files of every version but {@code keepVersion}, and build
-     * temp files whose process is gone. A delete that fails — on Windows, because
+     * Deletes published files not opened for {@link #KEEP_UNUSED}, never that of
+     * {@code keepVersion}, and build temp files whose process is gone. A delete that fails — on Windows, because
      * another host still has that file open — is left for a later start.
      */
     void sweep(int keepVersion) {
@@ -139,7 +165,7 @@ final class LocalGamevalStore {
         }
         try (DirectoryStream<Path> entries = Files.newDirectoryStream(dir)) {
             for (Path entry : entries) {
-                if (isSweepable(entry.getFileName().toString(), keepVersion)) {
+                if (isSweepable(entry, keepVersion)) {
                     deleteQuietly(entry);
                 }
             }
@@ -148,13 +174,19 @@ final class LocalGamevalStore {
         }
     }
 
-    private boolean isSweepable(String name, int keepVersion) {
+    private boolean isSweepable(Path entry, int keepVersion) throws IOException {
+        String name = entry.getFileName().toString();
         Matcher published = PUBLISHED.matcher(name);
         if (published.matches()) {
-            return !published.group(1).equals(Integer.toString(keepVersion));
+            return !published.group(1).equals(Integer.toString(keepVersion)) && isLongUnused(entry);
         }
         OptionalLong owner = buildOwner(name);
         return owner.isPresent() && !isProcessAlive.test(owner.getAsLong());
+    }
+
+    private static boolean isLongUnused(Path published) throws IOException {
+        Instant lastUsed = Files.getLastModifiedTime(published).toInstant();
+        return lastUsed.isBefore(Instant.now().minus(KEEP_UNUSED));
     }
 
     private static OptionalLong buildOwner(String name) {
