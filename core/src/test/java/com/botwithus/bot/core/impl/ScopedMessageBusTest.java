@@ -2,6 +2,8 @@ package com.botwithus.bot.core.impl;
 
 import com.botwithus.bot.api.isc.MessageBus;
 import com.botwithus.bot.api.isc.ScriptMessage;
+import com.botwithus.bot.core.runtime.ScriptCaller;
+import com.botwithus.bot.core.runtime.ScriptGate;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -76,6 +78,35 @@ class ScopedMessageBusTest {
 
         assertTrue(delivered.await(DELIVERY_TIMEOUT_SECONDS, TimeUnit.SECONDS),
                 "a running script must receive messages published on the shared bus");
+    }
+
+    @Test
+    @DisplayName("a handler runs as the script that subscribed it, not as the one that published")
+    void handler_runsAsItsOwnScript() throws Exception {
+        MessageBusImpl shared = new MessageBusImpl();
+        ScriptGate gate = new ScriptGate();
+        ScopedMessageBus scoped = new ScopedMessageBus(shared, new ScriptCaller(() -> gate, "Receiver"));
+        CompletableFuture<String> tag = new CompletableFuture<>();
+        scoped.subscribe("ch", message -> tag.complete(String.valueOf(gate.current())));
+
+        gate.runAs("Sender", () -> shared.publish("ch", "Sender", "payload"));
+
+        assertEquals("Receiver", tag.get(DELIVERY_TIMEOUT_SECONDS, TimeUnit.SECONDS));
+    }
+
+    @Test
+    @DisplayName("a revoked script's handler is not called any more")
+    void handler_ofARevokedScript_isSkipped() {
+        RecordingBus shared = new RecordingBus();
+        ScriptGate gate = new ScriptGate();
+        ScopedMessageBus scoped = new ScopedMessageBus(shared, new ScriptCaller(() -> gate, "Receiver"));
+        AtomicInteger seen = new AtomicInteger();
+        scoped.subscribe("ch", message -> seen.incrementAndGet());
+        gate.revoke("Receiver");
+
+        shared.registered.getFirst().accept(anyMessage());
+
+        assertEquals(0, seen.get());
     }
 
     @Test

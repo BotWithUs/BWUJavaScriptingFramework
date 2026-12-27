@@ -11,6 +11,7 @@ import org.slf4j.LoggerFactory;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 import static com.botwithus.bot.core.impl.MapHelper.getBool;
@@ -24,11 +25,21 @@ import static com.botwithus.bot.core.impl.MapHelper.getBool;
  * therefore recorded here: only it can release the key, and its hold is released when
  * its run ends ({@link #releaseOwner}).</p>
  *
- * <p>One lock covers each call together with the record of it, so the recorded owner is
- * always that of the latest hold the agent accepted. Both verbs are answered at once,
- * so it is held briefly. A record can outlive its hold (the cap, lost focus, a
- * replaced pipe); that is harmless, as the next accepted hold replaces it and the
- * agent answers a needless {@code key_up} with {@code false}.</p>
+ * <p><b>Two locks.</b> {@link #calls} is held across each {@code key_down} and
+ * {@code key_up} together with the record of it, so the recorded hold is always the
+ * latest one the agent accepted, and a {@code key_up} meant for one hold cannot reach
+ * the agent after a newer one. It can be held for as long as the pipe is busy.
+ * {@link #state} guards the records themselves and is never held across a call. An
+ * owner with no hold takes only that one when its run starts or ends, so it never waits
+ * for another owner's call. {@code calls} is always taken before {@code state}.</p>
+ *
+ * <p>Whoever waited for {@code calls} checks again afterwards that its run is still the
+ * current one, or that the hold it came to release is still the recorded one. A hold
+ * whose run ends while the agent is answering is released by the thread that made it.</p>
+ *
+ * <p>A record can outlive its hold (the cap, lost focus, a replaced pipe); that is
+ * harmless, as the next accepted hold replaces it and the agent answers a needless
+ * {@code key_up} with {@code false}.</p>
  */
 final class KeyHoldBinding {
 
@@ -38,14 +49,28 @@ final class KeyHoldBinding {
     static final String KEY_UP = "key_up";
     private static final int MIN_HOLD_MS = 1;
 
+    /**
+     * One {@code key_down}, sent or accepted, by {@code owner} in its run {@code run}
+     * ({@code null} for an owner that opens none, as the host). The number tells an owner's
+     * holds apart, so a release that had to wait cannot end a later hold of the same owner.
+     */
+    private record Hold(String owner, Long run, long number) { }
+
     private final RpcClient rpc;
     private final OwnerTags tags;
-    private final Object lock = new Object();
-    /** Who made the latest accepted hold; {@code null} when none is outstanding. Guarded by {@link #lock}. */
-    private String holder;
-    /** Owners whose run ended; they may not hold until they run again. Guarded by {@link #lock}. */
+    /** Orders the agent calls. See the class comment. */
+    private final Object calls = new Object();
+    /** Guards every field below; never held across an agent call. */
+    private final Object state = new Object();
+    /** The latest accepted hold; {@code null} when none is outstanding. */
+    private Hold held;
+    /** The hold the agent is being asked for now, or {@code null}. */
+    private Hold pending;
+    /** The number of the latest hold asked for. */
+    private long lastNumber;
+    /** Owners whose run ended; they may not hold until they run again. */
     private final Set<String> closed = new HashSet<>();
-    /** The run each owner last opened. Guarded by {@link #lock}. */
+    /** The run each owner last opened. */
     private final Map<String, Long> runs = new HashMap<>();
 
     KeyHoldBinding(RpcClient rpc, OwnerTags tags) {
@@ -59,22 +84,25 @@ final class KeyHoldBinding {
         KeyboardBinding.checkRange("maxHoldMs", maxHoldMs, MIN_HOLD_MS, KeyboardAPI.MAX_KEY_DOWN_MS);
         String owner = tags.owner();
         refuseRevokedScript();
-        synchronized (lock) {
-            // Checked under the lock the release takes, so a hold is either refused
-            // here or recorded before the release looks for it.
-            if (closed.contains(owner) || tags.isRevoked(owner)) {
-                throw new IllegalStateException("holdKey: the run of " + owner + " has ended");
-            }
+        Long run = currentRun(owner);
+        synchronized (calls) {
+            Hold hold = begin(owner, run);
+            boolean isDown = false;
+            boolean isOver;
             try {
-                Map<String, Object> reply =
-                        rpc.callSync(KEY_DOWN, Map.of("vk", virtualKey, "max_hold_ms", maxHoldMs));
-                if (!getBool(reply, "held")) {
-                    return KeyResult.NOT_SENT;
-                }
+                isDown = getBool(rpc.callSync(KEY_DOWN, Map.of("vk", virtualKey, "max_hold_ms", maxHoldMs)), "held");
             } catch (RpcRemoteException e) {
                 return KeyboardBinding.refusal(e);
+            } finally {
+                isOver = settle(hold, isDown);
             }
-            holder = owner;
+            if (!isDown) {
+                return KeyResult.NOT_SENT;
+            }
+            if (isOver) {
+                releaseAsHost(hold);
+                throw ended(owner);
+            }
             return KeyResult.SENT;
         }
     }
@@ -83,9 +111,20 @@ final class KeyHoldBinding {
     boolean releaseKey() {
         String owner = tags.owner();
         refuseRevokedScript();
-        synchronized (lock) {
-            if (holder != null && !holder.equals(owner)) {
+        Long run;
+        synchronized (state) {
+            if (isAnothersKey(owner)) {
                 return false;
+            }
+            run = runs.get(owner);
+        }
+        synchronized (calls) {
+            synchronized (state) {
+                // Checked again after the wait: the key may be another owner's by now,
+                // or that of the run which replaced this caller's.
+                if (isAnothersKey(owner) || !Objects.equals(run, runs.get(owner))) {
+                    return false;
+                }
             }
             return sendKeyUp();
         }
@@ -93,56 +132,144 @@ final class KeyHoldBinding {
 
     /** Makes {@code run} the owner's current run and lets it hold keys again. */
     void openOwner(String owner, long run) {
-        synchronized (lock) {
+        synchronized (state) {
             runs.put(owner, run);
             closed.remove(owner);
         }
     }
 
     /**
-     * {@link #releaseOwner(String)} for one run: does nothing when a newer run of the
-     * owner has opened since, so a lingering old run cannot release its replacement's key.
+     * {@link #releaseOwner(String)} for one run. When a newer run of the owner has opened
+     * since, the owner stays open and only a key {@code run} itself still holds is
+     * released, so a lingering old run cannot release its replacement's key.
      */
     void releaseOwner(String owner, long run) {
-        synchronized (lock) {
+        Hold hold;
+        synchronized (state) {
             Long current = runs.get(owner);
             if (current == null || current == run) {
-                releaseOwner(owner);
+                hold = close(owner);
+            } else {
+                hold = isHeldBy(owner) && Objects.equals(held.run(), run) ? held : null;
             }
         }
+        release(hold);
     }
 
     /**
      * Refuses {@code owner}'s later holds and releases the key if the hold is its own.
-     * Sends nothing otherwise, and never throws for a failed call: it runs in cleanup
-     * paths, and the agent's own cap still ends the hold.
+     * Sends nothing and waits for nobody otherwise, and never throws for a failed call: it
+     * runs in cleanup paths, and the agent's own cap still ends the hold. A hold still
+     * being asked for is released by the thread asking, once the agent has answered.
      */
     void releaseOwner(String owner) {
-        synchronized (lock) {
-            closed.add(owner);
-            if (!owner.equals(holder)) {
-                return;
+        Hold hold;
+        synchronized (state) {
+            hold = close(owner);
+        }
+        release(hold);
+    }
+
+    /** Closes {@code owner}; returns its hold, or {@code null}. Call with {@link #state} held. */
+    private Hold close(String owner) {
+        closed.add(owner);
+        return isHeldBy(owner) ? held : null;
+    }
+
+    /** Call with {@link #state} held. */
+    private boolean isHeldBy(String owner) {
+        return held != null && held.owner().equals(owner);
+    }
+
+    /** Releases {@code hold} unless it has been released or replaced since. */
+    private void release(Hold hold) {
+        if (hold == null) {
+            return;
+        }
+        synchronized (calls) {
+            synchronized (state) {
+                if (!hold.equals(held)) {
+                    return;
+                }
             }
-            try {
-                boolean wasDown = tags.asHost(this::sendKeyUp);
-                log.debug("Released the key held by {}: wasDown={}", owner, wasDown);
-            } catch (RuntimeException e) {
-                log.warn("Could not release the key held by {}; the agent releases it at its cap: {}",
-                        owner, e.getMessage());
-            }
+            releaseAsHost(hold);
         }
     }
 
-    /** {@code key_up}, forgetting the holder once the agent has answered. Call with {@link #lock} held. */
+    /** Call with {@link #calls} held. */
+    private void releaseAsHost(Hold hold) {
+        try {
+            boolean wasDown = tags.asHost(this::sendKeyUp);
+            log.debug("Released the key held by {}: wasDown={}", hold.owner(), wasDown);
+        } catch (RuntimeException e) {
+            log.warn("Could not release the key held by {}; the agent releases it at its cap: {}",
+                    hold.owner(), e.getMessage());
+        }
+    }
+
+    private Long currentRun(String owner) {
+        synchronized (state) {
+            return runs.get(owner);
+        }
+    }
+
+    /** Records that the agent is about to be asked, or refuses a caller whose run is over. */
+    private Hold begin(String owner, Long run) {
+        synchronized (state) {
+            if (isOver(owner, run)) {
+                throw ended(owner);
+            }
+            lastNumber++;
+            pending = new Hold(owner, run, lastNumber);
+            return pending;
+        }
+    }
+
+    /**
+     * Records the agent's answer to {@code hold}.
+     *
+     * @return whether its owner's run ended meanwhile, so that nobody else will release it
+     */
+    private boolean settle(Hold hold, boolean isDown) {
+        synchronized (state) {
+            pending = null;
+            if (isDown) {
+                held = hold;
+            }
+            return isOver(hold.owner(), hold.run());
+        }
+    }
+
+    /** Whether {@code owner}'s run {@code run} has ended or been replaced. Call with {@link #state} held. */
+    private boolean isOver(String owner, Long run) {
+        return closed.contains(owner) || tags.isRevoked(owner) || !Objects.equals(run, runs.get(owner));
+    }
+
+    /**
+     * Whether there is a hold, down or being asked for, and none of them is
+     * {@code owner}'s. Call with {@link #state} held.
+     */
+    private boolean isAnothersKey(String owner) {
+        boolean isPendingHere = pending != null && pending.owner().equals(owner);
+        return (held != null || pending != null) && !isHeldBy(owner) && !isPendingHere;
+    }
+
+    private static IllegalStateException ended(String owner) {
+        return new IllegalStateException("holdKey: the run of " + owner + " has ended");
+    }
+
+    /** {@code key_up}, forgetting the hold once the agent has answered. Call with {@link #calls} held. */
     private boolean sendKeyUp() {
         boolean released = getBool(rpc.callSync(KEY_UP, Map.of()), "released");
-        holder = null;
+        synchronized (state) {
+            held = null;
+        }
         return released;
     }
 
     /**
-     * Turns a revoked script away before the lock: the gate parks it first, and parked
-     * inside the RPC call it would hold up every other owner.
+     * Turns a revoked script away before the locks: the gate parks it first, and parked
+     * inside the RPC call it would hold up every owner that holds or wants a key.
      */
     private void refuseRevokedScript() {
         ScriptGate gate = tags.gate().get();

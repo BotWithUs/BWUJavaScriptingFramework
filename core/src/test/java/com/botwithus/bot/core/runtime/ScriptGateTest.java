@@ -74,6 +74,20 @@ class ScriptGateTest {
     }
 
     @Test
+    @DisplayName("a script calling back into itself on its own thread is still throttled")
+    void ownThread_isNotLent() {
+        ScriptGate gate = new ScriptGate();
+        gate.enter("Miner");
+        gate.revoke("Miner");
+
+        long startNanos = System.nanoTime();
+        gate.runLent("Miner", () -> assertThrows(ScriptRevokedException.class, gate::checkCaller));
+        long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
+
+        assertTrue(elapsedMs >= 100L, "refused after " + elapsedMs + " ms");
+    }
+
+    @Test
     @DisplayName("revoking one script does not gate another")
     void revocationIsPerScript() {
         ScriptGate gate = new ScriptGate();

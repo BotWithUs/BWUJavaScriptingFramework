@@ -3,6 +3,8 @@ package com.botwithus.bot.cli.gui.inspector;
 import com.botwithus.bot.api.config.ScriptConfig;
 import com.botwithus.bot.api.gameval.GamevalIndex;
 import com.botwithus.bot.api.gameval.GamevalType;
+import com.botwithus.bot.api.ui.ScriptUI;
+import com.botwithus.bot.api.ui.ScriptUiHost;
 import com.botwithus.bot.cli.Connection;
 import com.botwithus.bot.cli.FakeAgent;
 import com.botwithus.bot.cli.events.ClientKey;
@@ -23,6 +25,7 @@ import com.botwithus.bot.core.impl.GameAPIImpl;
 import com.botwithus.bot.core.runtime.ManagementScriptRunner;
 import com.botwithus.bot.core.runtime.ManagementScriptRuntime;
 import com.botwithus.bot.core.runtime.RunnerListener;
+import com.botwithus.bot.core.runtime.ScriptGate;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
@@ -30,14 +33,17 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
@@ -109,6 +115,47 @@ class LiveInspectorSourceTest {
         assertAll(
                 () -> assertTrue(target.hasCustomUi()),
                 () -> assertTrue(target.fields().isEmpty()));
+    }
+
+    @Test
+    void aClientScriptsUi_runsAsTheScript() {
+        ScriptGate gate = new ScriptGate();
+        List<String> tags = new ArrayList<>();
+        Connection client = new FakeAgent().connection("BotWithUs_1");
+        client.getRuntime().setScriptGate(gate);
+        client.getRuntime().registerScript(new TestScripts.WithUi(new TagRecorder(gate::current, tags)));
+        source = new LiveInspectorSource(() -> List.of(client), () -> runtime, new ManagementAccess(targets,
+                settings, new TargetLabels(groups, uuid -> Optional.empty())));
+
+        ScriptUI ui = source.resolve(new ClientScript(client.getName(), TestScripts.WithUi.NAME))
+                .orElseThrow().customUi();
+        ui.attach(null);
+        ui.render();
+
+        assertAll(
+                () -> assertTrue(ui.drawsOwnChrome(), "the script's own answer"),
+                () -> assertEquals(List.of(TestScripts.WithUi.NAME, TestScripts.WithUi.NAME, TestScripts.WithUi.NAME),
+                        tags),
+                () -> assertNull(gate.current(), "the drawing thread is the host's again"));
+    }
+
+    /** Records whom each call into the UI runs as. */
+    private record TagRecorder(Supplier<String> current, List<String> tags) implements ScriptUI {
+        @Override
+        public void render() {
+            tags.add(current.get());
+        }
+
+        @Override
+        public void attach(ScriptUiHost host) {
+            tags.add(current.get());
+        }
+
+        @Override
+        public boolean drawsOwnChrome() {
+            tags.add(current.get());
+            return true;
+        }
     }
 
     @Test

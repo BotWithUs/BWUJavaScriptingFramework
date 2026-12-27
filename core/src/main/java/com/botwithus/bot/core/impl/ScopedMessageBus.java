@@ -2,6 +2,7 @@ package com.botwithus.bot.core.impl;
 
 import com.botwithus.bot.api.isc.MessageBus;
 import com.botwithus.bot.api.isc.ScriptMessage;
+import com.botwithus.bot.core.runtime.ScriptCaller;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -35,6 +36,10 @@ import java.util.function.Consumer;
  * short of cancelling the thread could close it, and that is the escalation
  * path the watchdog owns.</p>
  *
+ * <p>A handler runs as the script that subscribed it ({@link ScriptCaller}). The
+ * thread a message is delivered on starts out tagged as the script that published
+ * it, so without this a handler would act as the sender.</p>
+ *
  * <p>Release is one-way and covers the outbound direction too: after it, a
  * leftover thread belonging to the stopped script can no longer publish,
  * respond, or reach into the shared bus's subscriber lists. {@code onStop()}
@@ -49,6 +54,7 @@ import java.util.function.Consumer;
 public final class ScopedMessageBus implements MessageBus {
 
     private final MessageBus delegate;
+    private final ScriptCaller caller;
     /**
      * One entry per live subscription. A list rather than a map keyed by handler
      * because the bus permits the same handler on several channels — and the same
@@ -69,8 +75,15 @@ public final class ScopedMessageBus implements MessageBus {
     private record Registration(String channel, Consumer<ScriptMessage> handler,
                                 Consumer<ScriptMessage> gated) {}
 
+    /** A scope whose handlers run on the delivery thread as it comes, attributed to nobody. */
     public ScopedMessageBus(MessageBus delegate) {
+        this(delegate, ScriptCaller.NONE);
+    }
+
+    /** A scope whose handlers run as {@code caller}'s script. */
+    public ScopedMessageBus(MessageBus delegate, ScriptCaller caller) {
         this.delegate = Objects.requireNonNull(delegate, "delegate");
+        this.caller = Objects.requireNonNull(caller, "caller");
     }
 
     @Override
@@ -79,10 +92,10 @@ public final class ScopedMessageBus implements MessageBus {
             return;
         }
         Consumer<ScriptMessage> gated = message -> {
-            if (isReleased) {
+            if (isReleased || caller.isRevoked()) {
                 return;
             }
-            handler.accept(message);
+            caller.run(() -> handler.accept(message));
         };
         // Registering under the same lock unsubscribeAll holds gives the two a
         // total order: a subscribe either lands before release and is undone by

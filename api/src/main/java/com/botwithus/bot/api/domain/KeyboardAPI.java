@@ -42,7 +42,7 @@ public interface KeyboardAPI {
     int MAX_VIRTUAL_KEY = 255;
 
     /** Longest hold {@link #sendKey(int, int)} accepts, in milliseconds. */
-    int MAX_HOLD_MS = 30_000;
+    int MAX_HOLD_MS = 5_000;
 
     /**
      * Longest hold {@link #holdKey(int, int)} accepts, in milliseconds. Longer than
@@ -81,9 +81,11 @@ public interface KeyboardAPI {
      * {@link #holdKey(int, int)}. While a key is held that way, this call is refused
      * at once with {@link KeyResult#KEY_HELD}.</p>
      *
-     * <p>An older agent allows holds of at most 5000 ms and refuses a longer one.
-     * That refusal is not a {@link KeyResult}: it is thrown as the unchecked
-     * exception every refused agent call raises ({@code RpcRemoteException}).</p>
+     * <p>The hold always runs to its end or until focus leaves. Stopping the script does
+     * not cut it short: the script stops once this call returns. A script stopped as a hold
+     * close to {@link #MAX_HOLD_MS} begins may take too long to stop and lose its access to
+     * the client, so use {@link #holdKey(int, int)} for holds of several seconds. If the
+     * host exits during the hold, the key still stays down until the hold is over.</p>
      *
      * @param virtualKey Win32 virtual-key code, {@code 0} to {@link #MAX_VIRTUAL_KEY}
      * @param holdMs     how long to hold the key down, {@code 0} to {@link #MAX_HOLD_MS}
@@ -118,7 +120,18 @@ public interface KeyboardAPI {
      * <p>The key also comes up by itself after {@code maxHoldMs}, when the render view
      * loses focus, when the connection to the agent closes, and when the script that
      * holds it stops, crashes or is revoked. Nothing announces that;
-     * {@link #releaseKey()} answers {@code false} afterwards.</p>
+     * {@link #releaseKey()} answers {@code false} afterwards. Pausing the script does
+     * <b>not</b> release it: the key stays down and repeats until {@code maxHoldMs}, so
+     * release it before calling {@code ScriptContext.pause()}, and choose a
+     * {@code maxHoldMs} that is acceptable if the user pauses the script.</p>
+     *
+     * <p>The key belongs to the script when it is held from the script's own thread or one
+     * it started, from its event, message, voice and plugin-UI listeners, from
+     * {@code onConfigUpdate}, or from its {@code ScriptUI}. Anywhere else the hold may be
+     * recorded as the host's or as another script's, and is then not released when this
+     * script stops. That goes for a shared thread pool, for a stage added to the future of
+     * {@code MessageBus.request}, and for a management script's listeners on a client's
+     * event bus or on the message bus. Hand the work to the script's own loop there.</p>
      *
      * <p>Needs focus as {@link #sendKey(int, int)} does, with the same refusals as
      * results. One key is down at a time on a game, whoever holds it: a second

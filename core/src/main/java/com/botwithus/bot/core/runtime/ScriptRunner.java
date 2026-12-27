@@ -625,18 +625,28 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
     /**
      * Applies a new configuration from the UI thread. Its values are laid over the current
      * ones, so keys the script stored itself survive a UI apply; the result is persisted and
-     * handed to the script.
+     * handed to the script, which hears of it as itself: what {@code onConfigUpdate} does is
+     * the script's, not the host's.
      */
     public void applyConfig(ScriptConfig applied) {
         ScriptConfig config = settings.merge(applied);
         String name = getScriptName();
         Thread.startVirtualThread(() -> persistConfig(config));
         try {
-            script.onConfigUpdate(config);
+            runAsScript(() -> script.onConfigUpdate(config));
         } catch (Throwable e) {
             log.error("Error in onConfigUpdate for {}", name, e);
             notifyError(Phase.ON_CONFIG_UPDATE, e);
         }
+    }
+
+    /**
+     * Runs {@code callback}, a piece of this script's code such as its UI, on the calling
+     * host thread as the script: a key it holds or plugin UI it makes is the script's and
+     * is released when the script stops.
+     */
+    public void runAsScript(Runnable callback) {
+        new ScriptCaller(() -> scriptGate, getScriptName()).runShared(callback);
     }
 
     /**

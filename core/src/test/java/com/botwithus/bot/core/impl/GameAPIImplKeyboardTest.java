@@ -150,7 +150,7 @@ class GameAPIImplKeyboardTest {
         }
 
         @ParameterizedTest
-        @ValueSource(ints = {0, 30_000})
+        @ValueSource(ints = {0, 5_000})
         void sendKey_holdAtBounds_isSent_withTheHoldAsExtraReplyTime(int holdMs) {
             sendKeyReplies(true);
 
@@ -159,7 +159,7 @@ class GameAPIImplKeyboardTest {
         }
 
         @ParameterizedTest
-        @ValueSource(ints = {-1, 30_001})
+        @ValueSource(ints = {-1, 5_001})
         void sendKey_holdOutOfRange_throwsWithoutACall(int holdMs) {
             assertThrows(IllegalArgumentException.class, () -> api.sendKey(VK_1, holdMs));
             verify(rpc, never()).callSync(anyString(), anyMap(), anyLong());

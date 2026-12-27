@@ -68,6 +68,22 @@ final class TestScripts {
         }
     }
 
+    /** A client script that draws {@code ui}. */
+    @ScriptManifest(name = WithUi.NAME)
+    static final class WithUi extends QuietScript {
+        static final String NAME = "With UI";
+        private final ScriptUI ui;
+
+        WithUi(ScriptUI ui) {
+            this.ui = ui;
+        }
+
+        @Override
+        public ScriptUI getUI() {
+            return ui;
+        }
+    }
+
     /** A management script whose fields throw, as buggy script code may. */
     @ScriptManifest(name = "Broken")
     static final class Broken extends QuietManagementScript {

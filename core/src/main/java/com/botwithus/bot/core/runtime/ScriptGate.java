@@ -30,6 +30,11 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class ScriptGate {
 
     private final InheritableThreadLocal<String> currentScript = new InheritableThreadLocal<>();
+    /**
+     * Set while the calling thread is lent to a script by {@link #runLent}. Not
+     * inheritable: a thread the script spawns from there is the script's own.
+     */
+    private final ThreadLocal<Boolean> lent = ThreadLocal.withInitial(() -> false);
     private final Set<String> revoked = ConcurrentHashMap.newKeySet();
 
     public ScriptGate() {}
@@ -42,6 +47,45 @@ public final class ScriptGate {
     /** Clears the calling thread's tag. */
     public void exit() {
         currentScript.remove();
+    }
+
+    /**
+     * Runs {@code action} with the calling thread tagged as {@code scriptName}, for a
+     * callback of that script on a thread that is not its own. The thread's previous tag,
+     * or none, is put back afterwards, also when {@code action} throws.
+     */
+    public void runAs(String scriptName, Runnable action) {
+        String previous = currentScript.get();
+        currentScript.set(scriptName);
+        try {
+            action.run();
+        } finally {
+            if (previous != null) {
+                currentScript.set(previous);
+            } else {
+                currentScript.remove();
+            }
+        }
+    }
+
+    /**
+     * {@link #runAs} for a thread that others wait for, such as the event pump: while it
+     * is lent, a call refused because {@code scriptName} is revoked is refused at once,
+     * without the wait {@link #checkCaller} otherwise makes. A thread that is already the
+     * script's own is not lent, and keeps the wait.
+     */
+    public void runLent(String scriptName, Runnable action) {
+        boolean wasLent = lent.get();
+        lent.set(wasLent || !scriptName.equals(currentScript.get()));
+        try {
+            runAs(scriptName, action);
+        } finally {
+            if (wasLent) {
+                lent.set(true);
+            } else {
+                lent.remove();
+            }
+        }
     }
 
     /** The script the calling thread belongs to, or {@code null} for host threads. */
@@ -93,12 +137,17 @@ public final class ScriptGate {
      *
      * <p>Parks a revoked caller briefly before throwing — see
      * {@link #REVOKED_THROTTLE_MS}. Safe to block here: this runs before the
-     * pipe lock is taken, so a revoked script cannot delay a healthy one.</p>
+     * pipe lock is taken, so a revoked script cannot delay a healthy one. On a
+     * thread that is only lent to the script ({@link #runLent}) it does not wait,
+     * because others wait for that thread.</p>
      */
     public void checkCaller() {
         String script = currentScript.get();
         if (script == null || !revoked.contains(script)) {
             return;
+        }
+        if (lent.get()) {
+            throw new ScriptRevokedException(script);
         }
         try {
             Thread.sleep(REVOKED_THROTTLE_MS);

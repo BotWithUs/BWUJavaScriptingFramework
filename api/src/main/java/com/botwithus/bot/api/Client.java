@@ -27,6 +27,11 @@ public interface Client {
     /**
      * Returns the event bus for this client.
      *
+     * <p>Unlike the bus a {@code BotScript} gets from its context, this one is shared by
+     * everything on the client. A listener stays subscribed until it is unsubscribed, also
+     * after the script that added it stopped, so unsubscribe in {@code onStop}. It does not
+     * run as that script either: a key it holds is not released when the script stops.</p>
+     *
      * @return the {@link EventBus} instance bound to this client
      */
     EventBus getEventBus();
