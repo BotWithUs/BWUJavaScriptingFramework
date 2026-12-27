@@ -120,6 +120,16 @@ class KeyHoldExpiryTest {
     }
 
     @Test
+    @DisplayName("a hold is on record at once, also when its time ends past the clock's wrap-around")
+    void holdJustMade_isReleased() throws Exception {
+        holdQuickly(ALPHA);
+
+        endRun(ALPHA);
+
+        assertEquals(List.of("key_down 49", "key_up"), calls);
+    }
+
+    @Test
     @DisplayName("a key is released at the stop until the margin after its cap has passed")
     void holdWithinTheMargin_isReleased() throws Exception {
         holdQuickly(ALPHA);
