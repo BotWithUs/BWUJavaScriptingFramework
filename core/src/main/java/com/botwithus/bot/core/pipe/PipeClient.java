@@ -53,30 +53,18 @@ public class PipeClient implements AutoCloseable {
      */
     public static final String NAME_PREFIX = "BotWithUs_";
 
-    private final int maxMessageBytes;
     private volatile String pipePath;
     private volatile Transport transport;
     private volatile boolean open = true;
 
-    public PipeClient(String pipeName) {
-        this(pipeName, DEFAULT_MAX_MESSAGE_BYTES);
-    }
-
     /**
-     * Connects to {@code pipeName} with a cap on the size of a message read
-     * from it. The agent pipe uses {@link #DEFAULT_MAX_MESSAGE_BYTES}; the
-     * launcher service's pipes cap a frame body at 1 MiB, and a longer length
-     * prefix from them is framing corruption.
+     * Connects to an agent's pipe. The launcher service's pipes have their own
+     * client, {@code PipeFrameChannel}.
      *
-     * @param pipeName        the pipe's name, without the pipe namespace prefix
-     * @param maxMessageBytes the largest message {@link #readMessage()} accepts
+     * @param pipeName the pipe's name, without the pipe namespace prefix
      * @throws PipeException if the pipe cannot be opened
      */
-    public PipeClient(String pipeName, int maxMessageBytes) {
-        if (maxMessageBytes <= 0) {
-            throw new IllegalArgumentException("maxMessageBytes must be positive, was " + maxMessageBytes);
-        }
-        this.maxMessageBytes = maxMessageBytes;
+    public PipeClient(String pipeName) {
         this.pipePath = PIPE_PREFIX + pipeName;
         this.transport = openTransport(pipePath);
         // Read by the launcher live test to show no two clients hold one agent's pipe at once.
@@ -177,7 +165,7 @@ public class PipeClient implements AutoCloseable {
             throw new PipeException("Pipe is closed");
         }
         try {
-            return readFrame(transport.pipe::read, maxMessageBytes);
+            return readFrame(transport.pipe::read, DEFAULT_MAX_MESSAGE_BYTES);
         } catch (IOException e) {
             throw new PipeException("Pipe read error", e);
         }
@@ -189,7 +177,7 @@ public class PipeClient implements AutoCloseable {
      * {@code ReadFile}.
      */
     @FunctionalInterface
-    interface ByteSource {
+    public interface ByteSource {
         int read(byte[] buf, int off, int len) throws IOException;
     }
 
@@ -200,10 +188,10 @@ public class PipeClient implements AutoCloseable {
      * one frame: it can return part of a frame, or the end of one frame and the
      * start of the next (two pushes in one tick arrive as one run of bytes). This
      * therefore asks for exactly the bytes it needs and loops until it has them,
-     * leaving whatever follows in the pipe for the next call. Package-private for
-     * {@code PipeFrameReaderTest}, which feeds it both shapes.</p>
+     * leaving whatever follows in the pipe for the next call. The launcher's pipes
+     * use the same framing over their own client, so it is public.</p>
      */
-    static byte[] readFrame(ByteSource in, int maxMessageBytes) throws IOException {
+    public static byte[] readFrame(ByteSource in, int maxMessageBytes) throws IOException {
         byte[] header = new byte[FRAME_HEADER_BYTES];
         readFully(in, header);
         int length = (header[0] & 0xFF)
