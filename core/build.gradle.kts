@@ -81,6 +81,9 @@ tasks.named<Test>("test") {
     // Only the DLL is forwarded, not the cache source, so discovery still runs:
     //   ./gradlew :core:test -Dnxtcache.dll=<path to NXTCache.dll>
     System.getProperty("nxtcache.dll")?.let { systemProperty("nxtcache.dll", it) }
+    // Gradle sees the path, not the file: one rebuilt in place must be tested again.
+    val namesAFile = listOf("botwithus.gameval", "nxtcache.dll").any { it in systemProperties }
+    outputs.upToDateWhen { !namesAFile }
     // sqlite-jdbc System.load()s its native lib when the gameval tests open an
     // index; without this the JVM prints a restricted-method warning per fork.
     jvmArgs("--enable-native-access=ALL-UNNAMED")
@@ -253,6 +256,8 @@ tasks.register<Test>("worldwalkerE2ETest") {
         includeTestsMatching("com.botwithus.bot.core.worldwalker.WorldWalkerExecutorE2ETest")
         includeTestsMatching("com.botwithus.bot.core.worldwalker.WorldWalkerFreeToPlayE2ETest")
     }
+    // The verdict depends on the DLL and artifact on disk; Gradle sees only their paths.
+    outputs.upToDateWhen { false }
 }
 
 tasks.register<Test>("liveDialogSelectTest") {
