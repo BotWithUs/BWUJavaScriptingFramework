@@ -56,7 +56,10 @@ final class KeyboardBinding {
         // the agent derives extended from the vk when the field is absent.
         Map<String, Object> reply;
         try {
-            reply = rpc.callSync(SEND_KEY, Map.of("vk", virtualKey, "hold_ms", holdMs));
+            // The agent replies only after the key is up, so the hold is added to
+            // this call's deadline. Without it a hold longer than the configured
+            // timeout would time out, and a timeout closes the pipe.
+            reply = rpc.callSync(SEND_KEY, Map.of("vk", virtualKey, "hold_ms", holdMs), holdMs);
         } catch (RpcRemoteException e) {
             return focusRefusal(e);
         }
