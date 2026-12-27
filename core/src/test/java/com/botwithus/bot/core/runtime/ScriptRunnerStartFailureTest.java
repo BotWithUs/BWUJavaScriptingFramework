@@ -14,20 +14,19 @@ import com.botwithus.bot.api.runtime.Phase;
 import com.botwithus.bot.core.impl.EventBusImpl;
 import com.botwithus.bot.core.impl.MessageBusImpl;
 import com.botwithus.bot.core.impl.ScriptContextImpl;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.LinkedBlockingQueue;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assertions.fail;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -44,7 +43,6 @@ class ScriptRunnerStartFailureTest {
     private static final String CAUSE = "start-boom";
     private static final String EVENT_TYPE = ChatMessageEvent.class.getSimpleName();
     private static final String ISC_CHANNEL = "start-failure-test";
-    private static final long WAIT_MS = 5000L;
 
     /** Subscribes to both buses, then throws — the half-started script. */
     @ScriptManifest(name = "BadStart", version = "1.0", author = "test")
@@ -83,13 +81,18 @@ class ScriptRunnerStartFailureTest {
         }
     }
 
+    @BeforeAll
+    static void loadRunner() {
+        ScriptWaits.loadScriptRunner();
+    }
+
     @Test
     void awaitStop_afterOnStartThrows_returnsTrue() {
         ScriptRunner runner = new ScriptRunner(new BadStart(), mockContext());
 
         runner.start();
 
-        assertTrue(runner.awaitStop(WAIT_MS),
+        assertTrue(runner.awaitStop(ScriptWaits.LIMIT_MS),
                 "a run that failed to start never released its stop latch");
     }
 
@@ -98,7 +101,7 @@ class ScriptRunnerStartFailureTest {
         ScriptRunner runner = new ScriptRunner(new BadStart(), mockContext());
 
         runner.start();
-        assertTrue(runner.awaitStop(WAIT_MS));
+        assertTrue(runner.awaitStop(ScriptWaits.LIMIT_MS));
 
         assertAll(
                 () -> assertFalse(runner.isRunning()),
@@ -116,7 +119,7 @@ class ScriptRunnerStartFailureTest {
         runner.setErrorHandler(handled::add);
 
         runner.start();
-        assertTrue(runner.awaitStop(WAIT_MS));
+        assertTrue(runner.awaitStop(ScriptWaits.LIMIT_MS));
 
         LastCrash crash = runner.health().lastCrash().orElseThrow();
         assertAll(
@@ -138,7 +141,7 @@ class ScriptRunnerStartFailureTest {
         runtime.setRunnerListener(listener);
 
         runtime.startScript(new BadStart());
-        assertTrue(runtime.findRunner("BadStart").awaitStop(WAIT_MS));
+        assertTrue(runtime.findRunner("BadStart").awaitStop(ScriptWaits.LIMIT_MS));
 
         // The crash leaves as a ScriptCrashedEvent; a started/stopped pair on
         // top of it would tell the host the script ran.
@@ -157,7 +160,7 @@ class ScriptRunnerStartFailureTest {
                 ConnectionContext::set, cleanerCalls::incrementAndGet, e -> { });
 
         runner.start();
-        assertTrue(runner.awaitStop(WAIT_MS));
+        assertTrue(runner.awaitStop(ScriptWaits.LIMIT_MS));
 
         verify(nav, times(1)).cleanup();
         assertAll(
@@ -176,7 +179,7 @@ class ScriptRunnerStartFailureTest {
         ScriptRunner runner = runtime.registerScript(new BadStart());
 
         runner.start();
-        assertTrue(runner.awaitStop(WAIT_MS));
+        assertTrue(runner.awaitStop(ScriptWaits.LIMIT_MS));
 
         assertAll(
                 () -> assertEquals(0, events.getSubscriptionInfo().getOrDefault(EVENT_TYPE, 0),
@@ -186,11 +189,11 @@ class ScriptRunnerStartFailureTest {
     }
 
     @Test
-    void stopAll_afterStartFailure_doesNotQuarantineTheRunner() {
+    void stopAll_afterStartFailure_doesNotQuarantineTheRunner() throws Exception {
         ScriptRuntime runtime = new ScriptRuntime(mockContext());
         ScriptRunner runner = runtime.registerScript(new BadStart());
         runner.start();
-        awaitThreadExit(runner);
+        ScriptWaits.until(() -> !runner.isThreadAlive(), "script thread never exited");
 
         runtime.stopAll();
 
@@ -198,16 +201,6 @@ class ScriptRunnerStartFailureTest {
                 () -> assertEquals(List.of(), runtime.getQuarantined(),
                         "a runner whose thread has exited is not a zombie"),
                 () -> assertEquals(List.of(), runtime.getRunners()));
-    }
-
-    private static void awaitThreadExit(ScriptRunner runner) {
-        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(WAIT_MS);
-        while (runner.isThreadAlive()) {
-            if (System.nanoTime() > deadline) {
-                fail("script thread never exited");
-            }
-            Thread.onSpinWait();
-        }
     }
 
     private static ScriptContext mockContext() {

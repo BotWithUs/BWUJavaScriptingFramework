@@ -15,6 +15,7 @@ import com.botwithus.bot.core.runlog.CrashSummary;
 import com.botwithus.bot.core.runlog.HostIdentity;
 import com.botwithus.bot.core.runlog.KnownNames;
 import com.botwithus.bot.core.runlog.RunLogs;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -41,7 +42,6 @@ import static org.mockito.Mockito.when;
  */
 class ScriptRunnerRunLogTest {
 
-    private static final long STOP_WAIT_MS = 5_000;
     private static final String CONNECTION = "Main Acc";
     private static final KnownNames NAMES = new KnownNames(List.of(CONNECTION), List.of("Zezima"));
 
@@ -49,6 +49,11 @@ class ScriptRunnerRunLogTest {
     Path root;
 
     private RunLogs logs;
+
+    @BeforeAll
+    static void loadRunner() {
+        ScriptWaits.loadScriptRunner();
+    }
 
     @BeforeEach
     void setUp() {
@@ -68,9 +73,15 @@ class ScriptRunnerRunLogTest {
         @Override public void onConfigUpdate(ScriptConfig config) {}
     }
 
+    /**
+     * Gives itself normal priority: on a PC whose cores are all busy, a thread at script
+     * priority takes over a minute to write a trace this deep.
+     */
     @ScriptManifest(name = "Deep Script")
     static final class OverflowOnLoop implements BotScript {
-        @Override public void onStart(ScriptContext ctx) {}
+        @Override public void onStart(ScriptContext ctx) {
+            Thread.currentThread().setPriority(Thread.NORM_PRIORITY);
+        }
         @Override public int onLoop() {
             return recurse(0);
         }
@@ -119,7 +130,7 @@ class ScriptRunnerRunLogTest {
 
     private static String runToEnd(ScriptRunner runner, RunLogs logs, String scriptName) throws Exception {
         runner.start();
-        assertTrue(runner.awaitStop(STOP_WAIT_MS), "runner did not stop");
+        assertTrue(runner.awaitStop(ScriptWaits.LIMIT_MS), "runner did not stop");
         Path file = logs.currentOrLastLog(CONNECTION, scriptName).orElseThrow();
         return Files.readString(file, StandardCharsets.UTF_8);
     }

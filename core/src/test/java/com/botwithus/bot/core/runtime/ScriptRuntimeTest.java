@@ -5,6 +5,7 @@ import com.botwithus.bot.api.ScriptContext;
 import com.botwithus.bot.api.config.ConfigField;
 import com.botwithus.bot.api.config.ScriptConfig;
 import com.botwithus.bot.api.ScriptManifest;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -18,7 +19,6 @@ import static org.mockito.Mockito.*;
 class ScriptRuntimeTest {
 
     private static final String ACCOUNT_UUID = "0f6b3c52-1d7e-4a8e-9b1f-5c2d7e8a9b10";
-    private static final long WAIT_S = 5;
 
     @ScriptManifest(name = "TestScript", version = "1.0", author = "test")
     static class TestScript implements BotScript {
@@ -27,6 +27,29 @@ class ScriptRuntimeTest {
         @Override public void onStop() {}
         @Override public List<ConfigField> getConfigFields() { return List.of(); }
         @Override public void onConfigUpdate(ScriptConfig config) {}
+    }
+
+    /**
+     * Gives itself normal priority: {@code stopAll} keeps a script that has not ended within
+     * two seconds, and on a busy PC a thread at script priority may get no CPU for that long.
+     */
+    @ScriptManifest(name = "Prompt", version = "1.0", author = "test")
+    private static final class Prompt implements BotScript {
+        private final CountDownLatch inLoop = new CountDownLatch(1);
+
+        @Override public void onStart(ScriptContext ctx) {
+            Thread.currentThread().setPriority(Thread.NORM_PRIORITY);
+        }
+        @Override public int onLoop() {
+            inLoop.countDown();
+            return 100;
+        }
+        @Override public void onStop() {}
+    }
+
+    @BeforeAll
+    static void loadRunner() {
+        ScriptWaits.loadScriptRunner();
     }
 
     @Test
@@ -69,13 +92,14 @@ class ScriptRuntimeTest {
     void startAndStopScript() throws Exception {
         ScriptContext ctx = mock(ScriptContext.class);
         ScriptRuntime runtime = new ScriptRuntime(ctx);
-        runtime.startScript(new TestScript());
+        Prompt script = new Prompt();
+        runtime.startScript(script);
 
         assertEquals(1, runtime.getRunners().size());
         assertTrue(runtime.getRunners().get(0).isRunning());
+        assertTrue(script.inLoop.await(ScriptWaits.LIMIT_MS, TimeUnit.MILLISECONDS), "the script never looped");
 
         runtime.stopAll();
-        Thread.sleep(100);
         assertEquals(0, runtime.getRunners().size());
     }
 
@@ -108,14 +132,14 @@ class ScriptRuntimeTest {
         AtomicReference<ScriptRunner> registered = new AtomicReference<>();
         Thread registrar = Thread.ofPlatform().name("test-registrar")
                 .start(() -> registered.set(runtime.registerScript(new TestScript())));
-        assertTrue(parked.await(WAIT_S, TimeUnit.SECONDS), "registration never reached the seam");
+        assertTrue(parked.await(ScriptWaits.LIMIT_MS, TimeUnit.MILLISECONDS), "registration never reached the seam");
 
         Thread setter = Thread.ofPlatform().name("test-uuid-setter")
                 .start(() -> runtime.setAccountUuid(ACCOUNT_UUID));
         awaitBlockedOrFinished(setter);
         release.countDown();
-        registrar.join(TimeUnit.SECONDS.toMillis(WAIT_S));
-        setter.join(TimeUnit.SECONDS.toMillis(WAIT_S));
+        registrar.join(ScriptWaits.LIMIT_MS);
+        setter.join(ScriptWaits.LIMIT_MS);
 
         assertAll(
                 () -> assertFalse(registrar.isAlive(), "registration did not finish"),
@@ -129,19 +153,14 @@ class ScriptRuntimeTest {
      * Waits until {@code t} is either parked on a monitor or done. Either way the
      * uuid write has gone as far as it can before the registration is released.
      */
-    private static void awaitBlockedOrFinished(Thread t) {
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_S);
-        while (t.isAlive() && t.getState() != Thread.State.BLOCKED) {
-            if (System.nanoTime() > deadline) {
-                fail(t.getName() + " neither blocked nor finished");
-            }
-            Thread.onSpinWait();
-        }
+    private static void awaitBlockedOrFinished(Thread t) throws InterruptedException {
+        ScriptWaits.until(() -> !t.isAlive() || t.getState() == Thread.State.BLOCKED,
+                t.getName() + " neither blocked nor finished");
     }
 
     private static void awaitQuietly(CountDownLatch latch) {
         try {
-            latch.await(WAIT_S, TimeUnit.SECONDS);
+            latch.await(ScriptWaits.LIMIT_MS, TimeUnit.MILLISECONDS);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
