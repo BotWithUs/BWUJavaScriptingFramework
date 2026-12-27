@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
@@ -33,6 +34,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -63,7 +65,6 @@ class GamevalBuildRetryTest {
     private static final long SECOND_CLIENT = 11;
     private static final long OTHER_INSTALL_CLIENT = 20;
     private static final String REFUSAL = "an archive is missing";
-    private static final String OTHER_REFUSAL = "an archive is older than the table";
     private static final Duration SHORT = Duration.ofMillis(1);
     private static final Duration FOREVER = Duration.ofHours(1);
     private static final Duration LONG_UNUSED = LocalGamevalStore.KEEP_UNUSED.plusDays(1);
@@ -230,10 +231,56 @@ class GamevalBuildRetryTest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void aShippedFileThatIsMissingOrDamaged_doesNotStopARetryFromBuilding(boolean isMissing) throws IOException {
+        Files.delete(shipped());
+        if (!isMissing) {
+            writeString(shipped(), "not a database");
+        }
+        ScriptedCache cache = new ScriptedCache(() -> opened(refusing(VERSION, REFUSAL)),
+                () -> opened(building(VERSION, BUILT_MARKER)));
+
+        try (GamevalIndex index = inline(cache, times(1)).open()) {
+            assertEquals(OptionalInt.of(BUILT_MARKER), marker(index));
+        }
+    }
+
+    @Test
+    void aStoreThatCannotBeWritten_isAFailedTryAndTriedAgain() {
+        Path notADirectory = dir.resolve(LocalGamevalStore.DIR_NAME);
+        writeString(notADirectory, "in the way");
+        ScriptedCache cache = new ScriptedCache(() -> opened(building(VERSION, BUILT_MARKER)), () -> {
+            LocalGamevalStore.deleteQuietly(notADirectory);
+            return opened(building(VERSION, BUILT_MARKER));
+        });
+
+        try (GamevalIndex index = inline(cache, times(1)).open()) {
+            assertAll(
+                    () -> assertEquals(OptionalInt.of(BUILT_MARKER), marker(index)),
+                    () -> assertEquals(2, cache.opens()));
+        }
+    }
+
+    /** Two short waits and one that never ends: used in any other order, the tries would not stop at three. */
+    @Test
+    void theWaits_areUsedInOrder() throws Exception {
+        int triesBeforeTheLongWait = 3;
+        ScriptedCache cache = new ScriptedCache(() -> opened(refusing(VERSION, REFUSAL)));
+
+        SwappableGamevalIndex index = threaded(cache, NO_PEER_WAIT, List.of(SHORT, SHORT, FOREVER)).open();
+        awaitTrue(() -> cache.opens() >= triesBeforeTheLongWait
+                && threads.getFirst().getState() == Thread.State.TIMED_WAITING);
+        index.close();
+        joinAll();
+
+        assertEquals(triesBeforeTheLongWait, cache.opens());
+    }
+
     // ---------------------------------------------------------- giving up
 
     @Test
-    void aBuildRefusedEveryTime_endsAfterTheLastWaitWithOneWarning() {
+    void aBuildRefusedEveryTime_endsAfterTheLastWaitWithAWarning() {
         int retries = 8;
         List<ScriptedSource> sources = new CopyOnWriteArrayList<>();
         ScriptedCache cache = new ScriptedCache(() -> {
@@ -247,43 +294,42 @@ class GamevalBuildRetryTest {
                     () -> assertEquals(OptionalInt.of(SHIPPED_MARKER), marker(index)),
                     () -> assertEquals(retries + 1, sources.stream().mapToInt(ScriptedSource::builds).sum()),
                     () -> assertTrue(sources.stream().allMatch(ScriptedSource::isClosed)),
-                    () -> assertEquals(1, warnings().size(), () -> "warnings: " + warnings()),
-                    () -> assertEquals(1, messages(Level.INFO).filter(line -> line.contains("giving up")).count()),
+                    () -> assertEquals(2, warnings().size(), () -> "warnings: " + warnings()),
+                    () -> assertTrue(warnings().getLast().contains("giving up")),
                     () -> assertTrue(logs.list.stream().allMatch(event -> event.getThrowableProxy() == null),
                             "no stack traces"),
                     () -> assertEquals(List.of(), leftovers()));
         }
     }
 
+    /** The library puts details in its reasons, such as a file name, that can differ on every try. */
     @Test
-    void reasonsThatTakeTurns_areEachWarnedAboutOnce() {
-        ScriptedCache cache = new ScriptedCache(
-                () -> opened(refusing(VERSION, REFUSAL)),
-                () -> opened(refusing(VERSION, OTHER_REFUSAL)),
-                () -> opened(refusing(VERSION, REFUSAL)),
-                () -> opened(refusing(VERSION, OTHER_REFUSAL)),
-                // Ends on the first reason, so the line on giving up cannot stand in for the second's warning.
-                () -> opened(refusing(VERSION, REFUSAL)));
+    void reasonsThatAllDiffer_giveOneWarningAtTheStartAndOneAtTheEnd() {
+        int retries = 8;
+        AtomicInteger tries = new AtomicInteger();
+        ScriptedCache cache = new ScriptedCache(() -> opened(refusing(VERSION, "refusal " + tries.incrementAndGet())));
 
-        inline(cache, times(4)).open().close();
+        inline(cache, times(retries)).open().close();
 
         assertAll(
-                () -> assertEquals(5, cache.opens()),
-                () -> assertEquals(2, warnings().size(), () -> "warnings: " + warnings()));
+                () -> assertEquals(retries + 1, cache.opens()),
+                () -> assertEquals(2, warnings().size(), () -> "warnings: " + warnings()),
+                () -> assertTrue(warnings().getFirst().endsWith("refusal 1"), () -> "warnings: " + warnings()),
+                () -> assertTrue(warnings().getLast().contains("giving up"), () -> "warnings: " + warnings()),
+                () -> assertTrue(warnings().getLast().endsWith("refusal " + tries.get()),
+                        () -> "warnings: " + warnings()));
     }
 
-    /** The library names the file it could not write, and that name is new for every try. */
     @Test
-    void aReasonNamingTheBuildFile_isStillTheSameReason() {
+    void aFailureWithNoMessage_isReportedByItsType() {
         ScriptedCache cache = new ScriptedCache(() -> opened(new ScriptedSource(present(VERSION), out -> {
-            throw new IllegalStateException("cannot rename " + out + ".partial");
+            throw new IllegalStateException();
         })));
 
-        inline(cache, times(3)).open().close();
+        inline(cache, times(1)).open().close();
 
-        assertAll(
-                () -> assertEquals(4, cache.opens()),
-                () -> assertEquals(1, warnings().size(), () -> "warnings: " + warnings()));
+        assertTrue(warnings().getFirst().endsWith(IllegalStateException.class.getName()),
+                () -> "warnings: " + warnings());
     }
 
     static Stream<Throwable> failuresNoRetryCanFix() {

@@ -3,16 +3,15 @@ package com.botwithus.bot.core.gameval;
 import com.botwithus.bot.api.gameval.GamevalIndex;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.event.Level;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 
@@ -29,6 +28,9 @@ import java.util.function.Function;
  *
  * <p>Closing the target index ends a wait at once, and no build starts afterwards. A
  * build already running finishes and is published, but not installed.</p>
+ *
+ * <p>The log gets at most two warnings from this, whatever the reasons say: the first
+ * failed try, and giving up. The tries between are at debug level.</p>
  */
 final class GamevalRefresh {
 
@@ -39,8 +41,7 @@ final class GamevalRefresh {
 
         /** A cause that can pass while the host runs. */
         static Optional<Failure> passing(String reason) {
-            // Every build has another temp name; without it a reason that repeats is recognisable.
-            return Optional.of(new Failure(LocalGamevalStore.withoutBuildNames(reason), true));
+            return Optional.of(new Failure(reason, true));
         }
 
         /** A cause that stays until the host restarts, such as a library with no builder. */
@@ -89,24 +90,28 @@ final class GamevalRefresh {
 
     private void keepTrying(int version, GamevalCacheSource first, SwappableGamevalIndex target)
             throws InterruptedException {
-        Set<String> reported = new HashSet<>();
         Optional<Failure> failure = attempt(() -> {
             try (first) {
                 return build(version, first, target);
             }
         });
+        Level level = Level.WARN;
         for (Duration wait : retryWaits) {
             if (target.isClosed() || failure.filter(Failure::isWorthRetrying).isEmpty()) {
                 break;
             }
-            reportRetry(failure.get().reason(), wait, reported);
+            log.atLevel(level).log("gameval: could not bring the names up to date with the local game cache; "
+                    + "keeping the current ones and trying again in {} min: {}", wait.toMinutes(),
+                    failure.get().reason());
+            level = Level.DEBUG;
             if (target.awaitClose(wait)) {
                 return;
             }
             failure = attempt(() -> startOver(target));
         }
         if (!target.isClosed()) {
-            failure.ifPresent(last -> reportEnd(last.reason(), reported));
+            failure.ifPresent(last -> log.warn("gameval: giving up on newer names until the host restarts; "
+                    + "keeping the current ones: {}", last.reason()));
         }
     }
 
@@ -259,26 +264,6 @@ final class GamevalRefresh {
         } finally {
             // Gone already when it was published.
             LocalGamevalStore.deleteQuietly(temp);
-        }
-    }
-
-    /** A warning the first time a reason comes up, so a refusal that repeats for hours is one line. */
-    private static void reportRetry(String reason, Duration wait, Set<String> reported) {
-        String message = "gameval: could not bring the names up to date with the local game cache; keeping the "
-                + "current ones and trying again in {} min: {}";
-        if (reported.add(reason)) {
-            log.warn(message, wait.toMinutes(), reason);
-        } else {
-            log.debug(message, wait.toMinutes(), reason);
-        }
-    }
-
-    private static void reportEnd(String reason, Set<String> reported) {
-        String message = "gameval: giving up on newer names until the host restarts; keeping the current ones: {}";
-        if (reported.add(reason)) {
-            log.warn(message, reason);
-        } else {
-            log.info(message, reason);
         }
     }
 }

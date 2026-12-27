@@ -395,9 +395,14 @@ Three things to keep straight when extending it:
     a failed try too. Every retry opens the cache anew, because a handle keeps the table it
     loaded, and decides again. No cache handle and no lock is held between tries. Closing
     the index ends the wait. A `LinkageError` or a missing builder is not retried.
+    The log gets two warnings at most: the first failed try, and giving up.
   - **Only a failed build is retried.** A host whose names are fine keeps them if the game
     updates while it runs, until it restarts. A cache that cannot be opened or probed at the
     first look is looked at again by the next connection, not by a retry.
+  - **A lookup overtaken by a swap is asked once more.** The swap closes the old index,
+    which then answers "unknown", so an empty answer is asked again of the new one. A name
+    in both files is never missing because of a swap, which can now come hours into a
+    session. After `close()` nothing is asked again.
   - **A swap does not re-resolve ids already resolved.** A query built in
     `onStart` against the shipped DB keeps its ids until rebuilt. A build takes
     ~2–6 s on a real cache, which is why it runs in the background at all.

@@ -13,17 +13,22 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Function;
+import java.util.function.Predicate;
 
 /**
  * A {@link GamevalIndex} whose backing index can be replaced while scripts use
  * it — how a background local build reaches connections that were handed the
- * shipped DB at startup. Every lookup reads the current delegate once, so a
- * single call never mixes two indexes.
+ * shipped DB at startup. Every answer comes whole from one index, so a single
+ * call never mixes two.
  *
- * <p>A swap closes the index it replaces. A lookup already inside the old one
- * finishes or degrades to empty (that index's own close contract), and never
- * throws. Memos live in each delegate, so a swap also drops answers from the old
- * data.</p>
+ * <p>A swap closes the index it replaces, and a closed index answers "unknown" to
+ * whatever it has not memoised. So <b>a lookup that comes back empty is asked once
+ * more when a swap overtook it</b>, and a name in both indexes is never missing
+ * because of the swap. One more look is enough, because a host swaps an index at
+ * most once; it also means that no run of swaps can keep a lookup going. No lookup
+ * takes a lock here. Memos live in each delegate, so a swap also drops answers from
+ * the old data.</p>
  *
  * <p><b>Resolved ids are not re-resolved.</b> A query that turned a name into an
  * id before the swap keeps that id; only lookups made afterwards see the new
@@ -83,19 +88,36 @@ public final class SwappableGamevalIndex implements GamevalIndex {
 
     @Override
     public OptionalInt id(GamevalType type, String gameval) {
-        return current.get().id(type, gameval);
+        return ask(index -> index.id(type, gameval), OptionalInt::isEmpty);
     }
 
     @Override
     public Optional<String> gameval(GamevalType type, int id) {
-        return current.get().gameval(type, id);
+        return ask(index -> index.gameval(type, id), Optional::isEmpty);
     }
 
     @Override
     public List<GamevalEntry> startingWith(GamevalType type, String prefix, int limit) {
-        return current.get().startingWith(type, prefix, limit);
+        return ask(index -> index.startingWith(type, prefix, limit), List::isEmpty);
     }
 
+    /**
+     * Asks the current index, and the one that replaced it meanwhile when the answer is
+     * empty. {@link #swapTo} installs the new index before it closes the old one, so an
+     * answer lost to that close always finds the new one here. {@link #close()} replaces
+     * nothing, so after it an empty answer stands.
+     */
+    private <T> T ask(Function<GamevalIndex, T> lookup, Predicate<T> isEmpty) {
+        GamevalIndex asked = current.get();
+        T answer = lookup.apply(asked);
+        if (!isEmpty.test(answer)) {
+            return answer;
+        }
+        GamevalIndex now = current.get();
+        return now == asked ? answer : lookup.apply(now);
+    }
+
+    /** Needs no second look: an index still knows this once closed, and so does {@link #meta}. */
     @Override
     public boolean isAvailable() {
         return current.get().isAvailable();

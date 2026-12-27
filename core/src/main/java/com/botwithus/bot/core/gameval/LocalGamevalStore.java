@@ -66,9 +66,6 @@ final class LocalGamevalStore {
     /** {@code <pid>-<n>.build}, plus the {@code .partial} the library writes beside it. */
     private static final Pattern BUILD = Pattern.compile("(\\d+)-\\d+" + Pattern.quote(BUILD_SUFFIX) + ".*");
 
-    /** The part of a build's temp name that differs from one build to the next. */
-    private static final Pattern BUILD_NAME = Pattern.compile("\\d+-\\d+(?=" + Pattern.quote(BUILD_SUFFIX) + ")");
-
     private final Path dir;
     private final long pid;
     private final LongPredicate isProcessAlive;
@@ -112,11 +109,6 @@ final class LocalGamevalStore {
     Path newBuildPath() throws IOException {
         Files.createDirectories(dir);
         return dir.resolve(pid + "-" + System.nanoTime() + BUILD_SUFFIX);
-    }
-
-    /** {@code text} with every build temp name made the same, so that messages about two builds compare equal. */
-    static String withoutBuildNames(String text) {
-        return BUILD_NAME.matcher(text).replaceAll("*");
     }
 
     /**
