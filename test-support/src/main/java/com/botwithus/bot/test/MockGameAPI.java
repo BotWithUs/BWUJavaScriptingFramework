@@ -91,7 +91,8 @@ import java.util.function.Supplier;
  *       than expecting the mock to fill them in</li>
  *   <li>{@link #queueAction(GameAction)} — forwards to the recording sink</li>
  *   <li>{@link #queueActions(List)} — forwarded one-by-one to the sink</li>
- *   <li>{@link #sendKey(int, int)}, {@link #setFocusMode(FocusMode)} and
+ *   <li>{@link #sendKey(int, int)}, {@link #holdKey(int, int)},
+ *       {@link #releaseKey()}, {@link #setFocusMode(FocusMode)} and
  *       {@link #focusMode()} - answered by a {@link MockKeyboard}, which records
  *       delivered keys and focus switches</li>
  * </ul>
@@ -162,6 +163,16 @@ final class MockGameAPI implements GameAPI {
     @Override
     public KeyResult sendKey(int virtualKey, int holdMs) {
         return keyboard.sendKey(virtualKey, holdMs);
+    }
+
+    @Override
+    public KeyResult holdKey(int virtualKey, int maxHoldMs) {
+        return keyboard.holdKey(virtualKey, maxHoldMs);
+    }
+
+    @Override
+    public boolean releaseKey() {
+        return keyboard.releaseKey();
     }
 
     @Override

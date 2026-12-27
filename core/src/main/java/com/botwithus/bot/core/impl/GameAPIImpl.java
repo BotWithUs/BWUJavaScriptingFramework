@@ -200,6 +200,7 @@ public class GameAPIImpl implements GameAPI {
 
     private final RpcClient rpc;
     private final KeyboardBinding keyboard;
+    private final KeyHoldBinding keyHolds;
     private final NXTCache cache;
 
     /**
@@ -323,7 +324,7 @@ public class GameAPIImpl implements GameAPI {
 
     /**
      * The process-wide tag of management-script threads, read for plugin-UI
-     * ownership only; see {@link #setManagementCallerTag}.
+     * and held-key ownership only; see {@link #setManagementCallerTag}.
      */
     private volatile ManagementCallerTag managementCallerTag;
 
@@ -458,8 +459,9 @@ public class GameAPIImpl implements GameAPI {
         this.stubGuard = stubGuard;
         this.eventPublisher = eventPublisher;
         this.gamevals = gamevals;
-        this.gameUiBinding = new GameUiBinding(rpc, () -> scriptGate, () -> managementCallerTag, HOST_OWNER,
-                UiEventDispatcher.DEFAULT_CAPACITY);
+        OwnerTags ownerTags = new OwnerTags(() -> scriptGate, () -> managementCallerTag, HOST_OWNER);
+        this.keyHolds = new KeyHoldBinding(rpc, ownerTags);
+        this.gameUiBinding = new GameUiBinding(rpc, ownerTags, UiEventDispatcher.DEFAULT_CAPACITY);
         this.gameUiFacade = new GameUi(this, gamevals);
     }
 
@@ -1200,6 +1202,16 @@ public class GameAPIImpl implements GameAPI {
     @Override
     public KeyResult sendKey(int virtualKey, int holdMs) {
         return keyboard.sendKey(virtualKey, holdMs);
+    }
+
+    @Override
+    public KeyResult holdKey(int virtualKey, int maxHoldMs) {
+        return keyHolds.holdKey(virtualKey, maxHoldMs);
+    }
+
+    @Override
+    public boolean releaseKey() {
+        return keyHolds.releaseKey();
     }
 
     @Override
@@ -2416,33 +2428,37 @@ public class GameAPIImpl implements GameAPI {
 
     /**
      * Destroys every plugin-UI handle {@code scriptName} made on this connection,
-     * one {@code ui.destroy} each, and drops its {@code ui.event} listeners. Wired
+     * one {@code ui.destroy} each, and drops its {@code ui.event} listeners. First
+     * releases the key it still holds with {@code holdKey}, if any. Wired
      * to the script runtime's stop, crash, unload and revoke paths, so a script's
      * UI never outlives it while the scripts sharing its pipe keep theirs.
      *
      * @return how many handles the agent removed
      */
     public int releaseGameUi(String scriptName) {
+        keyHolds.releaseOwner(scriptName);
         return gameUiBinding.releaseOwner(scriptName);
     }
 
     /**
-     * Makes {@code run} the owner's current plugin-UI run and lets it create again
-     * after an earlier run was released. Called at the start of every run, before any
+     * Makes {@code run} the owner's current run and lets it create plugin UI and hold
+     * keys again after an earlier run was released. Called at the start of every run, before any
      * script code.
      */
     public void openGameUi(String owner, long run) {
+        keyHolds.openOwner(owner, run);
         gameUiBinding.openOwner(owner, run);
     }
 
     /**
      * Releases one run of {@code owner}, as {@link #releaseGameUi(String)}, unless a
      * newer run of it has opened since: then it does nothing, so a quarantined run's
-     * late cleanup cannot destroy its replacement's components.
+     * late cleanup cannot destroy its replacement's components or release its key.
      *
      * @return how many handles the agent removed
      */
     public int releaseGameUi(String owner, long run) {
+        keyHolds.releaseOwner(owner, run);
         return gameUiBinding.releaseOwner(owner, run);
     }
 

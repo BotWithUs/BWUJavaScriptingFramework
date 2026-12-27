@@ -26,12 +26,13 @@ import com.botwithus.bot.api.input.KeyResult;
  * <p>The agent serialises presses, so only one key is ever down: there are no
  * chords and no modifier combinations (Shift plus a key).</p>
  *
- * <p>A hold blocks <b>every</b> other call to the agent on the same client until
+ * <p>A {@link #sendKey(int, int)} hold blocks <b>every</b> other call to the agent on the same client until
  * it ends, not only key presses: the connection carries one call at a time, and
  * the agent answers this one after the key is up. Actions cannot be sent during
  * a hold; they wait and go out after it. Reads from
  * {@link com.botwithus.bot.api.GameAPI#snapshot()} keep working, because they go
- * through shared memory.</p>
+ * through shared memory. To act while a key is down, use
+ * {@link #holdKey(int, int)}, which returns at once.</p>
  *
  * @see com.botwithus.bot.api.GameAPI
  */
@@ -70,7 +71,9 @@ public interface KeyboardAPI {
      *
      * <p>A hold blocks every other call to the agent on this client until it
      * ends, queued actions included. Snapshot reads, which use shared memory,
-     * carry on meanwhile.</p>
+     * carry on meanwhile. To act while the key is down, use
+     * {@link #holdKey(int, int)}. While a key is held that way, this call is refused
+     * at once with {@link KeyResult#KEY_HELD}.</p>
      *
      * <p>An older agent allows holds of at most 5000 ms and refuses a longer one.
      * That refusal is not a {@link KeyResult}: it is thrown as the unchecked
@@ -82,6 +85,57 @@ public interface KeyboardAPI {
      * @throws IllegalArgumentException if {@code virtualKey} or {@code holdMs} is out of range
      */
     KeyResult sendKey(int virtualKey, int holdMs);
+
+    /**
+     * Presses one key and returns while it is still down, so the script can act during
+     * the hold. The key repeats as a held key does, until {@link #releaseKey()}.
+     *
+     * <pre>{@code
+     * if (api.holdKey(VK_1, 2_000) == KeyResult.SENT) {
+     *     try {
+     *         api.queueAction(action);
+     *         Thread.sleep(600); // queueAction returns once queued, not once done
+     *     } finally {
+     *         api.releaseKey();
+     *     }
+     * }
+     * }</pre>
+     *
+     * <p>The key also comes up by itself after {@code maxHoldMs}, when the render view
+     * loses focus, when the connection to the agent closes, and when the script that
+     * holds it stops, crashes or is revoked. Nothing announces that;
+     * {@link #releaseKey()} answers {@code false} afterwards.</p>
+     *
+     * <p>Needs focus as {@link #sendKey(int, int)} does, with the same refusals as
+     * results. One key is down at a time on a game, whoever holds it: a second
+     * {@code holdKey}, and any {@code sendKey}, answers {@link KeyResult#KEY_HELD}.
+     * Release the key before switching the focus mode.</p>
+     *
+     * <p>An older agent has no such call and refuses it. That is thrown as the unchecked
+     * exception every refused agent call raises ({@code RpcRemoteException}), not
+     * returned as a {@link KeyResult}.</p>
+     *
+     * @param virtualKey Win32 virtual-key code, {@code 0} to {@link #MAX_VIRTUAL_KEY}
+     * @param maxHoldMs  when the agent releases the key if nothing else has,
+     *                   {@code 1} to {@link #MAX_HOLD_MS}
+     * @return {@link KeyResult#SENT} when the key is down; any other result means there is
+     *         no hold to release
+     * @throws IllegalArgumentException if {@code virtualKey} or {@code maxHoldMs} is out of range
+     * @throws IllegalStateException if the calling script's run has already ended, as for a
+     *                               thread it left behind
+     */
+    KeyResult holdKey(int virtualKey, int maxHoldMs);
+
+    /**
+     * Releases the key this script holds with {@link #holdKey(int, int)}. Safe to call
+     * when nothing is held. A key another script holds is left alone.
+     *
+     * <p>An older agent refuses this as it does {@code holdKey}.</p>
+     *
+     * @return {@code true} if this call ended the hold; {@code false} if this script had
+     *         none, or it had already ended
+     */
+    boolean releaseKey();
 
     /**
      * Switches the client's focus mode and returns the state read back after

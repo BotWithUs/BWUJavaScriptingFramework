@@ -37,7 +37,7 @@ import java.util.function.Supplier;
  * so this class never sends {@code ui.destroy_all}. Each call is attributed to an
  * owner: the {@link ScriptGate} tag of a script thread, else the
  * {@link ManagementCallerTag} of a management-script thread, else
- * {@code hostOwner}. An owner can act only on its own handles; the host can act on
+ * {@link OwnerTags#hostOwner}. An owner can act only on its own handles; the host can act on
  * any. {@code ui.list} is narrowed to the caller, and a {@code ui.event} reaches
  * only its owner, on that owner's own {@link UiEventDispatcher} lane.</p>
  *
@@ -81,9 +81,7 @@ final class GameUiBinding {
     private static final String UNKNOWN_HANDLE = "unknown handle";
 
     private final RpcClient rpc;
-    private final Supplier<ScriptGate> gate;
-    private final Supplier<ManagementCallerTag> managementTag;
-    private final String hostOwner;
+    private final OwnerTags tags;
     private final UiOwnership ownership = new UiOwnership();
     private final UiHookRegistry hooks = new UiHookRegistry();
     /** One lock per agent handle for its subscribe / unsubscribe calls; see {@link #lockFor}. */
@@ -94,12 +92,9 @@ final class GameUiBinding {
     private volatile boolean isSubscribed;
     private final AtomicBoolean isResetHooked = new AtomicBoolean();
 
-    GameUiBinding(RpcClient rpc, Supplier<ScriptGate> gate, Supplier<ManagementCallerTag> managementTag,
-                  String hostOwner, int eventCapacity) {
+    GameUiBinding(RpcClient rpc, OwnerTags tags, int eventCapacity) {
         this.rpc = rpc;
-        this.gate = gate;
-        this.managementTag = managementTag;
-        this.hostOwner = hostOwner;
+        this.tags = tags;
         this.dispatcher = new UiEventDispatcher(eventCapacity);
     }
 
@@ -198,7 +193,8 @@ final class GameUiBinding {
         String owner = owner();
         List<UiHandleInfo> all = UiCodec.decodeList(call(UiCodec.LIST, Map.of()));
         return all.stream()
-                .filter(info -> hostOwner.equals(owner) || ownership.isOwnedBy(owner, info.handle(), info.isJagex()))
+                .filter(info -> tags.hostOwner().equals(owner)
+                        || ownership.isOwnedBy(owner, info.handle(), info.isJagex()))
                 .map(this::toHost)
                 .toList();
     }
@@ -519,23 +515,14 @@ final class GameUiBinding {
         }
     }
 
-    /** The caller: a script, else a management script, else the host. */
+    /** See {@link OwnerTags#owner}. */
     private String owner() {
-        ScriptGate scriptGate = gate.get();
-        String script = scriptGate != null ? scriptGate.current() : null;
-        if (script != null) {
-            return script;
-        }
-        ManagementCallerTag tag = managementTag.get();
-        String management = tag != null ? tag.current() : null;
-        return management != null ? management : hostOwner;
+        return tags.owner();
     }
 
-    /** Whether the watchdog revoked {@code owner}: a script on this connection's gate, or a management run. */
+    /** See {@link OwnerTags#isRevoked}. */
     private boolean isRevoked(String owner) {
-        ScriptGate scriptGate = gate.get();
-        ManagementCallerTag tag = managementTag.get();
-        return (scriptGate != null && scriptGate.isRevoked(owner)) || (tag != null && tag.isRevoked(owner));
+        return tags.isRevoked(owner);
     }
 
     /**
@@ -548,7 +535,7 @@ final class GameUiBinding {
         }
         long agent = UiHandleSpace.agentOf(hostHandle);
         String madeBy = ownership.agentOwnerOf(agent);
-        if (madeBy != null && !madeBy.equals(owner) && !hostOwner.equals(owner)) {
+        if (madeBy != null && !madeBy.equals(owner) && !tags.hostOwner().equals(owner)) {
             throw new UiRefusedException(method, NOT_YOURS);
         }
         return agent;
@@ -580,35 +567,9 @@ final class GameUiBinding {
         }
     }
 
-    /**
-     * Runs {@code action} with the calling thread untagged, so the gate treats its
-     * calls as the host's: never parked, never refused for a revoked script.
-     */
+    /** See {@link OwnerTags#asHost}. */
     private <T> T asHost(Supplier<T> action) {
-        ScriptGate scriptGate = gate.get();
-        ManagementCallerTag tag = managementTag.get();
-        String script = scriptGate != null ? scriptGate.current() : null;
-        String management = tag != null ? tag.current() : null;
-        clearTags(scriptGate, tag);
-        try {
-            return action.get();
-        } finally {
-            if (script != null) {
-                scriptGate.enter(script);
-            }
-            if (management != null) {
-                tag.enter(management);
-            }
-        }
-    }
-
-    private static void clearTags(ScriptGate scriptGate, ManagementCallerTag tag) {
-        if (scriptGate != null) {
-            scriptGate.exit();
-        }
-        if (tag != null) {
-            tag.exit();
-        }
+        return tags.asHost(action);
     }
 
     /**
@@ -620,10 +581,10 @@ final class GameUiBinding {
      * gate-tagged as some script would act as that script.
      */
     private void runAs(String owner, Runnable action) {
-        ScriptGate scriptGate = gate.get();
-        ManagementCallerTag tag = managementTag.get();
+        ScriptGate scriptGate = tags.gate().get();
+        ManagementCallerTag tag = tags.managementTag().get();
         boolean isManagement = ManagementCallerTag.isOwnerName(owner);
-        boolean isScript = !isManagement && !hostOwner.equals(owner);
+        boolean isScript = !isManagement && !tags.hostOwner().equals(owner);
         String previousScript = scriptGate != null ? scriptGate.current() : null;
         String previousManagement = tag != null ? tag.current() : null;
         setTag(scriptGate, isScript ? owner : null);

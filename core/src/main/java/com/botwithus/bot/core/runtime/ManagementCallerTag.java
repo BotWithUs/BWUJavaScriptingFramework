@@ -13,7 +13,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * authority, and no one gate could revoke it. That made them indistinguishable from
  * host code, which is wrong for plugin UI: their components would never be
  * released, and they could list and destroy every other script's components. This
- * tag is consulted <em>only</em> for plugin-UI ownership, so walks and revocation
+ * tag is consulted <em>only</em> for plugin-UI and held-key ownership, so walks and revocation
  * keep their existing semantics.</p>
  *
  * <p>One instance per process, created at the composition root and handed to both

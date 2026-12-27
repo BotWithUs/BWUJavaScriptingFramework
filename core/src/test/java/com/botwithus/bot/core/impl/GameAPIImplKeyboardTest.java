@@ -42,6 +42,8 @@ import static org.mockito.Mockito.when;
 class GameAPIImplKeyboardTest {
 
     private static final String SEND_KEY = "send_key";
+    private static final String KEY_DOWN = "key_down";
+    private static final String KEY_UP = "key_up";
     private static final String SET_FOCUS_MODE = "set_focus_mode";
     private static final String GET_FOCUS_MODE = "get_focus_mode";
 
@@ -109,8 +111,9 @@ class GameAPIImplKeyboardTest {
         }
 
         @ParameterizedTest
-        @CsvSource({"not_focused, NOT_FOCUSED", "no_window, NO_WINDOW", "focus_lost, FOCUS_LOST"})
-        void sendKey_focusRefusal_isAResult(String error, KeyResult expected) {
+        @CsvSource({"not_focused, NOT_FOCUSED", "no_window, NO_WINDOW", "focus_lost, FOCUS_LOST",
+                "key_held, KEY_HELD"})
+        void sendKey_knownRefusal_isAResult(String error, KeyResult expected) {
             sendKeyRefuses(error);
 
             assertEquals(expected, api.sendKey(VK_1, HOLD_MS));
@@ -160,6 +163,63 @@ class GameAPIImplKeyboardTest {
         void sendKey_holdOutOfRange_throwsWithoutACall(int holdMs) {
             assertThrows(IllegalArgumentException.class, () -> api.sendKey(VK_1, holdMs));
             verify(rpc, never()).callSync(anyString(), anyMap(), anyLong());
+        }
+    }
+
+    @Nested
+    class HoldKey {
+
+        private void keyDownRefuses(String error) {
+            when(rpc.callSync(eq(KEY_DOWN), anyMap())).thenThrow(new RpcRemoteException(KEY_DOWN, error));
+        }
+
+        @ParameterizedTest
+        @ValueSource(ints = {1, 30_000})
+        void holdKey_held_isSent_withVkAndCapOnly(int maxHoldMs) {
+            when(rpc.callSync(eq(KEY_DOWN), anyMap())).thenReturn(Map.of("held", true));
+
+            assertEquals(KeyResult.SENT, api.holdKey(VK_1, maxHoldMs));
+            verify(rpc).callSync(KEY_DOWN, Map.of("vk", VK_1, "max_hold_ms", maxHoldMs));
+        }
+
+        @ParameterizedTest
+        @CsvSource({"not_focused, NOT_FOCUSED", "no_window, NO_WINDOW", "key_held, KEY_HELD",
+                "key_down: post_failed, NOT_SENT"})
+        void holdKey_knownRefusal_isAResult(String error, KeyResult expected) {
+            keyDownRefuses(error);
+
+            assertEquals(expected, api.holdKey(VK_1, HOLD_MS));
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"method not found: key_down", "key_down: bad_param vk"})
+        void holdKey_otherRefusal_propagates(String error) {
+            keyDownRefuses(error);
+
+            assertThrows(RpcRemoteException.class, () -> api.holdKey(VK_1, HOLD_MS));
+        }
+
+        @ParameterizedTest
+        @CsvSource({"-1, 1", "256, 1", "49, 0", "49, 30001"})
+        void holdKey_outOfRange_throwsWithoutACall(int vk, int maxHoldMs) {
+            assertThrows(IllegalArgumentException.class, () -> api.holdKey(vk, maxHoldMs));
+            verify(rpc, never()).callSync(anyString(), anyMap());
+        }
+
+        @ParameterizedTest
+        @ValueSource(booleans = {true, false})
+        void releaseKey_answersWhatTheAgentSays(boolean released) {
+            when(rpc.callSync(KEY_UP, Map.of())).thenReturn(Map.of("released", released));
+
+            assertEquals(released, api.releaseKey());
+        }
+
+        @Test
+        void releaseKey_agentWithoutIt_propagates() {
+            when(rpc.callSync(KEY_UP, Map.of()))
+                    .thenThrow(new RpcRemoteException(KEY_UP, "method not found: key_up"));
+
+            assertThrows(RpcRemoteException.class, () -> api.releaseKey());
         }
     }
 
