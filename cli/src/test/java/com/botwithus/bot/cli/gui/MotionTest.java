@@ -30,8 +30,15 @@ class MotionTest {
     /** A quarter of a 1 Hz pulse: the sine's peak. */
     private static final double QUARTER_TURN_S = 0.25;
 
+    /** Longer than any unused fade is kept: the grace time and the wait for the next look. */
+    private static final double LONG_GONE_S = 2 * Motion.GRACE_S;
+    private static final int TOASTS = 1_000;
+    private static final String LIVE = "btn:live";
+
     @TempDir
     Path dir;
+
+    private double seconds = QUARTER_TURN_S;
 
     private HostSettings settings;
     private Motion motion;
@@ -39,7 +46,7 @@ class MotionTest {
     @BeforeEach
     void open() {
         settings = HostSettings.open(dir);
-        motion = Motion.following(settings, new Motion.FrameClock(() -> FRAME_S, () -> QUARTER_TURN_S));
+        motion = Motion.following(settings, new Motion.FrameClock(() -> FRAME_S, () -> seconds));
     }
 
     @AfterEach
@@ -106,5 +113,91 @@ class MotionTest {
                 () -> assertEquals(0.5f, closing, EPSILON),
                 () -> assertEquals(1f, motion.advance(0f, true, DURATION_S), EPSILON),
                 () -> assertEquals(0f, motion.advance(1f, false, DURATION_S), EPSILON));
+    }
+
+    // Fails if fades are never dropped: every toast ever shown would still be stored.
+    @Test
+    void theFadesOfWidgetsThatAreGone_areDropped_andTheOneStillDrawnIsKept() {
+        showToastsOnce();
+
+        drawFor(LONG_GONE_S);
+
+        assertEquals(1, motion.fadeCount(), "only the button still on screen");
+    }
+
+    // Fails if only the easing path drops fades: reduced motion stores them too.
+    @Test
+    void withReducedMotion_theFadesOfWidgetsThatAreGone_areDroppedToo() {
+        settings.set(SettingKeys.REDUCE_MOTION, true);
+        showToastsOnce();
+
+        drawFor(LONG_GONE_S);
+
+        assertEquals(1, motion.fadeCount(), "only the button still on screen");
+    }
+
+    // Fails if a fade is dropped for having settled: the hover would snap to 1.
+    @Test
+    void aSettledFadeStillDrawn_fadesOnTheNextHover_howeverLongItRested() {
+        drawFor(LONG_GONE_S);
+
+        nextFrame(FRAME_S);
+        assertEquals(0.5f, motion.step(LIVE, 1f, SPEED), EPSILON);
+    }
+
+    // Fails if age alone decides: the first widget of the late frame would drop the others mid-fade.
+    @Test
+    void aFadeInProgress_survivesAFrameLongerThanTheGraceTime() {
+        motion.step(LIVE, 0f, SPEED);
+        nextFrame(FRAME_S);
+        assertEquals(0.5f, motion.step(LIVE, 1f, SPEED), EPSILON);
+
+        nextFrame(LONG_GONE_S);
+        motion.step("drawn first", 0f, SPEED);
+
+        assertEquals(0.75f, motion.step(LIVE, 1f, SPEED), EPSILON);
+    }
+
+    // Fails if fades are dropped as soon as they miss a frame.
+    @Test
+    void aFadeHiddenForLessThanTheGraceTime_carriesOnFromWhereItWas() {
+        motion.step("hidden", 0f, SPEED);
+
+        drawFor(Motion.GRACE_S / 2);
+
+        assertEquals(0.5f, motion.step("hidden", 1f, SPEED), EPSILON);
+    }
+
+    // Fails if holding does not count as use (the fade would snap to 0), or if it moves the fade.
+    @Test
+    void aHeldFade_waitsWhereItWas_andHoldingNothingStoresNothing() {
+        motion.step("held", 1f, SPEED);
+        for (double end = seconds + LONG_GONE_S; seconds < end; ) {
+            nextFrame(FRAME_S);
+            motion.hold("held");
+            motion.hold("never stepped");
+        }
+
+        assertEquals(1, motion.fadeCount());
+        assertEquals(0.5f, motion.step("held", 0f, SPEED), EPSILON);
+    }
+
+    private void showToastsOnce() {
+        for (int id = 0; id < TOASTS; id++) {
+            motion.step("btn:##toast-x-" + id, 0f, SPEED);
+        }
+        assertEquals(TOASTS, motion.fadeCount());
+    }
+
+    /** Draws only the live button, at rest, frame by frame for {@code duration} seconds. */
+    private void drawFor(double duration) {
+        for (double end = seconds + duration; seconds < end; ) {
+            nextFrame(FRAME_S);
+            motion.step(LIVE, 0f, SPEED);
+        }
+    }
+
+    private void nextFrame(double after) {
+        seconds += after;
     }
 }

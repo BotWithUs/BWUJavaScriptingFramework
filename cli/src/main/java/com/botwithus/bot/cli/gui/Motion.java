@@ -21,6 +21,10 @@ import java.util.function.DoubleSupplier;
  * rendering. While the user asks for reduced motion, everything snaps instead:
  * a fade lands on its target, a slide is either out or in, and a pulse holds
  * still.</p>
+ *
+ * <p>Many keys carry an id that goes away for good, such as a toast's or a
+ * client's, so a fade whose widget has not been drawn for {@link #GRACE_S} is
+ * dropped. A widget that comes back later starts settled at its target.</p>
  */
 public final class Motion {
 
@@ -49,10 +53,29 @@ public final class Motion {
     private static final float STILL_PULSE = 0.5f;
     private static final float HALF = 0.5f;
     private static final double TURN_RADIANS = Math.PI * 2.0;
+    /**
+     * How long a fade is kept after its widget was last drawn. Unused fades are
+     * looked for once per this time, so one is gone within twice as long.
+     */
+    static final double GRACE_S = 30.0;
+
+    /** Where one key's fade is, and when its widget was last drawn. */
+    private static final class Fade {
+        private float value;
+        private double usedAt;
+
+        private Fade(float value) {
+            this.value = value;
+        }
+    }
 
     private final BooleanSupplier isReduced;
     private final FrameClock clock;
-    private final Map<String, Float> state = new HashMap<>();
+    private final Map<String, Fade> fades = new HashMap<>();
+    /** The time of the frame being drawn and of the one before it; every call in a frame reads one time. */
+    private double frameAt;
+    private double previousFrameAt;
+    private double sweptAt;
 
     /**
      * @param isReduced asked on every call, so a change to it applies from the next frame
@@ -85,16 +108,63 @@ public final class Motion {
      * half-life: higher is snappier.
      */
     public float step(String key, float target, float speed) {
+        Fade fade = use(key, target);
         if (isReduced()) {
-            state.put(key, target);
+            fade.value = target;
             return target;
         }
         float dt = (float) clock.deltaSeconds().getAsDouble();
-        float current = state.getOrDefault(key, target);
         float t = Math.min(1f, dt * speed);
-        float next = current + (target - current) * t;
-        state.put(key, next);
-        return next;
+        fade.value += (target - fade.value) * t;
+        return fade.value;
+    }
+
+    /**
+     * Keeps {@code key}'s fade where it is for another frame. For a widget that is
+     * on screen but not fading just now, so that its fade is not dropped as unused.
+     */
+    public void hold(String key) {
+        enterFrame();
+        Fade fade = fades.get(key);
+        if (fade != null) {
+            fade.usedAt = frameAt;
+        }
+    }
+
+    /** The fade for {@code key}, marked as drawn this frame; a new one starts at {@code initial}. */
+    private Fade use(String key, float initial) {
+        enterFrame();
+        Fade fade = fades.computeIfAbsent(key, k -> new Fade(initial));
+        fade.usedAt = frameAt;
+        return fade;
+    }
+
+    /** Notes a new frame by its time, and once per {@link #GRACE_S} drops the fades no longer in use. */
+    private void enterFrame() {
+        double now = clock.seconds().getAsDouble();
+        if (now == frameAt) {
+            return;
+        }
+        previousFrameAt = frameAt;
+        frameAt = now;
+        if (now - sweptAt >= GRACE_S) {
+            sweptAt = now;
+            fades.values().removeIf(this::isUnused);
+        }
+    }
+
+    /**
+     * Whether {@code fade}'s widget has been gone for the whole grace time. One
+     * drawn in the previous frame is still in use however long ago that was: the
+     * window may have stalled, and this frame has not reached the widget yet.
+     */
+    private boolean isUnused(Fade fade) {
+        return fade.usedAt < previousFrameAt && frameAt - fade.usedAt >= GRACE_S;
+    }
+
+    /** How many fades are stored. Package-private for MotionTest: growth has no other visible effect. */
+    int fadeCount() {
+        return fades.size();
     }
 
     /** Eases toward 1 when hovered, otherwise toward 0. The standard hover fade. */

@@ -53,7 +53,10 @@ import java.util.function.Consumer;
  * runtime and are kept here, on the render thread: when each client was first
  * seen not answering (for "No reply for 0:42"), each pipe's RPC average, which
  * is worked out once a second, and each runner's script details, which come
- * from script code.</p>
+ * from script code and are read again once a second.</p>
+ *
+ * <p>Between {@link #beginFrame()} and {@link #endFrame()} the cards are built
+ * once, on the first {@link #clients()}, and every caller shares them.</p>
  *
  * <p>Nothing here blocks the render thread. Rebuilding a connection, forgetting
  * a client, reading and writing script profiles and loading the script catalogue
@@ -71,7 +74,7 @@ public final class LiveClientBoard implements ClientBoard {
     private final Actions actions = new Actions();
 
     private final Map<ClientKey, Instant> silentSince = new HashMap<>();
-    private final Map<ScriptRunner, ScriptInfo> runnerInfo = new HashMap<>();
+    private final RunnerInfos runnerInfos = new RunnerInfos();
     private final RpcAverages rpcAverages = new RpcAverages();
     private final ResumeProfiles profiles;
     private final LiveSubscriptions subscriptions;
@@ -79,6 +82,9 @@ public final class LiveClientBoard implements ClientBoard {
     private final AtomicBoolean catalogLoadQueued = new AtomicBoolean();
     /** Written by the command executor, read by the render thread. */
     private volatile Catalog loadedCatalog = Catalog.EMPTY;
+    private boolean isInFrame;
+    /** The cards the current frame shares; empty until its first reader, and outside a frame. */
+    private Optional<List<ClientView>> frameClients = Optional.empty();
     /** Opens the report dialog; a no-op until {@link #setReportOpener} is called. */
     private Consumer<ReportSubject> reportOpener = subject -> { };
 
@@ -121,7 +127,28 @@ public final class LiveClientBoard implements ClientBoard {
     }
 
     @Override
+    public void beginFrame() {
+        isInFrame = true;
+        frameClients = Optional.empty();
+    }
+
+    @Override
+    public void endFrame() {
+        isInFrame = false;
+        frameClients = Optional.empty();
+    }
+
+    @Override
     public List<ClientView> clients() {
+        if (!isInFrame) {
+            return readClients();
+        }
+        List<ClientView> views = frameClients.orElseGet(this::readClients);
+        frameClients = Optional.of(views);
+        return views;
+    }
+
+    private List<ClientView> readClients() {
         ClientRegistry registry = ctx.getClientRegistry();
         if (registry == null) {
             return List.of();
@@ -132,9 +159,9 @@ public final class LiveClientBoard implements ClientBoard {
             views.add(viewOf(record, frame));
         }
         silentSince.keySet().retainAll(views.stream().map(ClientView::id).toList());
-        runnerInfo.keySet().retainAll(frame.seen());
+        runnerInfos.retain(frame.seen());
         rpcAverages.retain(frame.byPipe().keySet());
-        return views;
+        return List.copyOf(views);
     }
 
     private ClientView viewOf(ClientRecord record, Frame frame) {
@@ -161,7 +188,7 @@ public final class LiveClientBoard implements ClientBoard {
         List<ScriptRow> rows = new ArrayList<>();
         for (ScriptRunner runner : conn.getRuntime().getRunners()) {
             frame.seen().add(runner);
-            ScriptInfo info = runnerInfo.computeIfAbsent(runner, LiveClientBoard::infoOf);
+            ScriptInfo info = runnerInfos.of(runner, LiveClientBoard::infoOf, frame.now());
             ScriptRow row = ClientRows.rowOf(runner, info, frame.now(), frame.nowNanos(), clock.getZone());
             rows.add(row.withManagedBy(account.flatMap(uuid ->
                     ManagedLinks.first(ctx.getManagementTargets(), uuid, runner.getScriptName()))));

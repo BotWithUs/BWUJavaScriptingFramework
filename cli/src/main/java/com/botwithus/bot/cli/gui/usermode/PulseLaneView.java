@@ -7,7 +7,7 @@ import imgui.ImDrawList;
 import imgui.flag.ImDrawFlags;
 
 /**
- * Draws the 24-bar pulse lane at the bottom of a client card: live bars when
+ * Draws the pulse lane at the bottom of a client card: live bars when
  * running, a flat baseline when idle, a breathing row when loading, and a dashed
  * red flatline when the client is lost or its script crashed. The Dashboard's
  * runners table draws the same lane in each row, so the two modes share it.
