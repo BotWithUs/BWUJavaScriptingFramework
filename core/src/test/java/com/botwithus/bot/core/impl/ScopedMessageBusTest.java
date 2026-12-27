@@ -291,4 +291,51 @@ class ScopedMessageBusTest {
 
         assertEquals(0, shared.registered.size());
     }
+
+    @Test
+    @DisplayName("a delivery already in flight is dropped once the script unsubscribed its handler")
+    void inFlightDelivery_afterUnsubscribeAndRelease_isDropped() {
+        RecordingBus shared = new RecordingBus();
+        ScopedMessageBus scoped = new ScopedMessageBus(shared);
+        AtomicInteger seen = new AtomicInteger();
+        Consumer<ScriptMessage> handler = message -> seen.incrementAndGet();
+        scoped.subscribe("ch", handler);
+        Consumer<ScriptMessage> inFlight = shared.registered.getFirst();
+
+        scoped.unsubscribe("ch", handler);
+        scoped.unsubscribeAll();
+        inFlight.accept(anyMessage());
+
+        assertEquals(0, seen.get());
+    }
+
+    @Test
+    @DisplayName("opening for a run releases what an earlier run that has not ended still had")
+    void openForRun_releasesTheEarlierRun() {
+        RecordingBus shared = new RecordingBus();
+        ScopedMessageBus scoped = new ScopedMessageBus(shared);
+        scoped.openForRun();
+        scoped.subscribe("ch", message -> { });
+
+        scoped.openForRun();
+
+        assertEquals(List.of(), shared.registered);
+    }
+
+    @Test
+    @DisplayName("closing a run twice, or after a later one opened, changes nothing")
+    void closeOfAnEarlierRun_isIgnored() {
+        RecordingBus shared = new RecordingBus();
+        ScopedMessageBus scoped = new ScopedMessageBus(shared);
+        Runnable first = scoped.openForRun();
+        first.run();
+        scoped.openForRun();
+        scoped.subscribe("ch", message -> { });
+
+        first.run();
+        scoped.publish("ch", "me", "payload");
+
+        assertEquals(1, shared.registered.size());
+        assertEquals(List.of("ch"), shared.outbound);
+    }
 }

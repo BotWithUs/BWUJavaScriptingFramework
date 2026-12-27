@@ -110,7 +110,7 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
     private final ScriptProfiler profiler = new ScriptProfiler();
     private volatile ScriptGate scriptGate;
     private volatile Runnable eventUnsubscriber;
-    private volatile Runnable messageUnsubscriber;
+    private volatile Supplier<Runnable> messageScope = () -> () -> { };
     private volatile Runnable voiceReleaser;
     private volatile ScriptUiLifecycle uiLifecycle = ScriptUiLifecycle.NONE;
     /** The plugin-UI run id of the current or last run; its release names this run only. */
@@ -179,12 +179,14 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
     }
 
     /**
-     * Installs the hook that drops this script's ISC subscriptions when it stops.
-     * Set by {@link ScriptRuntime#registerScript} to the per-script
-     * {@link ScopedMessageBus}; null in test seams.
+     * Installs what opens this script's ISC scope at the start of each run and supplies
+     * the hook that drops the run's subscriptions and closes the scope when it stops. A
+     * hook per run, because a run can end after the next one began. Set by
+     * {@link ScriptRuntime#registerScript} to the per-script {@link ScopedMessageBus};
+     * does nothing in test seams.
      */
-    public void setMessageUnsubscriber(Runnable messageUnsubscriber) {
-        this.messageUnsubscriber = messageUnsubscriber;
+    public void setMessageScope(Supplier<Runnable> messageScope) {
+        this.messageScope = messageScope;
     }
 
     /**
@@ -687,6 +689,7 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
         RunLogging logging = runLogging.get();
         ScriptRun run = openRun(logging);
         enterScriptThread(name, logging.logs(), run);
+        Runnable messageCloser = messageScope.get();
         boolean started = false;
         try {
             started = runOnStart(name);
@@ -704,7 +707,7 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
             // Also after a failed onStart: the script may already have
             // subscribed or started a walk, and awaitStop() waits on the latch
             // this releases.
-            cleanup(name, started);
+            cleanup(name, started, messageCloser);
             closeRun(logging.logs(), run);
         }
     }
@@ -871,7 +874,7 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
      * started/stopped pair on top of that would tell the host it ran. The
      * host-side teardown and the stop latch are owed either way.
      */
-    private void cleanup(String name, boolean started) {
+    private void cleanup(String name, boolean started, Runnable messageCloser) {
         noteIfCutOff();
         running.set(false);
         // Clear the interrupt for the duration of teardown, then restore it.
@@ -881,7 +884,7 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
         // immediately, skipping the very quiescing this method exists to do.
         boolean wasInterrupted = Thread.interrupted();
         try {
-            cleanupPhases(name, started);
+            cleanupPhases(name, started, messageCloser);
         } finally {
             if (wasInterrupted) {
                 Thread.currentThread().interrupt();
@@ -893,11 +896,11 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
         }
     }
 
-    private void cleanupPhases(String name, boolean started) {
+    private void cleanupPhases(String name, boolean started, Runnable messageCloser) {
         if (started) {
             runOnStop(name);
         }
-        releaseSubscriptions(name);
+        releaseSubscriptions(name, messageCloser);
         // Cancels *and joins* the walk executor this script started (owner-
         // scoped, so a sibling's walk is left alone). Without the join, stop
         // returns while ww-executor is still queueing actions.
@@ -939,9 +942,9 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
      * dispatches inline on the event-pump thread, {@code MessageBusImpl} on a
      * virtual thread of its own, and the voice input on its callback thread.
      */
-    private void releaseSubscriptions(String name) {
+    private void releaseSubscriptions(String name, Runnable messageCloser) {
         release(this.eventUnsubscriber, "Event", name);
-        release(this.messageUnsubscriber, "ISC", name);
+        release(messageCloser, "ISC", name);
         release(this.voiceReleaser, "Voice", name);
         ScriptUiLifecycle lifecycle = this.uiLifecycle;
         long run = this.uiRunId;

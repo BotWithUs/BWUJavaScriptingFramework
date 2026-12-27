@@ -405,7 +405,7 @@ public class ScriptRuntime {
                 runner.setEventUnsubscriber(scoped.bus()::unsubscribeAll);
             }
             if (scoped.messages() != null) {
-                runner.setMessageUnsubscriber(scoped.messages()::unsubscribeAll);
+                runner.setMessageScope(scoped.messages()::openForRun);
             }
             if (scoped.voice() != null) {
                 runner.setVoiceReleaser(scoped.voice()::closeAll);
