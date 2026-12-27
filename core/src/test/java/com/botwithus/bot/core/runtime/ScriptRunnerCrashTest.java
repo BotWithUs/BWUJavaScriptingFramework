@@ -8,6 +8,7 @@ import com.botwithus.bot.api.event.GameEvent;
 import com.botwithus.bot.api.event.ScriptCrashedEvent;
 import com.botwithus.bot.api.runtime.Phase;
 import com.botwithus.bot.api.runtime.ScriptHealth;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -17,6 +18,11 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.mock;
 
 class ScriptRunnerCrashTest {
+
+    @BeforeAll
+    static void loadRunner() {
+        ScriptWaits.loadScriptRunner();
+    }
 
     private static BotScript throwingOnLoop(String message) {
         return new BotScript() {
@@ -48,7 +54,7 @@ class ScriptRunnerCrashTest {
                 ConnectionContext::set, ConnectionContext::clear, events::add);
 
         runner.start();
-        Thread.sleep(250);
+        assertTrue(runner.awaitStop(ScriptWaits.LIMIT_MS), "a throwing onLoop ends the run");
 
         ScriptHealth health = runner.health();
         assertTrue(health.lastCrash().isPresent());
@@ -65,7 +71,7 @@ class ScriptRunnerCrashTest {
                 ConnectionContext::set, ConnectionContext::clear, events::add);
 
         runner.start();
-        Thread.sleep(250);
+        assertTrue(runner.awaitStop(ScriptWaits.LIMIT_MS), "a throwing onLoop ends the run");
 
         ScriptCrashedEvent event = events.stream()
                 .filter(ScriptCrashedEvent.class::isInstance)
@@ -84,7 +90,7 @@ class ScriptRunnerCrashTest {
                 ConnectionContext::set, ConnectionContext::clear, events::add);
 
         runner.start();
-        Thread.sleep(200);
+        assertTrue(runner.awaitStop(ScriptWaits.LIMIT_MS), "a throwing onStart ends the run");
 
         ScriptHealth health = runner.health();
         assertTrue(health.lastCrash().isPresent());
@@ -108,7 +114,7 @@ class ScriptRunnerCrashTest {
         runner.setErrorHandler(crash -> { throw new RuntimeException("handler-exploded"); });
 
         runner.start();
-        Thread.sleep(250);
+        assertTrue(runner.awaitStop(ScriptWaits.LIMIT_MS), "a throwing onLoop ends the run");
         // Surviving without throwing is the assertion — runner should still
         // record the crash in health() and not propagate the handler error.
         assertTrue(runner.health().lastCrash().isPresent());

@@ -28,7 +28,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class AutoStartManagerTest {
 
-    private static final long SCAN_WAIT_SECONDS = 5L;
+    private static final long SCAN_WAIT_SECONDS = 30L;
     private static final long FASTEST_SCAN_MS = 500L;
 
     @TempDir
@@ -102,6 +102,7 @@ class AutoStartManagerTest {
         assertEquals("BotWithUs", nextScan());
 
         settings.set(SettingKeys.PIPE_PREFIX, "OtherPrefix");
+        scannedPrefixes.clear();
 
         // A scan already under way may still use the old prefix; the one after it must not.
         String first = nextScan();
