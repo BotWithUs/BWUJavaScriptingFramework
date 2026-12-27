@@ -262,19 +262,23 @@ class GamevalBuildRetryTest {
         }
     }
 
-    /** Two short waits and one that never ends: used in any other order, the tries would not stop at three. */
+    /** A wait is never cut short, so every gap between two tries is at least as long as its own wait. */
     @Test
-    void theWaits_areUsedInOrder() throws Exception {
-        int triesBeforeTheLongWait = 3;
-        ScriptedCache cache = new ScriptedCache(() -> opened(refusing(VERSION, REFUSAL)));
+    void theWaits_areUsedInOrder() {
+        List<Duration> waits = List.of(SHORT, Duration.ofMillis(50), Duration.ofMillis(100));
+        List<Long> openedAt = new CopyOnWriteArrayList<>();
+        ScriptedCache cache = new ScriptedCache(() -> {
+            openedAt.add(System.nanoTime());
+            return opened(refusing(VERSION, REFUSAL));
+        });
 
-        SwappableGamevalIndex index = threaded(cache, NO_PEER_WAIT, List.of(SHORT, SHORT, FOREVER)).open();
-        awaitTrue(() -> cache.opens() >= triesBeforeTheLongWait
-                && threads.getFirst().getState() == Thread.State.TIMED_WAITING);
-        index.close();
-        joinAll();
+        inline(cache, waits).open().close();
 
-        assertEquals(triesBeforeTheLongWait, cache.opens());
+        assertEquals(waits.size() + 1, openedAt.size());
+        for (int i = 0; i < waits.size(); i++) {
+            Duration gap = Duration.ofNanos(openedAt.get(i + 1) - openedAt.get(i));
+            assertTrue(gap.compareTo(waits.get(i)) >= 0, "wait " + i + " took " + gap + " instead of " + waits.get(i));
+        }
     }
 
     // ---------------------------------------------------------- giving up
