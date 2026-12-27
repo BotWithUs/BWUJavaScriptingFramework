@@ -202,9 +202,10 @@ public final class LiveInspectorSource implements InspectorSource {
     }
 
     /**
-     * Any connected client's API. Both lookups behind an item name read
-     * process-wide indexes, so every client gives the same answer; a management
-     * script, which has no client of its own, borrows one.
+     * The first connected client's API, for item names; a management script, which
+     * has no client of its own, borrows one. The gameval names are the same through
+     * every client, but {@code getItemType} reads that client's own game cache, so
+     * with clients on different installs a name can be the first client's.
      */
     private Optional<GameAPI> anyClient() {
         for (Connection conn : connections.get()) {

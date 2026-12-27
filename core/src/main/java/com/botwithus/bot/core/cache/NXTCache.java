@@ -65,9 +65,9 @@ import static java.lang.foreign.ValueLayout.JAVA_LONG;
  * <h2>Threading</h2>
  * The native handle is <b>not</b> safe for concurrent use (it wraps a sqlite
  * connection and decoder state), but this class is: one instance is shared by
- * every connection and script thread, so every call on the handle runs under
- * one lock per instance ({@link HandleGuard}), and {@link #close()} takes the
- * same lock. Callers need no external synchronisation.
+ * every connection on the same cache directory ({@link CacheHandles}) and their
+ * script threads, so every call on the handle runs under one lock per instance
+ * ({@link HandleGuard}), and {@link #close()} takes the same lock. Callers need no external synchronisation.
  */
 public final class NXTCache implements AutoCloseable {
 

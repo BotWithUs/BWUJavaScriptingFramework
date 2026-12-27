@@ -6,7 +6,8 @@ import java.util.concurrent.locks.ReentrantLock;
  * Serialises every use of one native {@code nxt_cache*} handle, and its close.
  *
  * <p>The handle is not safe for concurrent use (it wraps a sqlite connection and decoder
- * state), yet one {@link NXTCache} is shared by every connection and every script thread.
+ * state), yet one {@link NXTCache} is shared by every connection on the same game cache and
+ * all their script threads.
  * Each native call on the handle therefore runs inside {@link #call}, which holds this
  * guard's lock for the call and for anything read after it, such as the error text.</p>
  *
