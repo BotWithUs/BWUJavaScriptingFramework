@@ -62,11 +62,14 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
     private static final String STATE_ABANDONED = "ABANDONED";
 
     /**
-     * Script threads run one notch below normal so the host's own machinery
-     * (RPC reader, event pump, GUI) still wins the CPU when a script is busy.
+     * Normal, and never lower. On a PC whose cores are all busy, Windows can leave a
+     * lower-priority thread without CPU for over a minute, and the whole host then waits for
+     * it: a garbage collection or JVM exit cannot start until it reaches a safepoint,
+     * and it may be holding a lock such as the RPC pipe's. Set explicitly, because a
+     * thread otherwise takes the priority of the thread that starts it.
      * Shared with {@link ManagementScriptRunner}.
      */
-    static final int SCRIPT_THREAD_PRIORITY = Thread.NORM_PRIORITY - 1;
+    static final int SCRIPT_THREAD_PRIORITY = Thread.NORM_PRIORITY;
 
     private final BotScript script;
     private final ScriptContext context;

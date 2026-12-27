@@ -17,6 +17,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
 import javax.tools.JavaCompiler;
@@ -34,32 +35,51 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class SdnDeliveryConstructionTest {
 
-    private static final Duration BUDGET = Duration.ofMillis(300);
-    /** How long the slow probe's constructor sleeps: well past {@link #BUDGET}. */
-    private static final long SLOW_MILLIS = 3000;
-    private static final long TEST_TIMEOUT_SECONDS = 20;
+    /** For a constructor that ends by itself: the call returns as soon as it does. */
+    private static final Duration LONG_BUDGET = Duration.ofMinutes(2);
+    /** For the one that does not, so the whole budget is waited out. */
+    private static final Duration SHORT_BUDGET = Duration.ofMillis(300);
+    /** Longest the call may take on {@link #SHORT_BUDGET}, with room for a busy machine. */
+    private static final Duration ON_TIME = Duration.ofSeconds(3);
+    private static final long TEST_TIMEOUT_SECONDS = 120;
+    /** Constructor body that runs the {@link HookedLoader}'s hook. */
+    private static final String RUN_LOADER = "((Runnable) getClass().getClassLoader()).run();";
     private static final String SERVICES = "META-INF/services/com.botwithus.bot.api.BotScript";
 
     @TempDir
     Path dir;
 
     /**
-     * Fails if {@code jarOf} constructs inline rather than within the budget: the
-     * call would take the constructor's whole sleep and report the script loaded.
+     * The constructor waits until the test releases it, which is only after the call has
+     * returned. Fails if {@code jarOf} constructs inline: the call would never return. Also
+     * fails if the call takes {@link #ON_TIME} or longer, as with a budget ten times too long.
      */
     @Test
     @Timeout(TEST_TIMEOUT_SECONDS)
     void aScriptWhoseConstructorOverrunsTheBudget_isAStall_andTheCallReturnsOnTime() throws Exception {
-        try (URLClassLoader loader = loaderFor("Slow", "java.util.concurrent.TimeUnit.MILLISECONDS.sleep("
-                + SLOW_MILLIS + "L);")) {
+        CountDownLatch waiting = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        CountDownLatch finished = new CountDownLatch(1);
+        Runnable untilReleased = () -> {
+            waiting.countDown();
+            awaitQuietly(release);
+            finished.countDown();
+        };
+        try (URLClassLoader loader = loaderFor("Slow", RUN_LOADER, untilReleased)) {
             Instant start = Instant.now();
 
-            SdnDelivery delivery = SDNScriptLoader.toDelivery(bundleOf(loader), BUDGET);
+            SdnDelivery delivery = SDNScriptLoader.toDelivery(bundleOf(loader), SHORT_BUDGET);
 
             Duration took = Duration.between(start, Instant.now());
-            assertTrue(took.toMillis() < SLOW_MILLIS, () -> "took " + took.toMillis() + " ms");
+            assertEquals(1, finished.getCount(), "the call returned only after the constructor had");
+            assertTrue(took.compareTo(ON_TIME) < 0, () -> "took " + took.toMillis() + " ms");
             assertEquals(List.of(new SdnDelivery.Stall(0, "probe.Slow")), delivery.stalls());
             assertTrue(delivery.jars().isEmpty());
+            waiting.await();
+            release.countDown();
+            finished.await();
+        } finally {
+            release.countDown();
         }
     }
 
@@ -67,7 +87,7 @@ class SdnDeliveryConstructionTest {
     @Test
     void aScriptThatConstructs_isLoaded_andItsCopiesAreNewInstances() throws Exception {
         try (URLClassLoader loader = loaderFor("Quick", "")) {
-            SdnDelivery delivery = SDNScriptLoader.toDelivery(bundleOf(loader), BUDGET);
+            SdnDelivery delivery = SDNScriptLoader.toDelivery(bundleOf(loader), LONG_BUDGET);
 
             SdnDelivery.Jar jar = delivery.jars().getFirst();
             BotScript copy = jar.copies().getFirst().get();
@@ -81,10 +101,34 @@ class SdnDeliveryConstructionTest {
     @Test
     void aScriptWhoseConstructorThrows_isSkipped_notStalled() throws Exception {
         try (URLClassLoader loader = loaderFor("Broken", "if (true) { throw new IllegalStateException(\"no\"); }")) {
-            SdnDelivery delivery = SDNScriptLoader.toDelivery(bundleOf(loader), BUDGET);
+            SdnDelivery delivery = SDNScriptLoader.toDelivery(bundleOf(loader), LONG_BUDGET);
 
             assertTrue(delivery.jars().isEmpty());
             assertTrue(delivery.stalls().isEmpty());
+        }
+    }
+
+    /** A jar's loader that a probe compiled apart from this test can call back through. */
+    private static final class HookedLoader extends URLClassLoader implements Runnable {
+
+        private final Runnable hook;
+
+        HookedLoader(URL jar, Runnable hook) {
+            super(new URL[]{jar}, BotScript.class.getClassLoader());
+            this.hook = hook;
+        }
+
+        @Override
+        public void run() {
+            hook.run();
+        }
+    }
+
+    private static void awaitQuietly(CountDownLatch latch) {
+        try {
+            latch.await();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         }
     }
 
@@ -92,8 +136,13 @@ class SdnDeliveryConstructionTest {
         return new DefinedBundle(1, List.of(new DefinedBundle.Jar(0, loader)));
     }
 
-    /** A loader over a jar holding one BotScript provider whose constructor runs {@code body}. */
     private URLClassLoader loaderFor(String name, String body) throws IOException, URISyntaxException {
+        return loaderFor(name, body, () -> { });
+    }
+
+    /** A loader over a jar holding one BotScript provider whose constructor runs {@code body}. */
+    private URLClassLoader loaderFor(String name, String body, Runnable hook)
+            throws IOException, URISyntaxException {
         Path src = dir.resolve(name + "-src");
         Files.createDirectories(src.resolve("probe"));
         Files.writeString(src.resolve("probe/" + name + ".java"), "package probe;\n"
@@ -118,6 +167,6 @@ class SdnDeliveryConstructionTest {
             out.write(("probe." + name).getBytes(StandardCharsets.UTF_8));
             out.closeEntry();
         }
-        return new URLClassLoader(new URL[]{jar.toUri().toURL()}, BotScript.class.getClassLoader());
+        return new HookedLoader(jar.toUri().toURL(), hook);
     }
 }
