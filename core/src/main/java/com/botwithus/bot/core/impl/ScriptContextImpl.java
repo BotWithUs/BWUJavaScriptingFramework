@@ -28,7 +28,7 @@ public class ScriptContextImpl implements ScriptContext {
      * The bus handed to scripts. Normally {@link #eventBus} itself; a per-script
      * {@link ScopedEventBus} once the runtime has scoped it, so the script's
      * subscriptions can be taken back when it stops. Kept separate from
-     * {@link #eventBus} because {@link Walker} and the connection wiring need
+     * {@link #eventBus} because the connection wiring needs
      * the concrete {@link EventBusImpl}.
      */
     private final EventBus scriptEventBus;
@@ -59,7 +59,7 @@ public class ScriptContextImpl implements ScriptContext {
     public ScriptContextImpl(GameAPI gameAPI, EventBusImpl eventBus, MessageBus messageBus,
                              SharedState sharedState, ScriptContextPublisher scriptContext) {
         this(gameAPI, eventBus, eventBus, messageBus, sharedState,
-                new Walker(gameAPI, eventBus), scriptContext, () -> false, NO_STOP_CALLBACK,
+                new Walker(gameAPI), scriptContext, () -> false, NO_STOP_CALLBACK,
                 NO_DISPLAY_NAME, VoiceInput.UNAVAILABLE, Controls.UNBOUND);
     }
 

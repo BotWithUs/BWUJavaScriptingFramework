@@ -1,7 +1,6 @@
 package com.botwithus.bot.core.impl;
 
 import com.botwithus.bot.api.GameAPI;
-import com.botwithus.bot.api.event.WalkArrivedEvent;
 import com.botwithus.bot.api.model.PathResult;
 import com.botwithus.bot.api.model.WalkResult;
 import com.botwithus.bot.api.model.WalkStatus;
@@ -26,14 +25,12 @@ class WalkerTest {
     private static final long FAIL_FAST_BUDGET_MS = 1_000L;
 
     private GameAPI api;
-    private EventBusImpl eventBus;
     private Walker walker;
 
     @BeforeEach
     void setUp() {
         api = mock(GameAPI.class);
-        eventBus = new EventBusImpl();
-        walker = new Walker(api, eventBus);
+        walker = new Walker(api);
     }
 
     // ============================== Delegation ==============================
@@ -108,9 +105,7 @@ class WalkerTest {
 
     @Test
     void blockingWalkFailsFastWhenTheRequestIsRefused() {
-        // 0 before the request, 1 after: this request was the one refused.
-        when(api.walkRefusalCount()).thenReturn(0L, 1L);
-
+        // The request is granted no lease, which is what a refusal is.
         long startedAt = System.nanoTime();
         WalkResult result = walker.walkTo(100, 200, REFUSAL_TIMEOUT_MS);
         long elapsedMs = (System.nanoTime() - startedAt) / 1_000_000L;
@@ -125,13 +120,15 @@ class WalkerTest {
     @Test
     void blockingWalkIgnoresARefusalItDidNotCause() {
         // A refusal is on record from an earlier request — the level still
-        // reads refused_busy — but the count does not move across this one, so
-        // this walk really did start and must be allowed to finish.
+        // reads refused_busy — but this one is granted a lease, so this walk
+        // really did start and must be allowed to finish.
         when(api.walkRefusalCount()).thenReturn(3L);
         when(api.getWalkStatus()).thenReturn(new WalkStatus(
                 WalkState.REFUSED_BUSY.wireName(), 0, 0, 0, 0, 0, 0, false, true, true));
         doAnswer(invocation -> {
-            eventBus.publish(new WalkArrivedEvent(100, 200));
+            WalkLease lease = WalkLease.forOwner("A", 1L, 100, 200);
+            Walker.GRANTED_LEASE.get().set(lease);
+            lease.ended().complete(WalkResult.ARRIVED);
             return null;
         }).when(api).walkToAsync(100, 200);
 
@@ -142,9 +139,7 @@ class WalkerTest {
     void refusalIsDetectedWithoutReadingTheWalkStatusLevel() {
         // getWalkStatus reports "walking" to a host or management caller
         // whenever any lease is active, so inferring a refusal from it cannot
-        // work for those callers. The count is the only thing consulted.
-        when(api.walkRefusalCount()).thenReturn(0L, 1L);
-
+        // work for those callers. The lease is the only thing consulted.
         assertEquals(WalkResult.FAILED, walker.walkTo(100, 200, REFUSAL_TIMEOUT_MS));
         verify(api, never()).getWalkStatus();
     }

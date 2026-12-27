@@ -2,10 +2,6 @@ package com.botwithus.bot.core.impl;
 
 import com.botwithus.bot.api.GameAPI;
 import com.botwithus.bot.api.Navigation;
-import com.botwithus.bot.api.event.GameEvent;
-import com.botwithus.bot.api.event.WalkArrivedEvent;
-import com.botwithus.bot.api.event.WalkCancelledEvent;
-import com.botwithus.bot.api.event.WalkFailedEvent;
 import com.botwithus.bot.api.model.PathResult;
 import com.botwithus.bot.api.model.WalkResult;
 import com.botwithus.bot.api.model.WalkStatus;
@@ -13,10 +9,10 @@ import com.botwithus.bot.api.model.WorldPathConfig;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.Consumer;
 
 /**
  * Provides the {@link com.botwithus.bot.api.Navigation} contract:
@@ -30,12 +26,18 @@ public class Walker implements Navigation {
     private static final Logger log = LoggerFactory.getLogger(Walker.class);
     private static final long DEFAULT_TIMEOUT_MS = 300_000; // 5 minutes
 
-    private final GameAPI api;
-    private final EventBusImpl eventBus;
+    /**
+     * Bound around the start of a blocking walk: {@code GameAPIImpl.acquireWalkLease} puts the
+     * lease it grants here, on the caller's own thread. The start methods are published and
+     * return nothing, so this is how the caller learns which walk is its own. Left empty when
+     * the request was refused.
+     */
+    static final ScopedValue<AtomicReference<WalkLease>> GRANTED_LEASE = ScopedValue.newInstance();
 
-    public Walker(GameAPI api, EventBusImpl eventBus) {
+    private final GameAPI api;
+
+    public Walker(GameAPI api) {
         this.api = api;
-        this.eventBus = eventBus;
     }
 
     // ============================== Blocking Walks ==============================
@@ -140,61 +142,28 @@ public class Walker implements Navigation {
     // ============================== Internal ==============================
 
     private WalkResult doBlockingWalk(Runnable startWalk, long timeoutMs) {
-        CountDownLatch latch = new CountDownLatch(1);
-        AtomicReference<WalkResult> result = new AtomicReference<>();
-
-        Subscription<WalkArrivedEvent> arrived = subscribeTerminal(WalkArrivedEvent.class, latch, result, WalkResult.ARRIVED);
-        Subscription<WalkCancelledEvent> cancelled = subscribeTerminal(WalkCancelledEvent.class, latch, result, WalkResult.CANCELLED);
-        Subscription<WalkFailedEvent> failed = subscribeTerminal(WalkFailedEvent.class, latch, result, WalkResult.FAILED);
-
-        long refusalsBefore = api.walkRefusalCount();
-
+        AtomicReference<WalkLease> granted = new AtomicReference<>();
         try {
-            startWalk.run();
-            if (api.walkRefusalCount() > refusalsBefore) {
+            ScopedValue.where(GRANTED_LEASE, granted).run(startWalk);
+            WalkLease walk = granted.get();
+            if (walk == null) {
                 // Another script holds the character. Nothing was started, so
-                // no terminal event is coming and awaiting one would park this
-                // caller for the whole timeout instead of failing fast.
+                // there is no ending to wait for: fail fast.
                 log.warn("Walk refused: another script is already walking this character");
                 return WalkResult.FAILED;
             }
-            if (!latch.await(timeoutMs, TimeUnit.MILLISECONDS)) {
-                log.warn("Walk timed out after {}ms", timeoutMs);
-                api.walkCancel();
-                return WalkResult.TIMEOUT;
-            }
-            return result.get();
+            return walk.ended().get(timeoutMs, TimeUnit.MILLISECONDS);
+        } catch (TimeoutException e) {
+            log.warn("Walk timed out after {}ms", timeoutMs);
+            api.walkCancel();
+            return WalkResult.TIMEOUT;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             log.warn("Walk interrupted");
             api.walkCancel();
             return WalkResult.TIMEOUT;
-        } finally {
-            arrived.close();
-            cancelled.close();
-            failed.close();
-        }
-    }
-
-    private <E extends GameEvent> Subscription<E> subscribeTerminal(
-            Class<E> type, CountDownLatch latch, AtomicReference<WalkResult> result, WalkResult outcome) {
-        Consumer<E> listener = e -> {
-            result.set(outcome);
-            latch.countDown();
-        };
-        eventBus.subscribe(type, listener);
-        return new Subscription<>(type, listener);
-    }
-
-    private final class Subscription<E extends GameEvent> implements AutoCloseable {
-        private final Class<E> type;
-        private final Consumer<E> listener;
-        Subscription(Class<E> type, Consumer<E> listener) {
-            this.type = type;
-            this.listener = listener;
-        }
-        @Override public void close() {
-            eventBus.unsubscribe(type, listener);
+        } catch (ExecutionException e) {
+            throw new IllegalStateException("a walk's ending is never completed with an exception", e);
         }
     }
 }
