@@ -6,6 +6,8 @@ import com.botwithus.bot.cli.gui.inspector.PinnedOverlays.Visibility;
 import com.botwithus.bot.core.window.ClientArea;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.HashMap;
 import java.util.HashSet;
@@ -45,6 +47,8 @@ class PinnedOverlaysTest {
 
     private final FakeDesktop desktop = new FakeDesktop();
     private long now;
+    /** What the window pinned on each game window was last given. */
+    private final Map<Long, Applied> lastOn = new HashMap<>();
     private final PinnedOverlays overlays = new PinnedOverlays(desktop, () -> now);
 
     /** The windows and processes a test says there are, and how often they were asked about. */
@@ -145,7 +149,15 @@ class PinnedOverlaysTest {
 
     /** What a window pinned to the game window {@code game}, letting the mouse through, should have now. */
     private Applied wantedOn(long game) {
-        return overlays.wanted(NEW_OVERLAY.handle(), NEW_OVERLAY, true, false, new OnGame(game, AREA));
+        return wantedOn(game, false);
+    }
+
+    /** As above, taking the mouse if {@code isInteractive}. Starts from its last result, as the product does. */
+    private Applied wantedOn(long game, boolean isInteractive) {
+        Applied last = lastOn.getOrDefault(game, NEW_OVERLAY);
+        Applied wanted = overlays.wanted(last.handle(), last, true, isInteractive, new OnGame(game, AREA));
+        lastOn.put(game, wanted);
+        return wanted;
     }
 
     private void startShowing(long window) {
@@ -297,24 +309,27 @@ class PinnedOverlaysTest {
                 desktop.processChecks + " checks in " + seconds + " seconds");
     }
 
-    @Test
-    void gameHung_doesNotOwnItsWindow_untilItHasRespondedForASecond() {
-        assertEquals(WINDOW, wantedOn(WINDOW).owner(), "owner while the game responds");
+    @ParameterizedTest(name = "interactive: {0}")
+    @ValueSource(booleans = {false, true})
+    void gameHung_doesNotOwnItsWindow_untilItHasRespondedForASecond(boolean isInteractive) {
+        assertEquals(WINDOW, wantedOn(WINDOW, isInteractive).owner(), "owner while the game responds");
         desktop.hung.add(WINDOW);
         for (int i = 0; i < NOTICED_WITHIN; i++) {
             now += FRAME_NANOS;
-            assertEquals(NO_OWNER, wantedOn(WINDOW).owner(), "owner in hung frame " + i);
+            assertEquals(NO_OWNER, wantedOn(WINDOW, isInteractive).owner(), "owner in hung frame " + i);
         }
         desktop.hung.clear();
 
         now += HungGames.STEADY_NANOS - 1;
-        assertEquals(NO_OWNER, wantedOn(WINDOW).owner(), "owner just before a second");
+        assertEquals(NO_OWNER, wantedOn(WINDOW, isInteractive).owner(), "owner just before a second");
         now++;
-        assertEquals(WINDOW, wantedOn(WINDOW).owner(), "owner after a second");
+        assertEquals(WINDOW, wantedOn(WINDOW, isInteractive).owner(), "owner after a second");
     }
 
     @Test
     void oneOfTwoGamesHung_onlyThatOneLosesItsWindow() {
+        assertEquals(WINDOW, wantedOn(WINDOW).owner());
+        assertEquals(OTHER_WINDOW, wantedOn(OTHER_WINDOW).owner());
         desktop.hung.add(WINDOW);
 
         assertAll(
@@ -325,6 +340,7 @@ class PinnedOverlaysTest {
     @Test
     void gameHung_windowStaysOnIt_unowned_notTopmost() {
         startShowing(WINDOW);
+        assertEquals(WINDOW, wantedOn(WINDOW).owner());
         desktop.hung.add(WINDOW);
 
         assertEquals(Visibility.SHOWN, frame());
