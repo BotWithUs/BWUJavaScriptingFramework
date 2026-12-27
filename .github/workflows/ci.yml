@@ -9,11 +9,11 @@
 #   `quest-core` only generates when `quest.research.dir` points at the research
 #   data (without it the codegen emits a stub), so they cannot build from a bare
 #   clone.
-# - `cli` is checked (its tests, plus compiling the dev preview source set) but
-#   not packaged. Nothing it reads from `local.properties` is needed for that:
-#   every key is optional, and only the run and packaging tasks use them. The
-#   preview renders themselves need a desktop with OpenGL, so they are not run
-#   here.
+# - `cli` is checked (its tests, plus compiling the dev preview source set) and
+#   its runtime image is linked, but no app image or installer is built. Nothing
+#   it reads from `local.properties` is needed for that: every key is optional,
+#   and only the run and packaging tasks use them. The preview renders themselves
+#   need a desktop with OpenGL, so they are not run here.
 name: CI
 
 on:
@@ -47,6 +47,18 @@ jobs:
           chmod +x gradlew
           ./gradlew :api:build :core:build :test-support:build \
                     :quest-core:build :skilling-core:build :cli:check
+
+      # The product is Windows-only and this image is a Linux one on a stock JDK.
+      # It is never shipped or started; it shows that the modules still link.
+      - name: Link the runtime image
+        run: ./gradlew :cli:jlink
+
+      # --dry-run resolves the boot layer and loads the main class, then exits
+      # without running it, so nothing opens a window or a native library.
+      - name: Check the image's module graph
+        run: >-
+          cli/build/image/bin/java --dry-run
+          -m com.botwithus.bot.cli/com.botwithus.bot.cli.gui.ImGuiApp
 
       - name: Upload test results
         if: ${{ !cancelled() }}
