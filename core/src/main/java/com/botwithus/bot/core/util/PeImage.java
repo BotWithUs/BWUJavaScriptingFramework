@@ -13,9 +13,8 @@ import java.util.Optional;
  *
  * @param machine      the processor it was built for, a {@code MACHINE_} constant or another value
  * @param minimumBytes how long the file must at least be for everything the headers name to be in it
- * @param imports      the libraries it needs, as it names them; empty when they cannot be read
  */
-record PeImage(int machine, long minimumBytes, List<String> imports) {
+record PeImage(int machine, long minimumBytes) {
 
     static final int MACHINE_X86 = 0x014C;
     static final int MACHINE_X64 = 0x8664;
@@ -45,6 +44,10 @@ record PeImage(int machine, long minimumBytes, List<String> imports) {
     private static final int IMPORT_BYTES = 20;
     private static final int IMPORT_NAME = 12;
 
+    /** More than any real library has. A damaged table can name far more, and each name far longer. */
+    static final int MAX_IMPORTS = 256;
+    static final int MAX_NAME_BYTES = 260;
+
     private static final int U16 = 0xFFFF;
 
     /** Where a part of the image is in memory and in the file. */
@@ -66,10 +69,8 @@ record PeImage(int machine, long minimumBytes, List<String> imports) {
             if (bytes.getInt(pe) != PE_SIGNATURE) {
                 return Optional.empty();
             }
-            List<Section> sections = sections(bytes, pe);
-            long end = sections.stream().mapToLong(s -> s.fileOffset() + s.fileBytes()).max().orElse(0);
-            return Optional.of(new PeImage(bytes.getShort(pe + MACHINE_FIELD) & U16, end,
-                    imports(bytes, pe + OPTIONAL_HEADER, sections)));
+            long end = sections(bytes, pe).stream().mapToLong(s -> s.fileOffset() + s.fileBytes()).max().orElse(0);
+            return Optional.of(new PeImage(bytes.getShort(pe + MACHINE_FIELD) & U16, end));
         } catch (IndexOutOfBoundsException e) {
             return Optional.empty();
         }
@@ -90,7 +91,20 @@ record PeImage(int machine, long minimumBytes, List<String> imports) {
         return sections;
     }
 
-    /** The import table's names. A table that leads outside the file gives none: the file is damaged. */
+    /**
+     * The libraries {@code file} needs, as it names them, for a file {@link #parse} accepts.
+     * None when the table leads outside the file or passes a limit above: the file is damaged.
+     */
+    static List<String> imports(byte[] file) {
+        ByteBuffer bytes = ByteBuffer.wrap(file).order(ByteOrder.LITTLE_ENDIAN);
+        try {
+            int pe = bytes.getInt(PE_OFFSET_FIELD);
+            return imports(bytes, pe + OPTIONAL_HEADER, sections(bytes, pe));
+        } catch (IndexOutOfBoundsException e) {
+            return List.of();
+        }
+    }
+
     private static List<String> imports(ByteBuffer bytes, int optionalHeader, List<Section> sections) {
         boolean is64Bit = (bytes.getShort(optionalHeader) & U16) == MAGIC_64_BIT;
         int table = bytes.getInt(optionalHeader + (is64Bit ? IMPORTS_FIELD_64_BIT : IMPORTS_FIELD_32_BIT));
@@ -98,14 +112,13 @@ record PeImage(int machine, long minimumBytes, List<String> imports) {
             return List.of();
         }
         List<String> names = new ArrayList<>();
-        try {
-            int entry = fileOffset(table, sections);
-            for (int name = bytes.getInt(entry + IMPORT_NAME); name != 0; name = bytes.getInt(entry + IMPORT_NAME)) {
-                names.add(text(bytes, fileOffset(name, sections)));
-                entry += IMPORT_BYTES;
+        int entry = fileOffset(table, sections);
+        for (int name = bytes.getInt(entry + IMPORT_NAME); name != 0; name = bytes.getInt(entry + IMPORT_NAME)) {
+            if (names.size() == MAX_IMPORTS) {
+                throw new IndexOutOfBoundsException("more than " + MAX_IMPORTS + " imports");
             }
-        } catch (IndexOutOfBoundsException e) {
-            return List.of();
+            names.add(text(bytes, fileOffset(name, sections)));
+            entry += IMPORT_BYTES;
         }
         return List.copyOf(names);
     }
@@ -121,6 +134,9 @@ record PeImage(int machine, long minimumBytes, List<String> imports) {
         int end = start;
         while (bytes.get(end) != 0) {
             end++;
+            if (end - start > MAX_NAME_BYTES) {
+                throw new IndexOutOfBoundsException("a name longer than " + MAX_NAME_BYTES + " bytes");
+            }
         }
         return new String(bytes.array(), start, end - start, StandardCharsets.US_ASCII);
     }

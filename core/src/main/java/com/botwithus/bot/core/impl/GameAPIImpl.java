@@ -671,11 +671,15 @@ public class GameAPIImpl implements GameAPI {
      */
     private NXTCache requireCache() {
         if (cache == null) {
-            throw new IllegalStateException(
-                    "Config-type lookup requires NXTCache, and this host failed to open one. "
-                            + NxtCacheLibrary.unusableReason().orElse(NO_GAME_CACHE));
+            throw new IllegalStateException(noCacheMessage(NxtCacheLibrary.unusableReason()));
         }
         return cache;
+    }
+
+    /** What a lookup says without a cache: the DLL's fault when there is one, else that the cache is missing. */
+    static String noCacheMessage(Optional<String> libraryFault) {
+        return "Config-type lookup requires NXTCache, and this host failed to open one. "
+                + libraryFault.orElse(NO_GAME_CACHE);
     }
 
     // ---------------------------------------------------------------- System

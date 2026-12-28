@@ -8,6 +8,7 @@ import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
+import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -30,7 +31,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class NxtCacheLibraryHostTest {
 
     private static final long TIMEOUT_SECONDS = 120;
+    /** More than the heap that test gives the host. */
+    private static final long HUGE_BYTES = 200L * 1024 * 1024;
     private static final String DLL = "NXTCache.dll";
+    private static final String CHECKSUM = DLL + ".sha256";
     private static final String FAILED = "config-type lookups will throw";
     private static final String LOOKUP = HostOnARuntime.SCRIPT
             + "Config-type lookup requires NXTCache, and this host failed to open one. ";
@@ -58,6 +62,7 @@ class NxtCacheLibraryHostTest {
     @BeforeEach
     void setUp() throws IOException {
         Files.deleteIfExists(installed.resolve(DLL));
+        Files.deleteIfExists(installed.resolve(CHECKSUM));
         cache = Files.createDirectories(dir.resolve("cache"));
         Files.writeString(cache.resolve("js5-2.jcache"), "SQLite format 3\0");
     }
@@ -118,7 +123,33 @@ class NxtCacheLibraryHostTest {
     void aDllWithoutTheFunctionsTheHostNeeds_isCalledTheWrongVersion() throws Exception {
         Path dll = Files.copy(windows("System32"), installed.resolve(DLL));
 
-        assertReasonEverywhere(host(), dll + " loaded, but it is not a version this host can use (it has no nxt_");
+        String reason = dll + " loaded, but it is not a version this host can use (it has no nxt_cache_open_local).";
+        List<String> output = host();
+        assertReasonEverywhere(output, reason);
+        assertFalse(String.join("\n", output).contains("[in thread"), "the JVM's own words are left in");
+        assertReasonEverywhere(host("-Dnxtcache.dll=" + dll), reason + " This is the file -Dnxtcache.dll names;");
+    }
+
+    /** Finding out why runs out of memory, which must cost the host the reason and nothing else. */
+    @Test
+    void aFileTooBigToRead_doesNotStopTheHost() throws Exception {
+        Path dll = installed.resolve(DLL);
+        try (RandomAccessFile file = new RandomAccessFile(dll.toFile(), "rw")) {
+            file.setLength(HUGE_BYTES);
+        }
+
+        assertReasonEverywhere(host("-Xmx64m"), "Cannot open library: " + dll
+                + ": it does not load, and looking for the reason failed (java.lang.OutOfMemoryError");
+    }
+
+    /** The file is no library either, so if it were loaded that is what would be said. */
+    @Test
+    void strictChecking_refusesADllWithTheWrongChecksumBeforeLoadingIt() throws Exception {
+        Path dll = Files.writeString(installed.resolve(DLL), "not a library");
+        Files.writeString(installed.resolve(CHECKSUM), "00".repeat(32));
+
+        assertReasonEverywhere(host("-Dbotwithus.native.verify=enforce"),
+                "SHA-256 integrity check failed for " + dll);
     }
 
     private static Path runtimeLibrary() {

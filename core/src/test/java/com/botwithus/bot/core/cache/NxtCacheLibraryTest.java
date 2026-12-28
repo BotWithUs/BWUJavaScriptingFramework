@@ -7,12 +7,14 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.function.Supplier;
+import java.util.regex.Pattern;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-class NxtCacheLibraryMessagesTest {
+class NxtCacheLibraryTest {
 
     @TempDir
     Path dir;
@@ -49,5 +51,43 @@ class NxtCacheLibraryMessagesTest {
             assertFalse(reason.contains("-Dnxtcache.dll"), reason);
             assertEquals("Cannot open library: " + named + ": it is bad.", reason);
         }
+    }
+
+    @Test
+    void aWrongVersion_isForTheLauncherToUpdateUnlessTheOverrideNamesIt() throws IOException {
+        Path file = Files.createFile(dir.resolve("old.dll"));
+        String start = file + " loaded, but it is not a version this host can use (it has no nxt_free).";
+
+        assertEquals(start + " Start the BotWithUs launcher and let it update, then restart the host.",
+                NxtCacheLibrary.wrongVersion(file, "nxt_free", ""));
+        assertEquals(start + " This is the file -Dnxtcache.dll names; remove that setting to use the launcher's "
+                        + "copy, then restart the host.",
+                NxtCacheLibrary.wrongVersion(file, "nxt_free", file.toString()));
+    }
+
+    @Test
+    void lookingForTheReason_mayFailInAnyWay() {
+        assertEquals("fine", NxtCacheLibrary.faultOf(dir, file -> "fine"));
+        for (Supplier<String> failing : List.<Supplier<String>>of(
+                () -> {
+                    throw new OutOfMemoryError("Java heap space");
+                },
+                () -> {
+                    throw new IllegalStateException("broken");
+                })) {
+            String fault = NxtCacheLibrary.faultOf(dir, file -> failing.get());
+            assertTrue(fault.startsWith("it does not load, and looking for the reason failed (java.lang."), fault);
+        }
+    }
+
+    /** A binding missing from the list would be reported only as a class that failed to initialise. */
+    @Test
+    void theRequiredFunctions_areThoseNxtCacheBinds() throws IOException {
+        Path source = Path.of(System.getProperty("botwithus.test.repoRoot"),
+                "core/src/main/java/com/botwithus/bot/core/cache/NXTCache.java");
+        List<String> bound = Pattern.compile("\\bdl\\(\"(\\w+)\"").matcher(Files.readString(source)).results()
+                .map(match -> match.group(1)).toList();
+
+        assertEquals(bound, NxtCacheLibrary.REQUIRED);
     }
 }

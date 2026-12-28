@@ -110,6 +110,7 @@ import com.botwithus.bot.core.cache.CacheSource;
 import com.botwithus.bot.core.cache.CacheSourceResolver;
 import com.botwithus.bot.core.cache.NXTCache;
 import com.botwithus.bot.core.cache.NoLocalCacheException;
+import com.botwithus.bot.core.cache.NxtCacheLibrary;
 import com.botwithus.bot.core.gameval.GamevalIndexes;
 import com.botwithus.bot.core.voice.VoiceConsent;
 import com.botwithus.bot.core.voice.VoiceConsentFile;
@@ -343,7 +344,8 @@ public class CliContext {
             CacheOpening.logRefusal(e);
         } catch (LinkageError e) {
             log.warn("NXTCache.dll could not be loaded, config-type lookups will throw until that is fixed "
-                    + "and the host restarted: {}", rootCause(e).getMessage());
+                    + "and the host restarted: {}",
+                    NxtCacheLibrary.unusableReason().orElseGet(() -> rootCause(e).getMessage()));
         } catch (Throwable t) {
             log.warn("NXTCache failed to open, config-type lookups will throw: {}", t.getMessage());
         }

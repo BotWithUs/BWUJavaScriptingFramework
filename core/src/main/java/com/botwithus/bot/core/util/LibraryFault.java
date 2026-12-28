@@ -1,6 +1,7 @@
 package com.botwithus.bot.core.util;
 
 import java.io.IOException;
+import java.nio.charset.Charset;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
@@ -26,6 +27,9 @@ public final class LibraryFault {
             + "downloads the file again, then restart the host.";
     private static final String INSTALL_RUNTIME = " Install the Microsoft Visual C++ Redistributable (x64) "
             + "from Microsoft's website, then restart the host.";
+    /** For a runtime library that is too old: the copy beside the host's Java is used before any installed one. */
+    private static final String UPDATE = " Start the BotWithUs launcher and let it update, then restart the host. "
+            + "If it still fails, send this message to BotWithUs support.";
     private static final String ALLOW = " Allow the file there, then restart the host.";
 
     /** The Visual C++ runtime's libraries start with one of these, in lower case. */
@@ -43,15 +47,25 @@ public final class LibraryFault {
     private static final int BLOCKED_BY_POLICY = 1260;
     private static final int BLOCKED_BY_CODE_INTEGRITY = 4551;
 
-    private final LibraryProbe probe;
+    /** The property naming the character set in which Java passes a path on to Windows. */
+    private static final String PATH_CHARSET_PROPERTY = "sun.jnu.encoding";
 
-    LibraryFault(LibraryProbe probe) {
+    private final LibraryProbe probe;
+    private final Charset pathCharset;
+
+    /**
+     * @param probe       asks the operating system
+     * @param pathCharset the character set in which Java passes a path on to it
+     */
+    LibraryFault(LibraryProbe probe, Charset pathCharset) {
         this.probe = probe;
+        this.pathCharset = pathCharset;
     }
 
     /** One that asks this machine's operating system. */
     public static LibraryFault forThisSystem() {
-        return new LibraryFault(LibraryProbe.forThisSystem());
+        return new LibraryFault(LibraryProbe.forThisSystem(),
+                Charset.forName(System.getProperty(PATH_CHARSET_PROPERTY), Charset.defaultCharset()));
     }
 
     /**
@@ -65,6 +79,11 @@ public final class LibraryFault {
         } catch (IOException e) {
             return "it cannot be read (" + e + "). Antivirus may be holding it." + ALLOW;
         }
+        return explain(library, file);
+    }
+
+    /** As {@link #explain(Path)}, with the bytes {@code library} holds already read. */
+    String explain(Path library, byte[] file) {
         return damage(file).orElseGet(() -> refusal(library, file) + checksumNote(library, file));
     }
 
@@ -100,10 +119,10 @@ public final class LibraryFault {
         int error = probe.errorLoading(library.toString());
         return switch (error) {
             case LibraryProbe.NO_ANSWER -> "the file looks whole, but it loads only on Windows.";
-            case LibraryProbe.LOADED -> loadsForWindowsOnly(library);
+            case LibraryProbe.LOADED -> loadedThisTime(library);
             case MODULE_NOT_FOUND -> missingLibraries(file);
             case PROCEDURE_NOT_FOUND -> "a library it needs is there but is too old (Windows error 127)."
-                    + INSTALL_RUNTIME;
+                    + UPDATE;
             case ACCESS_DENIED -> "Windows denied access to it (error 5). Its permissions or antivirus may "
                     + "be the cause." + ALLOW;
             case BAD_IMAGE -> "Windows says the file, or a library it needs, is damaged (error 193)." + DOWNLOAD_AGAIN;
@@ -111,24 +130,24 @@ public final class LibraryFault {
             case INVALID_IMAGE_HASH, BLOCKED_BY_POLICY, BLOCKED_BY_CODE_INTEGRITY ->
                     "a Windows security setting, such as Smart App Control, blocked it (error " + error + ")."
                             + ALLOW;
-            case INITIALISATION_FAILED -> "it was found but failed to start (Windows error 1114)." + INSTALL_RUNTIME;
+            case INITIALISATION_FAILED -> "it was found but failed to start (Windows error 1114)." + UPDATE;
             default -> "Windows refused to load it (error " + error + ")." + DOWNLOAD_AGAIN;
         };
     }
 
-    /** Java passes a path on in the system's older character set; Windows itself takes any name. */
-    private static String loadsForWindowsOnly(Path library) {
-        if (library.toString().chars().allMatch(c -> c < 0x80)) {
-            return "it loaded when tried a second time, so something was holding it. Restart the host.";
+    /** Windows takes any name, and Java only those its character set for paths has. Otherwise the cause has passed. */
+    private String loadedThisTime(Path library) {
+        if (pathCharset.newEncoder().canEncode(library.toString())) {
+            return "it did not load at first but did when tried again, so whatever stopped it has passed. "
+                    + "Restart the host.";
         }
-        return "the file is fine, but its folder's name has characters that Java cannot pass to Windows. Use a "
+        return "the file is fine, but its path has characters that Java cannot pass to Windows here. Use a "
                 + "folder whose name has only plain English letters, then restart the host.";
     }
 
     private String missingLibraries(byte[] file) {
         Predicate<String> isMissing = name -> probe.errorLoading(name) != LibraryProbe.LOADED;
-        List<String> missing = PeImage.parse(file).map(PeImage::imports).stream().flatMap(List::stream)
-                .filter(isMissing).toList();
+        List<String> missing = PeImage.imports(file).stream().filter(isMissing).toList();
         if (missing.isEmpty()) {
             return "a library it needs is missing from this PC (Windows error 126)." + INSTALL_RUNTIME;
         }

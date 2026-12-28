@@ -41,6 +41,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.LongFunction;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
@@ -199,6 +200,29 @@ class CliContextCacheHandleTest {
 
         assertEquals(OptionalInt.of(SHIPPED_ID), idReadBy(LIVE_PID));
         assertEquals(OptionalInt.of(BETA_ID), idReadBy(BETA_PID));
+    }
+
+    /**
+     * From the second client on, the JVM wraps the reason in words of its own. This test's
+     * home folder has no {@code NXTCache.dll}, so that is the reason to give.
+     */
+    @Test
+    void aDllThatDidNotLoad_isReportedInPlainWordsForALaterClient() throws Throwable {
+        clientReads(LIVE_PID, "RuneScape");
+        ctx = context(new CacheHandles<>(sources::get, directory -> {
+            NoClassDefFoundError again = new NoClassDefFoundError("Could not initialize class NXTCache");
+            again.initCause(new ExceptionInInitializerError(
+                    "Exception java.lang.IllegalStateException: gone [in thread]"));
+            throw again;
+        }));
+
+        connect(LIVE_PID);
+
+        List<String> lines = logs.list.stream().map(ILoggingEvent::getFormattedMessage)
+                .filter(message -> message.startsWith("NXTCache.dll could not be loaded")).toList();
+        assertEquals(1, lines.size(), lines::toString);
+        assertTrue(lines.getFirst().contains("restarted: NXTCache.dll was not found. Looked for "), lines::toString);
+        assertFalse(lines.getFirst().contains("[in thread"), lines::toString);
     }
 
     @Test

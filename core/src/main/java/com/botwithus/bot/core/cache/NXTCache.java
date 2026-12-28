@@ -90,7 +90,7 @@ public final class NXTCache implements AutoCloseable {
 
     private static MethodHandle dl(String name, FunctionDescriptor fd) {
         MemorySegment sym = LIB.find(name).orElseThrow(
-                () -> new UnsatisfiedLinkError(NxtCacheLibrary.lacks(name)));
+                () -> new UnsatisfiedLinkError("NXTCache: missing symbol " + name));
         return LINKER.downcallHandle(sym, fd);
     }
 

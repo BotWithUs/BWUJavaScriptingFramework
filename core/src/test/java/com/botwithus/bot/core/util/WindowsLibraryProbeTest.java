@@ -4,6 +4,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
 import java.lang.foreign.Arena;
@@ -12,8 +14,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** The answers of the real Windows. */
 @EnabledOnOs(OS.WINDOWS)
@@ -33,17 +33,29 @@ class WindowsLibraryProbeTest {
         assertEquals(BAD_IMAGE, probe.errorLoading(text.toString()));
     }
 
-    /** Java itself fails on such a folder, which is what makes this the reason to give. */
-    @Test
-    void aFolderOutsideTheSystemsCharacterSet_isTheReasonGiven(@TempDir Path dir) throws IOException {
-        Path folder = Files.createDirectories(dir.resolve("\u4e2d\u6587"));
+    /**
+     * What is said must match what Java does with that name on this PC, whichever character
+     * set it uses. Between them the names give both answers on most.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"plain", "Jos\u00e9", "\u0416\u0436", "\u4e2d\u6587"})
+    void aFolderName_isTheReasonExactlyWhenJavaCannotLoadFromIt(String name, @TempDir Path dir) throws IOException {
+        Path folder = Files.createDirectories(dir.resolve(name));
         Path library = Files.copy(Path.of(System.getenv("SystemRoot"), "System32", "version.dll"),
                 folder.resolve("a.dll"));
 
+        boolean isLoadedByJava = isLoadedByJava(library);
+
+        String reason = LibraryFault.forThisSystem().explain(library);
+        assertEquals(!isLoadedByJava, reason.contains("its path has characters"), reason);
+    }
+
+    private static boolean isLoadedByJava(Path library) {
         try (Arena arena = Arena.ofConfined()) {
-            assertThrows(IllegalArgumentException.class, () -> SymbolLookup.libraryLookup(library, arena));
+            SymbolLookup.libraryLookup(library, arena);
+            return true;
+        } catch (IllegalArgumentException e) {
+            return false;
         }
-        String reason = new LibraryFault(probe).explain(library);
-        assertTrue(reason.contains("its folder's name has characters"), reason);
     }
 }
