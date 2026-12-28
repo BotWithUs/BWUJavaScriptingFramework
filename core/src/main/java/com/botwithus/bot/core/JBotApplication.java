@@ -16,6 +16,7 @@ import com.botwithus.bot.core.impl.snapshot.GameSnapshotImpl;
 import com.botwithus.bot.core.cache.CacheOpening;
 import com.botwithus.bot.core.cache.NXTCache;
 import com.botwithus.bot.core.cache.NoLocalCacheException;
+import com.botwithus.bot.core.cache.NxtCacheLibrary;
 import com.botwithus.bot.core.pipe.AgentPin;
 import com.botwithus.bot.core.pipe.AgentSelection;
 import com.botwithus.bot.core.pipe.PipeClient;
@@ -158,7 +159,8 @@ public final class JBotApplication {
             CacheOpening.logRefusal(e);
             return null;
         } catch (Throwable t) {
-            log.warn("NXTCache failed to open, config-type lookups will throw: {}", t.getMessage());
+            log.warn("NXTCache failed to open, config-type lookups will throw: {}",
+                    NxtCacheLibrary.reasonFor(t));
             return null;
         }
     }

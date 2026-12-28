@@ -69,6 +69,9 @@ class NXTCacheHostResolutionLiveTest {
                 () -> new GameAPIImpl(null, null).getItemType(COINS_ITEM_ID));
         assertTrue(thrown.getMessage().startsWith("Config-type lookup requires NXTCache"),
                 "unexpected message: " + thrown.getMessage());
+        // The DLL is there and works, so it must not be blamed for the missing cache.
+        assertTrue(thrown.getMessage().contains("NXTCache.dll itself works"),
+                "unexpected message: " + thrown.getMessage());
 
         // The fix: the same host, same absent flags, resolving its own source.
         CacheSource resolved = new CacheSourceResolver().resolve();

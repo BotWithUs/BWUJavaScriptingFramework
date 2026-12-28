@@ -8,7 +8,6 @@ import com.botwithus.bot.api.model.QuestType;
 import com.botwithus.bot.api.model.SequenceType;
 import com.botwithus.bot.api.model.StructType;
 import com.botwithus.bot.api.model.VarbitType;
-import com.botwithus.bot.core.util.NativeCache;
 import com.botwithus.bot.core.util.Throwables;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -50,8 +49,8 @@ import static java.lang.foreign.ValueLayout.JAVA_LONG;
  * {@link NoLocalCacheException}.
  *
  * <h2>Loading the DLL</h2>
- * The library is resolved by {@code -Dnxtcache.dll=<absolute path>}
- * via Panama's {@link SymbolLookup#libraryLookup}. There is no
+ * {@link NxtCacheLibrary} finds and loads it, via Panama's
+ * {@link SymbolLookup#libraryLookup}, and keeps the reason when that fails. There is no
  * {@code System.loadLibrary} fallback — java-rules §Banned 2
  * (JNI / native code) rules out {@code loadLibrary} for project code;
  * Panama is the supported path for FFI.
@@ -87,26 +86,11 @@ public final class NXTCache implements AutoCloseable {
     private static final long MAX_LAST_ERROR_BYTES = 4096;
 
     private static final Linker LINKER = Linker.nativeLinker();
-    private static final SymbolLookup LIB = locateLibrary();
-
-    private static SymbolLookup locateLibrary() {
-        Path resolved = NativeCache.verifyIntegrity(resolveDllPath());
-        log.debug("Loading {} from {}", NativeCache.NXTCACHE_DLL_NAME, resolved);
-        Arena scope = Arena.ofShared();
-        return SymbolLookup.libraryLookup(resolved, scope);
-    }
-
-    private static Path resolveDllPath() {
-        return NativeCache.locateNxtCacheDll().orElseThrow(() -> new IllegalStateException(
-                "NXTCache binary not located. Set -Dnxtcache.dll=<path>, "
-                        + "or let the loader populate "
-                        + "~/.botwithus/native/" + NativeCache.NXTCACHE_DLL_NAME
-                        + " (no System.loadLibrary fallback — see java-rules §Banned 2)."));
-    }
+    private static final SymbolLookup LIB = NxtCacheLibrary.symbols();
 
     private static MethodHandle dl(String name, FunctionDescriptor fd) {
         MemorySegment sym = LIB.find(name).orElseThrow(
-                () -> new UnsatisfiedLinkError("NXTCache: missing symbol " + name));
+                () -> new UnsatisfiedLinkError(NxtCacheLibrary.lacks(name)));
         return LINKER.downcallHandle(sym, fd);
     }
 

@@ -105,6 +105,7 @@ import com.botwithus.bot.api.snapshot.GameSnapshot;
 import com.botwithus.bot.api.snapshot.LocalPlayer;
 import com.botwithus.bot.api.snapshot.Skill;
 import com.botwithus.bot.core.cache.NXTCache;
+import com.botwithus.bot.core.cache.NxtCacheLibrary;
 import com.botwithus.bot.core.cache.VarpCacheInfo;
 import com.botwithus.bot.core.util.NativeCache;
 import com.botwithus.bot.core.rpc.RpcClient;
@@ -162,6 +163,12 @@ public class GameAPIImpl implements GameAPI {
      * brackets keep it out of the namespace of real script names.
      */
     private static final String HOST_OWNER = "<host>";
+
+    /** What a config-type lookup says when {@code NXTCache.dll} works and there is still no cache. */
+    private static final String NO_GAME_CACHE = "NXTCache.dll itself works; the game cache is what is missing or "
+            + "did not open. The NXTCache line in the startup log gives the reason. The host never downloads "
+            + "the cache: start the game once on this PC so that it does, then connect again. "
+            + "-Dnxtcache.path=<cache dir> names a different folder.";
 
     /**
      * Rows per {@code debug_draw_list} request. The producer defaults to and caps
@@ -658,20 +665,15 @@ public class GameAPIImpl implements GameAPI {
 
     /**
      * The host resolves its own cache source, so reaching this throw means the
-     * open itself failed rather than that nobody passed a flag — most often a
-     * missing {@code NXTCache.dll}, or no local game cache (the host never reads
-     * the cache over the network). The message names those, because naming
-     * {@code -Dnxtcache.path} sent the last reader looking for a flag that has
-     * not been required since {@code NXTCache.openForHost()} landed.
+     * open itself failed rather than that nobody passed a flag: either
+     * {@code NXTCache.dll} cannot be used, or there is no local game cache (the host
+     * never reads the cache over the network). The message says which.
      */
     private NXTCache requireCache() {
         if (cache == null) {
             throw new IllegalStateException(
                     "Config-type lookup requires NXTCache, and this host failed to open one. "
-                            + "Check the startup log for the NXTCache line: the usual causes are "
-                            + "a missing NXTCache.dll in ~/.botwithus/native/ and no local game "
-                            + "cache (it is never fetched over the network). "
-                            + "-Dnxtcache.path=<cache dir> overrides the discovered source.");
+                            + NxtCacheLibrary.unusableReason().orElse(NO_GAME_CACHE));
         }
         return cache;
     }

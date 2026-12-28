@@ -24,6 +24,9 @@ import java.util.Optional;
  * creating the directory; callers that intend to write into it should
  * call {@link #ensureExists()} first.</p>
  *
+ * <p>The {@code locate} methods also search the folder of the launcher's own runtime;
+ * see {@link NativeFolders}. What the host writes goes to {@link #cacheDir()} only.</p>
+ *
  * <p>The cache directory is populated by a separate loader, out-of-band
  * from the host process. The host only consumes — for dev work, point
  * the matching {@code -D…} override at a build directory to bypass the
@@ -31,14 +34,14 @@ import java.util.Optional;
  */
 public final class NativeCache {
 
-    private static final String CONFIG_DIR_NAME = ".botwithus";
-    private static final String NATIVE_SUBDIR = "native";
+    static final String CONFIG_DIR_NAME = ".botwithus";
+    static final String NATIVE_SUBDIR = "native";
 
     private static final Logger log = LoggerFactory.getLogger(NativeCache.class);
     /** Integrity-verification mode property: {@code warn} (default) logs, {@code enforce} throws. */
     private static final String VERIFY_PROP = "botwithus.native.verify";
     private static final String VERIFY_ENFORCE = "enforce";
-    private static final String SHA256_SIDECAR_SUFFIX = ".sha256";
+    static final String SHA256_SIDECAR_SUFFIX = ".sha256";
 
     /** File name of the NXT cache decoder library within the native cache. */
     public static final String NXTCACHE_DLL_NAME = "NXTCache.dll";
@@ -104,8 +107,7 @@ public final class NativeCache {
                 return Optional.of(overridePath);
             }
         }
-        Path cached = new NativeCache().resolve(NXTCACHE_DLL_NAME);
-        return Files.isRegularFile(cached) ? Optional.of(cached) : Optional.empty();
+        return NativeFolders.current().locate(NXTCACHE_DLL_NAME);
     }
 
     /**
@@ -122,8 +124,7 @@ public final class NativeCache {
                 return Optional.of(overridePath);
             }
         }
-        Path cached = new NativeCache().resolve(WORLDWALKER_DLL_NAME);
-        return Files.isRegularFile(cached) ? Optional.of(cached) : Optional.empty();
+        return NativeFolders.current().locate(WORLDWALKER_DLL_NAME);
     }
 
     /**
@@ -141,8 +142,7 @@ public final class NativeCache {
                 return Optional.of(overridePath);
             }
         }
-        Path cached = new NativeCache().resolve(WORLDWALKER_ARTIFACT_NAME);
-        return Files.isRegularFile(cached) ? Optional.of(cached) : Optional.empty();
+        return NativeFolders.current().locate(WORLDWALKER_ARTIFACT_NAME);
     }
 
     /**
@@ -166,8 +166,7 @@ public final class NativeCache {
             log.warn("-Dbotwithus.gameval={} is not a readable file; falling back to the "
                     + "native cache entry", override);
         }
-        Path cached = new NativeCache().resolve(GAMEVAL_DB_NAME);
-        return Files.isRegularFile(cached) ? Optional.of(cached) : Optional.empty();
+        return NativeFolders.current().locate(GAMEVAL_DB_NAME);
     }
 
     /**
@@ -186,7 +185,8 @@ public final class NativeCache {
                 return overridePath;
             }
         }
-        return new NativeCache().cacheDir();
+        return NativeFolders.current().folderWithAny(
+                WORLDWALKER_SPELL_TELEPORTS_NAME, WORLDWALKER_ITEM_TELEPORTS_NAME);
     }
 
     /**
