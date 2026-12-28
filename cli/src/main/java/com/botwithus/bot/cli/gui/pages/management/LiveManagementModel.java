@@ -159,7 +159,7 @@ public final class LiveManagementModel implements ManagementModel {
     @Override
     public void stopAll() {
         submit("stop all", () -> runners().stream()
-                .filter(ManagementScriptRunner::isRunning)
+                .filter(runner -> runner.isStartWaiting() || runner.isRunning())
                 .map(ManagementScriptRunner::getScriptName)
                 .forEach(control()::stop));
     }

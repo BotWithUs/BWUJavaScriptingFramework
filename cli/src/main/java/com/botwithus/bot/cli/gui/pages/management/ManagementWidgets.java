@@ -227,7 +227,7 @@ final class ManagementWidgets {
     /** The colour of a state: blue while running, red after a crash, grey when stopped. */
     static int stateColor(RunState state) {
         return switch (state) {
-            case RunState.Running _ -> ImGuiTheme.COL_INFO;
+            case RunState.Running _, RunState.StartWaiting _ -> ImGuiTheme.COL_INFO;
             case RunState.Crashed _ -> ImGuiTheme.COL_DANGER;
             case RunState.Stopped _ -> ImGuiTheme.COL_FG2;
         };
@@ -240,7 +240,7 @@ final class ManagementWidgets {
 
     static int tileBg(RunState state) {
         return switch (state) {
-            case RunState.Running _ -> ImGuiTheme.COL_INFO_SOFT;
+            case RunState.Running _, RunState.StartWaiting _ -> ImGuiTheme.COL_INFO_SOFT;
             case RunState.Crashed _ -> ImGuiTheme.COL_DANGER_SOFT;
             case RunState.Stopped _ -> ImGuiTheme.COL_ELEVATED;
         };

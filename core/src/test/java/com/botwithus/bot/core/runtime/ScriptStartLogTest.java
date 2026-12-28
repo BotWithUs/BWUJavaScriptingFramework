@@ -120,7 +120,10 @@ class ScriptStartLogTest {
     @Test
     void start_runAlreadyOver_isLogged() {
         // The armer is the last thing a start calls, so each run is over before its start returns.
-        runner.setWatchdogArmer(runner::stop);
+        runner.setWatchdogArmer(() -> {
+            runner.stop();
+            assertTrue(runner.awaitStop(ScriptWaits.LIMIT_MS));
+        });
 
         assertTrue(manager.start(NAME));
         assertTrue(manager.start(NAME, CONFIG));

@@ -15,16 +15,21 @@ public enum RunnerStatus {
     CUT_OFF,
     /** Looping. */
     RUNNING,
+    /** Asked to start again while its last run is still ending; begins by itself once that has ended. */
+    START_WAITING,
     /** Not running, and not because it crashed. */
     STOPPED;
+
+    /** What a page says about {@link #START_WAITING}. */
+    public static final String START_WAITING_TEXT = "Waiting for its last run to end";
 
     /** Stalled, crashed or cut off: something a person should look at. */
     public boolean isProblem() {
         return this == CRASHED || this == STALLED || this == CUT_OFF;
     }
 
-    /** Running or stalled: the script's thread is on, whether or not it is making progress. */
+    /** Running, stalled or about to run: what a stop stops. */
     public boolean isActive() {
-        return this == RUNNING || this == STALLED;
+        return this == RUNNING || this == STALLED || this == START_WAITING;
     }
 }

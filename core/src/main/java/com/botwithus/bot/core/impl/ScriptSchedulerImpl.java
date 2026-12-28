@@ -16,6 +16,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Predicate;
 
 /**
  * Scheduler implementation backed by a single-thread {@link ScheduledExecutorService}.
@@ -26,6 +27,8 @@ public class ScriptSchedulerImpl implements ScriptScheduler {
     private static final Logger log = LoggerFactory.getLogger(ScriptSchedulerImpl.class);
     private static final int SCHEDULE_ID_LENGTH = 8;
     private final ScriptManager manager;
+    /** Whether a script runs or is about to, by name: what a stop timer has to stop. */
+    private final Predicate<String> isRunningOrStarting;
     private final ScheduledExecutorService executor;
     private final ConcurrentHashMap<String, ScheduleState> schedules = new ConcurrentHashMap<>();
 
@@ -49,7 +52,12 @@ public class ScriptSchedulerImpl implements ScriptScheduler {
     }
 
     public ScriptSchedulerImpl(ScriptManager manager) {
+        this(manager, manager::isRunning);
+    }
+
+    ScriptSchedulerImpl(ScriptManager manager, Predicate<String> isRunningOrStarting) {
         this.manager = manager;
+        this.isRunningOrStarting = isRunningOrStarting;
         ScheduledThreadPoolExecutor pool =
                 new ScheduledThreadPoolExecutor(1, ScriptSchedulerImpl::newSchedulerThread);
         pool.setRemoveOnCancelPolicy(true);
@@ -159,8 +167,12 @@ public class ScriptSchedulerImpl implements ScriptScheduler {
         });
     }
 
+    /**
+     * The time counts from the tick, so a start that is still waiting when it is up is taken
+     * back; left alone, it would become a run that nothing stops.
+     */
     private void autoStop(String id, String scriptName, Duration maxDuration) {
-        if (manager.isRunning(scriptName)) {
+        if (isRunningOrStarting.test(scriptName)) {
             manager.stop(scriptName);
             log.info("Auto-stopped '{}' after {} (id={})", scriptName, maxDuration, id);
         }

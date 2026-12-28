@@ -30,6 +30,7 @@ import org.mockito.ArgumentCaptor;
 import java.io.OutputStream;
 import java.io.PrintStream;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -845,5 +846,101 @@ class SavedListOnCloseTest {
 
         assertEquals(List.of(COOK, MINER), running(client(PIPE)));
         assertFalse(conn.hasRunningScripts());
+    }
+
+    // ── A script restarted while its last run is still finishing ────────────
+
+    /** Starts the cook, which stays in its loop until {@code letGo}, and restarts it there. */
+    private Connection cookWaitingToRunAgain(CountDownLatch letGo) {
+        save(COOK);
+        CountDownLatch looping = new CountDownLatch(1);
+        cookLoop = context -> {
+            looping.countDown();
+            awaitThroughInterrupts(letGo);
+            return LOOP_MS;
+        };
+        Connection conn = client(PIPE);
+        awaitUnchecked(looping);
+        runner(conn, COOK).stop();
+        runner(conn, COOK).start();
+        assertEquals(List.of(), running(conn), "its last run has not ended");
+        return conn;
+    }
+
+    private static void awaitThroughInterrupts(CountDownLatch latch) {
+        while (latch.getCount() > 0) {
+            try {
+                latch.await();
+            } catch (InterruptedException e) {
+                // A long key press does not end over a stop either.
+            }
+        }
+    }
+
+    @Test
+    void aScriptWaitingToRunAgain_staysInTheList_andHoldsItsConnection() {
+        CountDownLatch letGo = new CountDownLatch(1);
+        try {
+            Connection conn = cookWaitingToRunAgain(letGo);
+
+            autoStart.saveState(conn);
+
+            assertEquals(List.of(COOK), saved());
+            assertTrue(conn.hasRunningScripts());
+        } finally {
+            letGo.countDown();
+        }
+    }
+
+    @Test
+    void aScriptWaitingToRunAgain_thatTheUserStops_leavesTheList() {
+        CountDownLatch letGo = new CountDownLatch(1);
+        try {
+            Connection conn = cookWaitingToRunAgain(letGo);
+
+            assertTrue(conn.getRuntime().stopScript(COOK));
+
+            assertEquals(List.of(), saved());
+            assertFalse(conn.hasRunningScripts());
+        } finally {
+            letGo.countDown();
+        }
+    }
+
+    @Test
+    void aScriptWaitingToRunAgain_neverDoesOnAClosedConnection() {
+        CountDownLatch letGo = new CountDownLatch(1);
+        try {
+            Connection conn = cookWaitingToRunAgain(letGo);
+            ScriptRunner cook = runner(conn, COOK);
+            Instant onlyStart = cook.lastStartedAt();
+
+            conn.close();
+            assertFalse(cook.isStartWaiting());
+            letGo.countDown();
+
+            assertTrue(cook.awaitStop(STOP_TIMEOUT_MS));
+            assertFalse(cook.isRunning());
+            assertEquals(onlyStart, cook.lastStartedAt());
+        } finally {
+            letGo.countDown();
+        }
+    }
+
+    @Test
+    void aScriptWaitingToRunAgain_isStartedByAReload() {
+        CountDownLatch letGo = new CountDownLatch(1);
+        try {
+            Connection conn = cookWaitingToRunAgain(letGo);
+            ScriptRunner before = runner(conn, COOK);
+
+            ctx.reloadScripts(List.of(conn), AfterReload.RESTART_RUNNING);
+
+            assertFalse(before.isStartWaiting(), "the reload replaced it");
+            assertEquals(List.of(COOK), running(conn));
+            assertEquals(List.of(COOK), saved());
+        } finally {
+            letGo.countDown();
+        }
     }
 }

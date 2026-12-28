@@ -118,12 +118,20 @@ final class ManagementRows {
         return new RunHealth(stateOf(runner), avg, loops, health.totalCrashes(), lastCrash);
     }
 
-    /** Running while its runner runs; crashed if its current run ended in a crash; else stopped. */
+    /**
+     * Running while its runner runs; waiting while a start does; crashed if its current run
+     * ended in a crash; else stopped.
+     */
     private RunState stateOf(ManagementScriptRunner runner) {
+        // In this order, or a run that begins in between is missed.
+        boolean isStartWaiting = runner.isStartWaiting();
         Instant started = runner.lastStartedAt();
         if (runner.isRunning()) {
             Duration up = started == null || now.isBefore(started) ? Duration.ZERO : Duration.between(started, now);
             return new RunState.Running(up);
+        }
+        if (isStartWaiting && !runner.liveness().isTerminal()) {
+            return new RunState.StartWaiting();
         }
         return runner.health().lastCrash()
                 .filter(crash -> started == null || !crash.when().isBefore(started))

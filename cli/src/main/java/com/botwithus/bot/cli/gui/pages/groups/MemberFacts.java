@@ -43,7 +43,7 @@ public record MemberFacts(String uuid, Optional<String> name, OptionalInt world,
         return scripts.stream().min(Comparator.comparingInt(fact -> fact.state().ordinal()));
     }
 
-    /** The scripts whose thread is running, in runtime order: what a stop stops. */
+    /** The scripts that run or are about to, in runtime order: what a stop stops. */
     public List<ScriptFact> active() {
         return scripts.stream().filter(fact -> fact.state().isActive()).toList();
     }
@@ -53,7 +53,7 @@ public record MemberFacts(String uuid, Optional<String> name, OptionalInt world,
         return scripts.stream().filter(fact -> fact.state() == ScriptState.QUEUED).toList();
     }
 
-    /** Whether {@code script} is running, stalled or not, on the client. */
+    /** Whether {@code script} is running, stalled or not, on the client, or about to. */
     public boolean isRunning(String script) {
         return active().stream().anyMatch(fact -> fact.isNamed(script));
     }
@@ -72,7 +72,7 @@ public record MemberFacts(String uuid, Optional<String> name, OptionalInt world,
             case CRASHED, CUT_OFF -> MemberHealth.CRASHED;
             case STALLED -> MemberHealth.STALLED;
             case RUNNING -> MemberHealth.RUNNING;
-            case QUEUED, STOPPED -> MemberHealth.IDLE;
+            case START_WAITING, QUEUED, STOPPED -> MemberHealth.IDLE;
         };
     }
 }

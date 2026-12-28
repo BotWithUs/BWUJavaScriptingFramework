@@ -247,7 +247,7 @@ final class MemberRowPainter {
             case RUNNING -> ImGuiTheme.COL_ACCENT;
             case STALLED -> ImGuiTheme.COL_WARN;
             case CRASHED, CUT_OFF -> ImGuiTheme.COL_DANGER;
-            case QUEUED -> ImGuiTheme.COL_INFO;
+            case START_WAITING, QUEUED -> ImGuiTheme.COL_INFO;
             case STOPPED -> ImGuiTheme.COL_FG2;
         };
     }

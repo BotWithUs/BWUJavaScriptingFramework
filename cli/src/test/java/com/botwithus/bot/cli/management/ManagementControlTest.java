@@ -24,6 +24,7 @@ import java.io.PrintStream;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 
@@ -56,8 +57,12 @@ class ManagementControlTest {
 
     @ScriptManifest(name = WOODCUTTING, version = "1.0", author = "test")
     public static final class Woodcutter implements BotScript {
+        private volatile Runnable inLoop = () -> { };
         @Override public void onStart(ScriptContext ctx) { }
-        @Override public int onLoop() { return LOOP_MS; }
+        @Override public int onLoop() {
+            inLoop.run();
+            return LOOP_MS;
+        }
         @Override public void onStop() { }
     }
 
@@ -151,6 +156,45 @@ class ManagementControlTest {
                             ctx.getGroupStore().get(woodcutters).flatMap(ClientGroup::manager)));
         } finally {
             client.stopAll();
+        }
+    }
+
+    @Test
+    void stopAllOnGroup_takesBackAStartThatWaitsForThePreviousRun() throws Exception {
+        CountDownLatch looping = new CountDownLatch(1);
+        CountDownLatch letGo = new CountDownLatch(1);
+        Woodcutter script = new Woodcutter();
+        script.inLoop = () -> holdThroughInterrupts(looping, letGo);
+        ScriptRuntime client = TestContexts.runtime(PIPE);
+        ScriptRunner woodcutting = client.registerScript(script);
+        TestContexts.connectIdentified(ctx, PIPE, UUID, "Oakheart", client);
+        GroupId woodcutters = TestContexts.createGroup(ctx, "Woodcutters");
+        TestContexts.addMember(ctx, "Woodcutters", UUID);
+        try {
+            woodcutting.start();
+            assertTrue(looping.await(AWAIT_SECONDS, TimeUnit.SECONDS), "not started");
+            woodcutting.stop();
+            woodcutting.start();
+            assertTrue(woodcutting.isStartWaiting());
+
+            ctx.getManagementControl().stopAllOnGroup(woodcutters);
+
+            assertFalse(woodcutting.isStartWaiting());
+        } finally {
+            letGo.countDown();
+            client.stopAll();
+        }
+    }
+
+    /** One loop that lasts until {@code letGo}, whatever interrupts it. */
+    private static void holdThroughInterrupts(CountDownLatch looping, CountDownLatch letGo) {
+        looping.countDown();
+        while (letGo.getCount() > 0) {
+            try {
+                letGo.await();
+            } catch (InterruptedException e) {
+                // A long call does not end over a stop either.
+            }
         }
     }
 }

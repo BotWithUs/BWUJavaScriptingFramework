@@ -11,6 +11,8 @@ import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
+import java.util.OptionalInt;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -63,6 +65,22 @@ class RunnerFactsTest {
         ScriptRunner stopPending = runner("StopPending", false, Liveness.STALLED, T0, null);
 
         assertEquals(ScriptState.STALLED, RunnerFacts.of(List.of(stopPending)).getFirst().state());
+    }
+
+    @Test
+    void aStartThatWaitsForTheLastRun_isActive_andItsMemberOffersStop() {
+        ScriptRunner waiting = runner("Waiting", false, Liveness.LIVE, T0, null);
+        when(waiting.isStartWaiting()).thenReturn(true);
+
+        List<ScriptFact> facts = RunnerFacts.of(List.of(waiting));
+        MemberFacts member = new MemberFacts("uuid", Optional.empty(), OptionalInt.empty(), MemberLink.CONNECTED,
+                facts);
+
+        assertAll(
+                () -> assertEquals(ScriptState.START_WAITING, facts.getFirst().state()),
+                () -> assertEquals("Waiting for its last run to end",
+                        GroupText.stateLine(facts.getFirst(), MemberLink.CONNECTED)),
+                () -> assertEquals(RowAction.STOP, GroupViews.actionFor(member)));
     }
 
     @Test

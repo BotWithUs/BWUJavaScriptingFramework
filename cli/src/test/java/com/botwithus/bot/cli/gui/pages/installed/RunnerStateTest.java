@@ -22,7 +22,8 @@ class RunnerStateTest {
 
     private static RunnerFacts facts(boolean isAlive, boolean isRunning, Liveness liveness,
                                      Instant startedAt, Optional<LastCrash> crash) {
-        return new RunnerFacts(isAlive, new RunnerReading(isRunning, liveness, Optional.ofNullable(startedAt), crash));
+        return new RunnerFacts(isAlive, new RunnerReading(isRunning, liveness,
+                Optional.ofNullable(startedAt), crash, false));
     }
 
     private static Optional<LastCrash> crashAt(Instant when) {
@@ -32,6 +33,15 @@ class RunnerStateTest {
     @Test
     void aRunnerLoopingNormally_isRunning() {
         assertEquals(RunnerState.RUNNING, RunnerState.of(facts(true, true, Liveness.LIVE, STARTED, NO_CRASH)));
+    }
+
+    @Test
+    void aRunnerWhoseStartWaits_isActive_soItCanBeStopped() {
+        RunnerReading waiting =
+                new RunnerReading(false, Liveness.LIVE, Optional.of(STARTED), NO_CRASH, true);
+
+        assertEquals(RunnerState.START_WAITING, RunnerState.of(new RunnerFacts(true, waiting)));
+        assertTrue(RunnerState.START_WAITING.isActive());
     }
 
     @Test

@@ -31,6 +31,7 @@ public record RunHealth(RunState state, OptionalDouble avgLoopMs, long loops, lo
         return switch (state) {
             case RunState.Running _ -> "running " + state.detail();
             case RunState.Crashed _ -> "crashed";
+            case RunState.StartWaiting _ -> "waiting for its last run to end";
             case RunState.Stopped _ -> "stopped";
         };
     }

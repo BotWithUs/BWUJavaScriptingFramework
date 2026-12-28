@@ -24,6 +24,8 @@ import java.util.OptionalInt;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** The words and figures a client card shows, for every client and script state. */
 class CardTextTest {
@@ -59,6 +61,16 @@ class CardTextTest {
 
     private static ClientView connected(ScriptRow... rows) {
         return view(ACCOUNT, CONNECTED, List.of(rows));
+    }
+
+    @Test
+    void aScriptWhoseStartWaits_saysSo_andCanBeStopped() {
+        ScriptRow waiting = row("Divination", new ScriptState.StartWaiting());
+
+        assertAll(
+                () -> assertEquals("Waiting for its last run to end", CardText.meta(waiting, CONNECTED, ON).text()),
+                () -> assertTrue(waiting.state().canStop()),
+                () -> assertFalse(STOPPED.state().canStop()));
     }
 
     // ── Header ─────────────────────────────────────────────────────────────
