@@ -1,0 +1,138 @@
+package com.botwithus.bot.core;
+
+import com.botwithus.bot.core.cache.GameCacheCandidates;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * What the single-client entry point does with a good cache and no usable
+ * {@code NXTCache.dll}, wired as it ships. The cache is that of a real process running
+ * from a made-up install, so it is found only through the pid.
+ *
+ * <p>Each case has a JVM of its own. {@code NXTCache} loads the DLL when its class is
+ * initialised, which a JVM tries once, so a failure in the test JVM would break every
+ * later test there that uses a real DLL.</p>
+ */
+class HostWithoutLibraryTest {
+
+    private static final long TIMEOUT_SECONDS = 60;
+    private static final long POLL_MILLIS = 50;
+    private static final String UNUSABLE = "NXTCache.dll could not be loaded, config-type lookups will throw";
+
+    @TempDir
+    Path dir;
+
+    private Path cache;
+    private Path executable;
+    private Process client;
+
+    @BeforeEach
+    void startAClientWithADamagedCache() throws IOException {
+        cache = Files.createDirectories(dir.resolve(GameCacheCandidates.DEFAULT_GAME_NAME));
+        Files.writeString(cache.resolve("js5-2.jcache"), "SQLite format 3\0");
+        Files.createFile(cache.resolve("js5-19.jcache"));
+        Path launcher = Files.createDirectories(dir.resolve("launcher"));
+        Files.writeString(launcher.resolve(GameCacheCandidates.PREFERENCES_FILE), "cache_folder=" + dir);
+        executable = Files.copy(shell(), launcher.resolve(shell().getFileName()));
+        // It waits on its input, so it cannot outlive this JVM.
+        client = new ProcessBuilder(executable.toString()).redirectErrorStream(true)
+                .redirectOutput(ProcessBuilder.Redirect.DISCARD).start();
+    }
+
+    private static Path shell() {
+        return System.getProperty("os.name").startsWith("Windows")
+                ? Path.of(System.getenv("SystemRoot"), "System32", "cmd.exe") : Path.of("/bin/sh");
+    }
+
+    @AfterEach
+    void stopTheClient() throws IOException, InterruptedException {
+        client.destroyForcibly().waitFor();
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(TIMEOUT_SECONDS);
+        while (!isExecutableDeleted(deadline)) {
+            Thread.sleep(POLL_MILLIS);
+        }
+    }
+
+    /** Windows can keep a program's file in use just after it ends, which would fail the folder's clean-up. */
+    private boolean isExecutableDeleted(long deadline) throws IOException {
+        try {
+            Files.deleteIfExists(executable);
+            return true;
+        } catch (IOException e) {
+            if (System.nanoTime() > deadline) {
+                throw e;
+            }
+            return false;
+        }
+    }
+
+    @Test
+    void withNoDll_theHostCarriesOnAndSaysHowToSupplyIt() throws Exception {
+        List<String> log = runHost(dir.resolve("absent.dll"));
+
+        assertOneLine(log, "gameval: reading the shipped index; no NXTCache.dll is deployed");
+        assertTheDamageIsReported(log);
+        String unusable = assertOneLine(log, UNUSABLE);
+        assertTrue(unusable.contains("Set -Dnxtcache.dll=<path>, or let the loader populate "
+                + "~/.botwithus/native/NXTCache.dll."), unusable);
+        assertFalse(unusable.contains("java-rules"), unusable);
+    }
+
+    @Test
+    void withADllThatDoesNotLoad_theHostCarriesOnAndNamesIt() throws Exception {
+        Path notALibrary = Files.writeString(dir.resolve("text.dll"), "not a library");
+
+        List<String> log = runHost(notALibrary);
+
+        assertOneLine(log, "gameval: reading the shipped index; NXTCache.dll could not be loaded (");
+        assertTheDamageIsReported(log);
+        String unusable = assertOneLine(log, UNUSABLE);
+        assertTrue(unusable.contains(notALibrary.toString()), unusable);
+    }
+
+    private void assertTheDamageIsReported(List<String> log) {
+        assertOneLine(log, "the game cache at " + cache + " has damaged files: js5-19.jcache is empty");
+    }
+
+    private static String assertOneLine(List<String> log, String text) {
+        List<String> found = log.stream().filter(line -> line.contains(text)).toList();
+        assertEquals(1, found.size(), () -> "lines with \"" + text + "\" in:\n" + String.join("\n", log));
+        return found.getFirst();
+    }
+
+    /** What the host logs; it must end normally. Its home folder is empty, so {@code dll} is the only one. */
+    private List<String> runHost(Path dll) throws IOException, InterruptedException {
+        Path output = dir.resolve("host.log");
+        ProcessBuilder builder = new ProcessBuilder(
+                Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                "--enable-native-access=ALL-UNNAMED",
+                "-Duser.home=" + Files.createDirectories(dir.resolve("home")),
+                "-Dnxtcache.dll=" + dll,
+                "-Dstdout.encoding=UTF-8",
+                "-cp", System.getProperty("java.class.path"),
+                HostWithoutLibrary.class.getName(), Long.toString(client.pid()));
+        builder.environment().remove("BOTWITHUS_GAMEVAL");
+        Process host = builder.redirectErrorStream(true).redirectOutput(output.toFile()).start();
+        boolean isDone = host.waitFor(TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        if (!isDone) {
+            host.destroyForcibly().waitFor();
+        }
+        String log = Files.readString(output, StandardCharsets.UTF_8);
+        assertTrue(isDone, () -> "the host did not end:\n" + log);
+        assertEquals(0, host.exitValue(), () -> "the host failed:\n" + log);
+        return log.lines().toList();
+    }
+}

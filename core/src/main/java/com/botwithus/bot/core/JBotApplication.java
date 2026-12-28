@@ -13,7 +13,6 @@ import com.botwithus.bot.core.impl.ScriptContextChannel;
 import com.botwithus.bot.core.impl.ScriptContextImpl;
 import com.botwithus.bot.core.impl.ScriptManagerImpl;
 import com.botwithus.bot.core.impl.snapshot.GameSnapshotImpl;
-import com.botwithus.bot.core.cache.CacheFileCheck;
 import com.botwithus.bot.core.cache.CacheOpening;
 import com.botwithus.bot.core.cache.CacheSource;
 import com.botwithus.bot.core.cache.CacheSourceResolver;
@@ -157,13 +156,13 @@ public final class JBotApplication {
      * there. Package-private so a test can count what it logs.
      */
     static NXTCache openNxtCacheOrNull(long clientPid) {
-        return openNxtCacheOrNull(new CacheSourceResolver(clientPid).resolve(), NXTCache::openLocalWarm);
+        return openNxtCacheOrNull(new CacheSourceResolver(clientPid).resolve(), CacheOpening.forHost());
     }
 
     /** As {@link #openNxtCacheOrNull(long)}; package-private so a test can stand in for the DLL. */
     static NXTCache openNxtCacheOrNull(CacheSource source, CacheOpening.LocalOpener<NXTCache> opener) {
         try {
-            return CacheOpening.open(source, CacheFileCheck.thenOpen(opener));
+            return CacheOpening.open(source, opener);
         } catch (NoLocalCacheException e) {
             CacheOpening.logRefusal(e);
             return null;

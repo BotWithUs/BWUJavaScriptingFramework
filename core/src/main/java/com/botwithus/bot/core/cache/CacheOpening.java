@@ -7,6 +7,7 @@ import org.slf4j.event.Level;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Objects;
+import java.util.function.Consumer;
 
 /**
  * Turns a decided {@link CacheSource} into an open cache. This is the only
@@ -38,6 +39,27 @@ public final class CacheOpening {
     }
 
     /**
+     * How a host opens the cache its config-type lookups read: it warns of damaged files,
+     * opens the cache, then starts {@link NXTCache#startVarpInfoWarmup()}. Every host uses
+     * this one opener, so none can leave a step out.
+     *
+     * <p>Opening loads {@code NXTCache.dll}, so a host decides its {@link CacheSource}
+     * first, or a missing DLL would hide a wrong path.</p>
+     */
+    public static LocalOpener<NXTCache> forHost() {
+        return forHost(NXTCache::openLocal, NXTCache::startVarpInfoWarmup);
+    }
+
+    /** As {@link #forHost()}, over given steps, so a test can stand in for {@code NXTCache.dll}. */
+    public static <T> LocalOpener<T> forHost(LocalOpener<T> opener, Consumer<T> warmUp) {
+        return CacheFileCheck.thenOpen(directory -> {
+            T cache = opener.openLocal(directory);
+            warmUp.accept(cache);
+            return cache;
+        });
+    }
+
+    /**
      * Opens {@code source} through {@code opener}, logging which source was taken. A
      * refusal is only thrown: a connection resolves its cache more than once, so the
      * caller that owns the connection's handle logs it, with {@link #logRefusal}.
@@ -65,17 +87,26 @@ public final class CacheOpening {
                 + "host never reads the cache over the network.", refusal.getMessage());
     }
 
-    /**
-     * Logs that {@code NXTCache.dll} could not be loaded, with the reason. The error
-     * itself has no message, or names only a class, so the reason is its root cause's.
-     */
+    /** Logs that {@code NXTCache.dll} could not be loaded, with the reason. */
     public static void logUnusableLibrary(LinkageError error) {
-        Throwable root = error;
-        while (root.getCause() != null) {
-            root = root.getCause();
-        }
         log.warn("NXTCache.dll could not be loaded, config-type lookups will throw until that is fixed "
-                + "and the host restarted: {}", root.getMessage());
+                + "and the host restarted: {}", reasonFor(error));
+    }
+
+    /**
+     * What failed, then what caused that. An error that has a cause says nothing itself: its
+     * message is missing, or names only a class. A cause is given with its type, because its
+     * message can be missing, a bare file name, or as little as "Input length = 1".
+     */
+    private static String reasonFor(LinkageError error) {
+        Throwable failure = error.getCause() == null ? error : error.getCause();
+        String reason = failure.getMessage() == null ? failure.toString() : failure.getMessage();
+        for (Throwable cause = failure.getCause(); cause != null; cause = cause.getCause()) {
+            if (!reason.contains(cause.toString())) {
+                reason += " (" + cause + ")";
+            }
+        }
+        return reason;
     }
 
     private static <T> T openLocal(CacheSource.LocalDirectory local, LocalOpener<T> opener)

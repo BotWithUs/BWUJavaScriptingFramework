@@ -24,9 +24,9 @@ import java.util.Optional;
  * goes unseen, and it leaves missing files alone.</p>
  *
  * <p>Several things open the same cache, so the warning belongs to the opener of the
- * handle that config-type lookups read, and to no other.</p>
+ * handle that config-type lookups read, and to no other: {@link CacheOpening#forHost()}.</p>
  */
-public final class CacheFileCheck {
+final class CacheFileCheck {
 
     /**
      * The indexes the host reads: 2 (varbits, varps, quests, world map elements), 16
@@ -49,7 +49,7 @@ public final class CacheFileCheck {
      * {@code opener}, preceded by the check: at most one warning for each open. The check
      * comes first so that the log has it even when the open then fails.
      */
-    public static <T> CacheOpening.LocalOpener<T> thenOpen(CacheOpening.LocalOpener<T> opener) {
+    static <T> CacheOpening.LocalOpener<T> thenOpen(CacheOpening.LocalOpener<T> opener) {
         Objects.requireNonNull(opener, "opener");
         return directory -> {
             warnOfDamage(directory);

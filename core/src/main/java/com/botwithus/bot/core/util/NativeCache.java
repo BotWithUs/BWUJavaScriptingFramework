@@ -5,6 +5,7 @@ import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -99,9 +100,9 @@ public final class NativeCache {
     public static Optional<Path> locateNxtCacheDll() {
         String override = System.getProperty("nxtcache.dll");
         if (override != null && !override.isBlank()) {
-            Path overridePath = Path.of(override);
-            if (Files.isRegularFile(overridePath)) {
-                return Optional.of(overridePath);
+            Optional<Path> named = existingFile(override);
+            if (named.isPresent()) {
+                return named;
             }
         }
         Path cached = new NativeCache().resolve(NXTCACHE_DLL_NAME);
@@ -156,9 +157,9 @@ public final class NativeCache {
     public static Optional<Path> locateGamevalDb() {
         String override = System.getProperty("botwithus.gameval");
         if (override != null && !override.isBlank()) {
-            Path overridePath = Path.of(override);
-            if (Files.isRegularFile(overridePath)) {
-                return Optional.of(overridePath);
+            Optional<Path> named = existingFile(override);
+            if (named.isPresent()) {
+                return named;
             }
             // Loud on purpose: the siblings above fall through silently, so a
             // typo'd override quietly loads the deployed file instead and the
@@ -168,6 +169,15 @@ public final class NativeCache {
         }
         Path cached = new NativeCache().resolve(GAMEVAL_DB_NAME);
         return Files.isRegularFile(cached) ? Optional.of(cached) : Optional.empty();
+    }
+
+    /** The file {@code override} names; empty when there is none, or when it is not a valid path. */
+    private static Optional<Path> existingFile(String override) {
+        try {
+            return Optional.of(Path.of(override)).filter(Files::isRegularFile);
+        } catch (InvalidPathException e) {
+            return Optional.empty();
+        }
     }
 
     /**
