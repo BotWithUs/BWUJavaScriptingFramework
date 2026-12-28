@@ -222,6 +222,9 @@ final class FixtureGroupsModel implements GroupsModel {
     public void startManager(GroupId id) { }
 
     @Override
+    public void stopManager(GroupId id) { }
+
+    @Override
     public void openManagerSettings(GroupId id) { }
 
     /** Break Scheduler's direct targets, labelled by the host's own rules. */

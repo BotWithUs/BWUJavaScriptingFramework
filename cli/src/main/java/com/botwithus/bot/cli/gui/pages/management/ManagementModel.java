@@ -24,7 +24,7 @@ public interface ManagementModel {
     /** Shows the management folder in the system file browser. */
     void openFolder();
 
-    /** Stops every running management script. Client scripts keep running. */
+    /** Stops every management script that runs or waits to start. Client scripts keep running. */
     void stopAll();
 
     /** Starts {@code script}, and keeps it running across host restarts. */

@@ -47,7 +47,7 @@ final class ManagementHeaderBar {
         ui.textCentredY(draw, ui.fonts().titleMedium(), x, top, h, ImGuiTheme.COL_FG, TITLE);
         float metaX = x + ui.width(ui.fonts().titleMedium(), TITLE) + m.u(3);
         drawMeta(draw, view, metaX, top, h);
-        if (state.isStopAllArmed() && view.runningCount() > 0) {
+        if (state.isStopAllArmed() && view.stoppableCount() > 0) {
             confirm(view, state, x + width, top);
         } else {
             state.disarmStopAll();
@@ -87,18 +87,23 @@ final class ManagementHeaderBar {
             state.model().reload();
         }
         ImGui.sameLine(0f, m.u(2));
-        if (ui.button("##mgmt-stop-all", Icons.STOP, "Stop all", Tone.STOP, view.runningCount() > 0)) {
+        if (ui.button("##mgmt-stop-all", Icons.STOP, "Stop all", Tone.STOP, view.stoppableCount() > 0)) {
             state.armStopAll();
         }
     }
 
-    /** "Stop 2 management scripts? Client scripts keep running." with Stop all and Cancel. */
+    /** "Stop 2 management scripts? Client scripts keep running." */
+    static String stopQuestion(ManagementView view) {
+        return "Stop " + ManagementText.count(view.stoppableCount(), "management script")
+                + "? Client scripts keep running.";
+    }
+
+    /** The question, with Stop all and Cancel. */
     private void confirm(ManagementView view, ManagementState state, float right, float y) {
         Controls ui = w.ui();
         ImGuiTheme.Metrics m = w.m();
         float h = m.controlHeight();
-        String question = "Stop " + ManagementText.count(view.runningCount(), "management script")
-                + "? Client scripts keep running.";
+        String question = stopQuestion(view);
         float stopW = ui.buttonWidth(null, "Stop all", Tone.STOP);
         float cancelW = w.linkWidth(null, "Cancel");
         float qW = ui.width(ui.fonts().small(), question);

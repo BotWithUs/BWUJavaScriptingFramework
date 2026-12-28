@@ -93,6 +93,9 @@ public interface GroupsModel {
     /** Lets a paused or stopped manager manage the group again: resumes it, and starts it if it is not running. */
     void startManager(GroupId id);
 
+    /** Stops the manager, on every group it manages, or takes back its waiting start; it stays assigned. */
+    void stopManager(GroupId id);
+
     /** Opens the shared inspector on the manager's settings for this group. */
     void openManagerSettings(GroupId id);
 

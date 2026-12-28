@@ -98,6 +98,30 @@ class ManagementViewTest {
     }
 
     @Test
+    void stopAll_countsWhatRunsAndWhatWaitsToStart_andTheMetaLineOnlyWhatRuns() {
+        ManagementView view = new ManagementView("scripts/management/", false, List.of(
+                row("Break Scheduler", List.of(), new RunState.Running(Duration.ZERO)),
+                row("Login Watcher", List.of(), new RunState.StartWaiting()),
+                row("Restart on Crash", List.of(), new RunState.Stopped()),
+                row("World Balancer", List.of(), new RunState.Crashed("IllegalStateException in onStart()"))),
+                List.of(), TargetChoices.NONE);
+
+        assertAll(
+                () -> assertEquals("Stop 2 management scripts? Client scripts keep running.",
+                        ManagementHeaderBar.stopQuestion(view)),
+                () -> assertEquals("scripts/management/ · 4 loaded · 1 running", view.meta()));
+    }
+
+    @Test
+    void aRowOffersStop_whileItRunsOrWaits_andStartOtherwise() {
+        assertAll(
+                () -> assertTrue(new RunState.Running(Duration.ZERO).canStop()),
+                () -> assertTrue(new RunState.StartWaiting().canStop()),
+                () -> assertFalse(new RunState.Stopped().canStop()),
+                () -> assertFalse(new RunState.Crashed("IllegalStateException in onStart()").canStop()));
+    }
+
+    @Test
     void theAddRow_offersOnlyWhatTheScriptDoesNotHave_andTheWholeHostUntilItIsAdded() {
         TargetChoices choices = new TargetChoices(
                 List.of(new TargetChoices.Option(WOODCUTTERS.target(), "Woodcutters · 4 clients")),

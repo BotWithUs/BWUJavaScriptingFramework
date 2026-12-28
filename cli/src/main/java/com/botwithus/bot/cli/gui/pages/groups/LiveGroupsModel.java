@@ -242,6 +242,12 @@ public final class LiveGroupsModel implements GroupsModel {
     }
 
     @Override
+    public void stopManager(GroupId id) {
+        commands.execute(() -> store().get(id).flatMap(ClientGroup::manager)
+                .ifPresent(slot -> ctx.getManagementControl().stop(slot.script())));
+    }
+
+    @Override
     public void openManagerSettings(GroupId id) {
         store().get(id).flatMap(ClientGroup::manager)
                 .flatMap(slot -> managers.runner(slot.script()))
