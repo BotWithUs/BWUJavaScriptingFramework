@@ -409,6 +409,7 @@ public class ScriptRuntime {
             }
             if (scoped.voice() != null) {
                 runner.setVoiceReleaser(scoped.voice()::closeAll);
+                runner.setVoiceOpener(scoped.voice()::openForRun);
             }
             runner.setUiLifecycle(new ScriptUiLifecycle(
                     () -> gameUiLifecycle.runIds().getAsLong(),
