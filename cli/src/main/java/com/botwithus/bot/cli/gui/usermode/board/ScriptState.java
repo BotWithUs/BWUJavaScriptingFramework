@@ -22,6 +22,9 @@ public sealed interface ScriptState {
         }
     }
 
+    /** Asked to start again; begins once its last run has ended. */
+    record StartWaiting() implements ScriptState { }
+
     /** Registered on the client but not running, and its last run did not crash. */
     record Stopped() implements ScriptState { }
 
@@ -65,7 +68,15 @@ public sealed interface ScriptState {
     default boolean needsAttention() {
         return switch (this) {
             case Stalled _, Crashed _, CutOff _ -> true;
-            case Running _, Stopped _, Waiting _ -> false;
+            case Running _, StartWaiting _, Stopped _, Waiting _ -> false;
+        };
+    }
+
+    /** Whether there is something for a stop to stop: a run, or a start that waits. */
+    default boolean canStop() {
+        return switch (this) {
+            case Running _, Stalled _, StartWaiting _ -> true;
+            case Stopped _, Crashed _, CutOff _, Waiting _ -> false;
         };
     }
 
@@ -73,7 +84,7 @@ public sealed interface ScriptState {
     default boolean isRunning() {
         return switch (this) {
             case Running _ -> true;
-            case Stopped _, Stalled _, Crashed _, CutOff _, Waiting _ -> false;
+            case StartWaiting _, Stopped _, Stalled _, Crashed _, CutOff _, Waiting _ -> false;
         };
     }
 }

@@ -228,6 +228,18 @@ class LiveDashboardModelTest {
         assertEquals(List.of(RunnerStatus.CRASHED, RunnerStatus.STALLED, RunnerStatus.RUNNING), order);
     }
 
+    @Test
+    void aRunnerWhoseStartWaits_isListedAsWaiting_andCountedWithTheStopped() {
+        ScriptRunner waiting = runner("Alpha", Liveness.LIVE, false, ScriptHealth.HEALTHY);
+        when(waiting.isStartWaiting()).thenReturn(true);
+        connect(OAKHEART, new RpcMetrics(), List.of(waiting));
+
+        DashboardView view = model.view(Scope.ALL);
+
+        assertEquals(RunnerStatus.START_WAITING, view.runners().getFirst().status());
+        assertEquals(1, view.kpis().stopped());
+    }
+
     // ── Logs and events ─────────────────────────────────────────────────
 
     @Test

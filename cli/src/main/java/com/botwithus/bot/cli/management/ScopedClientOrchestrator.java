@@ -228,8 +228,8 @@ public final class ScopedClientOrchestrator implements ClientOrchestrator {
                 delegate.stopAllScriptsOnAll();
                 return DONE;
             }
+            // Also those not running: a start may wait for the last run to end. A stop leaves the rest alone.
             delegate.getStatusAll().stream()
-                    .filter(ScriptStatusEntry::running)
                     .filter(entry -> now.covers(accountOf.apply(entry.clientName()), entry.scriptName()))
                     .forEach(entry -> delegate.stopScript(entry.clientName(), entry.scriptName()));
             return DONE;

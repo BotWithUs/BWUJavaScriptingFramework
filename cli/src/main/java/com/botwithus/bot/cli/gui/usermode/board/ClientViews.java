@@ -110,8 +110,8 @@ final class ClientViews {
     private static ScriptRow waiting(ScriptRow row) {
         return switch (row.state()) {
             case ScriptState.Stopped _ -> row;
-            case ScriptState.Running _, ScriptState.Stalled _, ScriptState.Crashed _, ScriptState.CutOff _,
-                 ScriptState.Waiting _ -> row.withState(new ScriptState.Waiting());
+            case ScriptState.Running _, ScriptState.StartWaiting _, ScriptState.Stalled _, ScriptState.Crashed _,
+                 ScriptState.CutOff _, ScriptState.Waiting _ -> row.withState(new ScriptState.Waiting());
         };
     }
 

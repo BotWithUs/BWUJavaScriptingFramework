@@ -25,6 +25,9 @@ public enum RunnerState {
     /** Ran here before and is stopped now. */
     STOPPED,
 
+    /** Asked to start again; begins once its last run has ended. */
+    START_WAITING,
+
     /** The client is not connected: reconnecting, or its pipe is gone. */
     OFFLINE;
 
@@ -42,13 +45,14 @@ public enum RunnerState {
             case STALLED -> STALLED;
             case RUNNING -> RUNNING;
             case CRASHED -> CRASHED;
+            case START_WAITING -> START_WAITING;
             case STOPPED -> STOPPED;
         };
     }
 
-    /** Running or stalled: the script is on, whether or not it is making progress. */
+    /** Running, stalled or about to run: what a stop stops. */
     public boolean isActive() {
-        return this == RUNNING || this == STALLED;
+        return this == RUNNING || this == STALLED || this == START_WAITING;
     }
 
     /** Stalled, crashed or cut off: something a person should look at. */

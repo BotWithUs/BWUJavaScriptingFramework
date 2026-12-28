@@ -13,6 +13,9 @@ public sealed interface RunState {
         }
     }
 
+    /** Asked to start again; begins once its last run has ended. */
+    record StartWaiting() implements RunState { }
+
     /** Not running, and its last run did not crash. */
     record Stopped() implements RunState { }
 
@@ -27,10 +30,11 @@ public sealed interface RunState {
         }
     }
 
-    /** "Running", "Stopped" or "Crashed". */
+    /** "Running", "Waiting", "Stopped" or "Crashed". */
     default String label() {
         return switch (this) {
             case Running _ -> "Running";
+            case StartWaiting _ -> "Waiting";
             case Stopped _ -> "Stopped";
             case Crashed _ -> "Crashed";
         };
@@ -40,21 +44,34 @@ public sealed interface RunState {
     default String detail() {
         return switch (this) {
             case Running running -> ManagementText.uptime(running.uptime());
-            case Stopped _, Crashed _ -> "";
+            case StartWaiting _, Stopped _, Crashed _ -> "";
         };
     }
 
     default boolean isRunning() {
         return switch (this) {
             case Running _ -> true;
-            case Stopped _, Crashed _ -> false;
+            case StartWaiting _, Stopped _, Crashed _ -> false;
         };
+    }
+
+    /** Whether a start waits for the last run to end; a stop takes it back. */
+    default boolean isStartWaiting() {
+        return switch (this) {
+            case StartWaiting _ -> true;
+            case Running _, Stopped _, Crashed _ -> false;
+        };
+    }
+
+    /** Whether there is something for a stop to stop. */
+    default boolean canStop() {
+        return isRunning() || isStartWaiting();
     }
 
     default boolean isCrashed() {
         return switch (this) {
             case Crashed _ -> true;
-            case Running _, Stopped _ -> false;
+            case Running _, StartWaiting _, Stopped _ -> false;
         };
     }
 }

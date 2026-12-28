@@ -187,6 +187,12 @@ final class RunnersPanel {
         switch (row.status()) {
             case RUNNING -> chrome.status(draw, cell.x(), cell.y(), cell.h(), "Running", ImGuiTheme.COL_ACCENT);
             case STOPPED -> chrome.status(draw, cell.x(), cell.y(), cell.h(), "Stopped", ImGuiTheme.COL_FG2);
+            case START_WAITING -> {
+                chrome.status(draw, cell.x(), cell.y(), cell.h(), "Waiting", ImGuiTheme.COL_INFO);
+                if (ImGui.isMouseHoveringRect(cell.x(), cell.y(), cell.x() + cell.w(), cell.y() + cell.h())) {
+                    ImGui.setTooltip(RunnerStatus.START_WAITING_TEXT);
+                }
+            }
             case STALLED -> chrome.status(draw, cell.x(), cell.y(), cell.h(), stalledLabel(row, now),
                     ImGuiTheme.COL_WARN);
             case CRASHED -> chrome.status(draw, cell.x(), cell.y(), cell.h(), "Crashed ×" + row.crashes(),
@@ -244,20 +250,21 @@ final class RunnersPanel {
     }
 
     private void runOrStop(RunnerRow row, DashboardActions actions) {
-        switch (row.status()) {
-            case RUNNING, STALLED -> {
-                if (chrome.iconButton("##stop", Icons.STOP, ImGuiTheme.COL_DANGER, ImGuiTheme.COL_DANGER_SOFT,
-                        true, "Stop")) {
-                    actions.stop(row.ref());
-                }
+        if (row.status().isActive()) {
+            if (chrome.iconButton("##stop", Icons.STOP, ImGuiTheme.COL_DANGER, ImGuiTheme.COL_DANGER_SOFT,
+                    true, "Stop")) {
+                actions.stop(row.ref());
             }
+            return;
+        }
+        switch (row.status()) {
             case CRASHED -> {
                 if (chrome.iconButton("##run", Icons.REDO, ImGuiTheme.COL_ACCENT, ImGuiTheme.COL_ACCENT_SOFT,
                         true, "Restart")) {
                     actions.run(row.ref());
                 }
             }
-            case STOPPED, CUT_OFF -> {
+            default -> {
                 boolean canRun = row.status() == RunnerStatus.STOPPED;
                 if (chrome.iconButton("##run", Icons.PLAY, ImGuiTheme.COL_ACCENT, ImGuiTheme.COL_ACCENT_SOFT,
                         canRun, canRun ? "Run" : "Cut off until the host restarts")) {

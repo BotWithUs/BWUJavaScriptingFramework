@@ -12,8 +12,8 @@ import java.time.ZoneId;
 import java.util.Optional;
 
 /**
- * Turns a client's script runners into card rows: which of the five states
- * each one is in, and what it shows.
+ * Turns a client's script runners into card rows: which state each
+ * one is in, and what it shows.
  */
 final class ClientRows {
 
@@ -43,6 +43,7 @@ final class ClientRows {
             case STALLED -> new ScriptState.Stalled(
                     Duration.ofMillis(Math.max(0L, runner.livenessState().millisInLoop(nowNanos))));
             case RUNNING -> new ScriptState.Running(runningFor(runner.lastStartedAt(), now));
+            case START_WAITING -> new ScriptState.StartWaiting();
             case CRASHED, STOPPED -> reading.currentCrash()
                     .<ScriptState>map(crash -> new ScriptState.Crashed(CrashText.summary(crash),
                             LocalTime.ofInstant(crash.when(), zone)))

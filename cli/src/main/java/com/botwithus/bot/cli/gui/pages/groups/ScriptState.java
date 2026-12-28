@@ -18,15 +18,18 @@ public enum ScriptState {
 
     RUNNING,
 
+    /** Asked to start again; begins once its last run has ended. */
+    START_WAITING,
+
     /** Not started yet: it starts when the client is back. */
     QUEUED,
 
     /** Ran on this client and was stopped. */
     STOPPED;
 
-    /** Whether the script's thread is running: what a stop would stop. */
+    /** Whether the script runs or is about to: what a stop would stop. */
     public boolean isActive() {
-        return this == RUNNING || this == STALLED;
+        return this == RUNNING || this == STALLED || this == START_WAITING;
     }
 
     /** Whether the script needs a look: it is stuck, crashed or cut off. */

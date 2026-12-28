@@ -18,9 +18,10 @@ import java.util.Optional;
  * @param liveness      the watchdog's verdict
  * @param lastStartedAt when the runner last started, or empty if it never has
  * @param lastCrash     the runner's most recent crash, from this run or an earlier one
+ * @param isStartWaiting whether a start waits for the last run to end
  */
 public record RunnerReading(boolean isRunning, Liveness liveness, Optional<Instant> lastStartedAt,
-                            Optional<LastCrash> lastCrash) {
+                            Optional<LastCrash> lastCrash, boolean isStartWaiting) {
 
     public RunnerReading {
         Objects.requireNonNull(liveness, "liveness");
@@ -34,23 +35,29 @@ public record RunnerReading(boolean isRunning, Liveness liveness, Optional<Insta
      * current, and {@link #lastCrash()} is left empty.
      */
     public static RunnerReading of(ScriptRunner runner) {
+        // In this order, or a run that begins in between is missed.
+        boolean isStartWaiting = runner.isStartWaiting();
         boolean isRunning = runner.isRunning();
         Optional<Instant> started = Optional.ofNullable(runner.lastStartedAt());
         Optional<LastCrash> crash = isRunning || started.isEmpty()
                 ? Optional.empty()
                 : runner.health().lastCrash();
-        return new RunnerReading(isRunning, runner.liveness(), started, crash);
+        return new RunnerReading(isRunning, runner.liveness(), started, crash, isStartWaiting);
     }
 
     /**
      * The runner's status. The watchdog's verdict comes first: a cut-off runner
-     * can never run again and can still look busy, and a stalled one is stuck
-     * whether or not a stop is pending. Only then does running decide, and last
-     * whether the current run crashed.
+     * can never run again and can still look busy. Then a waiting start, since how
+     * the last run ends matters less than that the next one follows. A stalled runner
+     * is stuck whether or not a stop is pending. Only then does running decide, and
+     * last whether the current run crashed.
      */
     public RunnerStatus status() {
         if (liveness.isTerminal()) {
             return RunnerStatus.CUT_OFF;
+        }
+        if (isStartWaiting && !isRunning) {
+            return RunnerStatus.START_WAITING;
         }
         if (liveness == Liveness.STALLED) {
             return RunnerStatus.STALLED;

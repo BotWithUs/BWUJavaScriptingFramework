@@ -7,6 +7,7 @@ import com.botwithus.bot.api.ui.ScriptUI;
 import com.botwithus.bot.cli.Connection;
 import com.botwithus.bot.cli.gui.runners.CrashText;
 import com.botwithus.bot.cli.gui.runners.RunnerReading;
+import com.botwithus.bot.cli.gui.runners.RunnerStatus;
 import com.botwithus.bot.core.runtime.ScriptRunner;
 
 import org.slf4j.Logger;
@@ -58,6 +59,7 @@ final class RunnerDetails {
             case STALLED -> "Stalled" + SEP + "inside onLoop()";
             case CRASHED -> "Crashed" + SEP + facts.currentCrash().map(CrashText::summary).orElse("error");
             case CUT_OFF -> "Cut off" + SEP + "would not stop";
+            case START_WAITING -> RunnerStatus.START_WAITING_TEXT;
             case STOPPED -> "Stopped";
             case OFFLINE -> "Waiting" + SEP + offlineNote(conn);
         };

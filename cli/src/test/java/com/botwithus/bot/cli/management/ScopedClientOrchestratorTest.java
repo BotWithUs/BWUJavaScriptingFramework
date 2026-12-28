@@ -12,6 +12,7 @@ import com.botwithus.bot.api.script.ManagementContext;
 import com.botwithus.bot.api.script.ManagementScript;
 import com.botwithus.bot.api.script.ManagementTarget;
 import com.botwithus.bot.cli.CliContext;
+import com.botwithus.bot.cli.HeldScript;
 import com.botwithus.bot.cli.TestContexts;
 import com.botwithus.bot.cli.events.HostEvent;
 import com.botwithus.bot.cli.events.HostEvent.ManagementAction;
@@ -340,6 +341,24 @@ class ScopedClientOrchestratorTest {
                 case NOT_APPLIED -> EVERYTHING;
             };
             assertEquals(expected, stillRunning);
+        }
+
+        @Test
+        void stoppingEverything_takesBackACoveredStartThatWaitsForTheLastRun() throws InterruptedException {
+            HeldScript covered = new HeldScript();
+            HeldScript other = new HeldScript();
+            try {
+                ScriptRunner onA = covered.restartedOn(runtimes.get(PIPE_A));
+                ScriptRunner onC = other.restartedOn(runtimes.get(PIPE_C));
+
+                scopedTo(Aim.GROUP).stopAllScriptsOnAll();
+
+                assertFalse(onA.isStartWaiting());
+                assertTrue(onC.isStartWaiting(), "not one of the script's targets");
+            } finally {
+                covered.letGo();
+                other.letGo();
+            }
         }
 
         @ParameterizedTest

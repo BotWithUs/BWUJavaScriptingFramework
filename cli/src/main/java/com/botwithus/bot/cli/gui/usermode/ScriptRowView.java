@@ -192,6 +192,7 @@ final class ScriptRowView {
     private static CardTone tileTone(ScriptState state, ClientState client) {
         return switch (state) {
             case ScriptState.Running _ -> CardTone.RUN;
+            case ScriptState.StartWaiting _ -> CardTone.INFO;
             case ScriptState.Stopped _ -> CardTone.IDLE;
             case ScriptState.Stalled _ -> CardTone.WARN;
             case ScriptState.Crashed _, ScriptState.CutOff _ -> CardTone.ERR;
@@ -242,9 +243,11 @@ final class ScriptRowView {
             return List.of();
         }
         String name = row.name();
-        return switch (row.state()) {
-            case ScriptState.Running _, ScriptState.Stalled _ -> List.of(REPORT, settings(row),
+        if (row.state().canStop()) {
+            return List.of(REPORT, settings(row),
                     new Action(Kind.STOP, Icons.STOP, IconTint.STOP, "Stop " + name, true));
+        }
+        return switch (row.state()) {
             case ScriptState.Stopped _ -> List.of(REPORT, settings(row),
                     new Action(Kind.RUN, Icons.PLAY, IconTint.RUN, "Run " + name, true));
             case ScriptState.Crashed _ -> List.of(REPORT,
@@ -252,7 +255,8 @@ final class ScriptRowView {
                     new Action(Kind.RESTART, Icons.REDO, IconTint.RUN, "Restart " + name, true));
             case ScriptState.CutOff _ -> List.of(REPORT,
                     new Action(Kind.LOG, Icons.FILE_LINES, IconTint.PLAIN, "View thread dump", true));
-            case ScriptState.Waiting _ -> List.of();
+            case ScriptState.Running _, ScriptState.Stalled _, ScriptState.StartWaiting _, ScriptState.Waiting _ ->
+                    List.of();
         };
     }
 

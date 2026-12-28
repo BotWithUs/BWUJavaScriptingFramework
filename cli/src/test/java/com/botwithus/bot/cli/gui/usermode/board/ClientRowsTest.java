@@ -75,6 +75,14 @@ class ClientRowsTest {
     }
 
     @Test
+    void aRunnerWhoseStartWaitsForTheLastRun_saysSo() {
+        Runner r = Runner.started(STARTED, false).crashedAt(STARTED.plusSeconds(1));
+        when(r.runner().isStartWaiting()).thenReturn(true);
+
+        assertEquals(new ScriptState.StartWaiting(), stateOf(r));
+    }
+
+    @Test
     void aRunningRunnerTheWatchdogFlagged_isStalled_forItsTimeInOnLoop() {
         Runner r = Runner.started(STARTED, true);
         r.liveness().enterLoop();

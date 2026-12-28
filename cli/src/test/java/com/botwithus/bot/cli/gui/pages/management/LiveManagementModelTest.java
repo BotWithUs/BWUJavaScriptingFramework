@@ -421,6 +421,8 @@ class LiveManagementModelTest {
             runner(BREAKS).stop();
             runner(BREAKS).start();
             assertTrue(runner(BREAKS).isStartWaiting());
+            assertEquals(new RunState.StartWaiting(), row(BREAKS).health().state());
+            assertTrue(row(BREAKS).health().state().canStop());
 
             model.stopAll();
 

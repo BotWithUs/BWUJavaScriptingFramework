@@ -116,7 +116,7 @@ final class DetailClientsTab {
     private void runAction(InstalledScript s, ClientRun run, InstalledState state, String id) {
         String who = run.clientName();
         switch (run.state()) {
-            case RUNNING, STALLED -> {
+            case RUNNING, STALLED, START_WAITING -> {
                 if (w.iconButton(id + ":stop", Icons.STOP, ImGuiTheme.COL_DANGER, ImGuiTheme.COL_DANGER_SOFT,
                         "Stop on " + who)) {
                     state.model().stop(s.key(), run.clientId());
