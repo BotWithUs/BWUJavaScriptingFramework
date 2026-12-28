@@ -168,9 +168,9 @@ final class LivenessWatchdog implements AutoCloseable {
             return;
         }
         if (sinceStopMs >= ABANDON_GRACE_MS) {
-            abandon(subject, liveness);
+            abandon(subject, liveness, nowNanos);
         } else if (sinceStopMs >= REVOKE_GRACE_MS) {
-            revoke(subject, liveness);
+            revoke(subject, liveness, nowNanos);
         } else if (sinceStopMs >= STOP_STALL_MS && liveness.markStalled()) {
             subject.onLivenessChanged(Liveness.STALLED);
             log.warn("Script {} has not stopped after {} ms; still inside onLoop()",
@@ -191,8 +191,8 @@ final class LivenessWatchdog implements AutoCloseable {
         }
     }
 
-    private void revoke(Subject subject, RunnerLiveness liveness) {
-        if (liveness.revokeStopped()) {
+    private void revoke(Subject subject, RunnerLiveness liveness, long nowNanos) {
+        if (liveness.revokeStopped(nowNanos, REVOKE_GRACE_MS)) {
             subject.revokeAccess();
             subject.onLivenessChanged(Liveness.REVOKED);
             log.warn("Script {} ignored stop; revoking its access to the game",
@@ -200,8 +200,8 @@ final class LivenessWatchdog implements AutoCloseable {
         }
     }
 
-    private void abandon(Subject subject, RunnerLiveness liveness) {
-        if (liveness.abandonStopped()) {
+    private void abandon(Subject subject, RunnerLiveness liveness, long nowNanos) {
+        if (liveness.abandonStopped(nowNanos, ABANDON_GRACE_MS)) {
             // The thread is unkillable, so its classes must stay loaded for as
             // long as it runs. Pinning leaks the loader deliberately; closing it
             // would give the live thread NoClassDefFoundError and, on Windows,
