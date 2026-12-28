@@ -17,8 +17,6 @@ import org.slf4j.MDC;
 import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
@@ -93,8 +91,8 @@ public class ManagementScriptRunner implements Runnable, LivenessWatchdog.Subjec
     public void setWatchdogArmer(Runnable watchdogArmer) {
         this.watchdogArmer = watchdogArmer;
     }
-    private volatile CountDownLatch stopLatch;
-    private volatile Thread thread;
+    private final RunTurns turns = new RunTurns(this::getScriptName, this, running, livenessState,
+            new RunTurns.Starter(this::prepareRun, () -> { }, this::armWatchdog));
 
     @FunctionalInterface
     public interface ErrorHandler {
@@ -133,43 +131,41 @@ public class ManagementScriptRunner implements Runnable, LivenessWatchdog.Subjec
         this.settings = Objects.requireNonNull(settings, "settings");
     }
 
+    /** Starts a run, or has it wait for the previous one to end; see {@link ScriptRunner#tryStart}. */
     public void start() {
-        Liveness current = livenessState.get();
-        if (current.isTerminal()) {
-            log.warn("Refusing to start {}: previous run is {} and its thread has not exited",
-                    getScriptName(), current);
-            return;
-        }
-        if (running.compareAndSet(false, true)) {
-            // Reset the previous run's stop bookkeeping, or the watchdog would
-            // see a stop from minutes ago and quarantine the fresh thread.
-            livenessState.resetForRestart();
-            lastStartedAt = Instant.now();
-            stopLatch = new CountDownLatch(1);
-            String name = getScriptName();
-            // rule-exception: {rule:prefer-virtual-threads} — same reasoning as
-            // ScriptRunner.start(); see CLAUDE.md "Java rules exceptions".
-            // Management scripts are the more privileged (cross-client) runner,
-            // so the containment argument applies to them at least as strongly.
-            this.thread = Thread.ofPlatform()
-                    .name("mgmt-script-" + name)
-                    .daemon(true)
-                    .priority(ScriptRunner.SCRIPT_THREAD_PRIORITY)
-                    .start(this);
-            Runnable armer = this.watchdogArmer;
-            if (armer != null) {
-                armer.run();
-            }
+        turns.start();
+    }
+
+    /** As {@link ScriptRunner}: all of this belongs to the actual start, not to the request. */
+    private Thread prepareRun(Runnable body) {
+        lastStartedAt = Instant.now();
+        // rule-exception: {rule:prefer-virtual-threads} — same reasoning as
+        // ScriptRunner.prepareRun(); see CLAUDE.md "Java rules exceptions".
+        // Management scripts are the more privileged (cross-client) runner,
+        // so the containment argument applies to them at least as strongly.
+        return Thread.ofPlatform()
+                .name("mgmt-script-" + getScriptName())
+                .daemon(true)
+                .priority(ScriptRunner.SCRIPT_THREAD_PRIORITY)
+                .unstarted(body);
+    }
+
+    private void armWatchdog() {
+        Runnable armer = this.watchdogArmer;
+        if (armer != null) {
+            armer.run();
         }
     }
 
+    /** Stops the current run and takes back a start that waits for it to end. */
     public void stop() {
-        running.set(false);
-        livenessState.requestStop();
-        Thread t = this.thread;
-        if (t != null) {
-            t.interrupt();
-        }
+        turns.cancelWaiting();
+        turns.stopRun();
+    }
+
+    /** Whether a start waits for the previous run to end; see {@link ScriptRunner#isStartWaiting}. */
+    public boolean isStartWaiting() {
+        return turns.isWaiting();
     }
 
     /**
@@ -199,8 +195,7 @@ public class ManagementScriptRunner implements Runnable, LivenessWatchdog.Subjec
     /** {@code true} while the script thread exists and has not yet terminated. */
     @Override
     public boolean isThreadAlive() {
-        Thread t = this.thread;
-        return t != null && t.isAlive();
+        return turns.isThreadAlive();
     }
 
     /**
@@ -249,10 +244,12 @@ public class ManagementScriptRunner implements Runnable, LivenessWatchdog.Subjec
         ManagementScriptLoader.pinLoaderOf(script);
     }
 
-    /** No debug channel on this runner, so transitions are logged by the watchdog only. */
+    /** No debug channel on this runner, so the transition itself is logged by the watchdog only. */
     @Override
     public void onLivenessChanged(Liveness to) {
-        // Intentionally empty — ManagementScriptRunner has no ScriptContextPublisher.
+        if (to.isTerminal()) {
+            turns.onCutOff();
+        }
     }
 
     public void dispose() {
@@ -265,16 +262,7 @@ public class ManagementScriptRunner implements Runnable, LivenessWatchdog.Subjec
     }
 
     public boolean awaitStop(long timeoutMs) {
-        CountDownLatch latch = this.stopLatch;
-        if (latch == null) {
-            return true;
-        }
-        try {
-            return latch.await(timeoutMs, TimeUnit.MILLISECONDS);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return false;
-        }
+        return turns.awaitEnd(timeoutMs);
     }
 
     public boolean isRunning() {
@@ -353,8 +341,7 @@ public class ManagementScriptRunner implements Runnable, LivenessWatchdog.Subjec
                 runLoopReportingCrash(name);
             }
         } finally {
-            // Also after a failed onStart: awaitStop() waits on the latch this
-            // releases. Mirrors ScriptRunner.run.
+            // Also after a failed onStart. Mirrors ScriptRunner.run.
             cleanup(name, started);
         }
     }
@@ -443,7 +430,7 @@ public class ManagementScriptRunner implements Runnable, LivenessWatchdog.Subjec
     /**
      * Ends a run, whether or not it got past {@code onStart}. Only a run that
      * {@code started} is handed {@code onStop}; one whose {@code onStart} threw
-     * has already been reported as a crash. The latch is released either way.
+     * has already been reported as a crash.
      */
     private void cleanup(String name, boolean started) {
         running.set(false);
@@ -464,10 +451,6 @@ public class ManagementScriptRunner implements Runnable, LivenessWatchdog.Subjec
             MDC.clear();
             if (wasInterrupted) {
                 Thread.currentThread().interrupt();
-            }
-            CountDownLatch latch = this.stopLatch;
-            if (latch != null) {
-                latch.countDown();
             }
         }
     }

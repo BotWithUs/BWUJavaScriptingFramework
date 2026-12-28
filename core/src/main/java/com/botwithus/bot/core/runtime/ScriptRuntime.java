@@ -608,7 +608,8 @@ public class ScriptRuntime {
     /**
      * Stops a running script because someone asked for it.
      *
-     * @return whether it was running. One the broken pipe had already ended was not, but
+     * @return whether it was running or about to: a start that waits for the previous run
+     *         to end is taken back. One the broken pipe had already ended was not, but
      *         the callbacks are still told, since it is now not wanted either
      */
     public boolean stopScript(String name) {
@@ -616,7 +617,11 @@ public class ScriptRuntime {
         if (runner == null) {
             return false;
         }
-        boolean isStopped = stopRunner(runner);
+        boolean isStopped = runner.cancelWaitingStart();
+        if (isStopped) {
+            log.info("Took back the waiting start of {}", runner.getScriptName());
+        }
+        isStopped |= stopRunner(runner);
         if (isStopped || runner.isCutOff()) {
             tell(onStopAsked, runner.getScriptName());
             fireStateChange();
@@ -649,12 +654,15 @@ public class ScriptRuntime {
                 + "belongs to a different runner", name);
     }
 
-    /** Stops a runner that is actually running, and reports whether it did. Tells no callback. */
+    /**
+     * Stops a runner that is actually running, and reports whether it did. Tells no callback,
+     * and leaves a waiting start alone: a run may stop itself after someone restarted it.
+     */
     private static boolean stopRunner(ScriptRunner runner) {
         if (!runner.isRunning()) {
             return false;
         }
-        runner.stop();
+        runner.stopRun();
         log.info("Stopped script: {}", runner.getScriptName());
         return true;
     }
@@ -662,11 +670,16 @@ public class ScriptRuntime {
     /**
      * Removes a stopped runner. Refuses while the script's thread is still
      * alive — a quarantined zombie must stay in the list, or it becomes
-     * invisible again while it is still running.
+     * invisible again while it is still running. A start waiting for that thread is
+     * taken back either way.
      */
     public boolean removeScript(String name) {
         ScriptRunner runner = findRunner(name);
-        if (runner == null || runner.isRunning() || runner.isThreadAlive()) {
+        if (runner == null) {
+            return false;
+        }
+        runner.cancelWaitingStart();
+        if (runner.isRunning() || runner.isThreadAlive()) {
             return false;
         }
         runner.dispose();

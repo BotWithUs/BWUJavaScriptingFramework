@@ -332,7 +332,7 @@ public class ClientManager implements ClientOrchestrator {
         List<OpResult> results = new ArrayList<>();
         for (Connection conn : getGroupClients(groupName)) {
             for (ScriptRunner runner : conn.getRuntime().getRunners()) {
-                if (runner.isRunning()) {
+                if (runner.isStartWaiting() || runner.isRunning()) {
                     results.add(stopScript(conn.getName(), runner.getScriptName()));
                 }
             }

@@ -193,13 +193,14 @@ class ScriptMessagesAfterRestartTest {
     }
 
     @Test
-    @DisplayName("a first run that ends after the second began takes nothing from the second")
-    void firstRunEndingLate_leavesTheSecondAlone() throws Exception {
+    @DisplayName("a run started while the first is finishing has its messages, and the first none of them")
+    void runStartedWhileTheFirstFinishes_hasItsMessages() throws Exception {
         Run first = startRun();
         runner.stop();
-        Run second = startRun();
+        assertFalse(runner.tryStart(), "it waits for the first run to end");
 
         first.end();
+        Run second = awaitRun(1);
         deliver("hello");
         script.bus.publish(OUT, NAME, "published");
 
@@ -217,8 +218,12 @@ class ScriptMessagesAfterRestartTest {
     private Run startRun() throws InterruptedException {
         int before = script.runs.size();
         assertTrue(runner.tryStart());
-        ScriptWaits.until(() -> script.runs.size() > before, "onStart never ran");
-        Run run = script.runs.get(before);
+        return awaitRun(before);
+    }
+
+    private Run awaitRun(int index) throws InterruptedException {
+        ScriptWaits.until(() -> script.runs.size() > index, "onStart never ran");
+        Run run = script.runs.get(index);
         assertTrue(run.looping.await(ScriptWaits.LIMIT_MS, TimeUnit.MILLISECONDS), "onLoop never ran");
         return run;
     }

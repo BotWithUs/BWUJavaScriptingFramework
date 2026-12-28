@@ -32,7 +32,7 @@ public class ScriptManagerImpl implements ScriptManager {
 
     public ScriptManagerImpl(ScriptRuntime runtime) {
         this.runtime = runtime;
-        this.scheduler = new ScriptSchedulerImpl(this);
+        this.scheduler = new ScriptSchedulerImpl(this, this::isRunningOrStarting);
     }
 
     // ── Query ──────────────────────────────────────────────────────────────────
@@ -62,6 +62,12 @@ public class ScriptManagerImpl implements ScriptManager {
     public boolean isRunning(String name) {
         ScriptRunner runner = runtime.findRunner(name);
         return runner != null && runner.isRunning();
+    }
+
+    /** A start that waits for the previous run to end counts: a stop takes it back. */
+    private boolean isRunningOrStarting(String name) {
+        ScriptRunner runner = runtime.findRunner(name);
+        return runner != null && (runner.isStartWaiting() || runner.isRunning());
     }
 
     // ── Lifecycle ──────────────────────────────────────────────────────────────

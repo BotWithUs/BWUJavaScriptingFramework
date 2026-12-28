@@ -449,8 +449,9 @@ public class AutoStartManager {
                 .anyMatch(newer -> uuid.equals(newer.getAccountUuid()) && newer.isAlive());
     }
 
+    /** With those about to run once their previous run has ended: they are wanted as much. */
     private static List<String> runningOn(Connection conn) {
-        return namesOf(conn, ScriptRunner::isRunning);
+        return namesOf(conn, runner -> runner.isStartWaiting() || runner.isRunning());
     }
 
     private static List<String> namesOf(Connection conn, Predicate<ScriptRunner> filter) {

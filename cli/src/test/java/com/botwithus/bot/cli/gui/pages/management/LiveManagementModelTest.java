@@ -44,6 +44,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.ServiceConfigurationError;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
@@ -81,8 +82,12 @@ class LiveManagementModelTest {
     @ScriptManifest(name = BREAKS, version = "1.0", author = "You", description = "Staggers breaks.")
     public static final class BreakScheduler implements ManagementScript {
         final Semaphore starts = new Semaphore(0);
+        private volatile Runnable inLoop = () -> { };
         @Override public void onStart(ManagementContext ctx) { starts.release(); }
-        @Override public int onLoop() { return LOOP_MS; }
+        @Override public int onLoop() {
+            inLoop.run();
+            return LOOP_MS;
+        }
         @Override public void onStop() { }
         @Override public List<ConfigField> getConfigFields() {
             return List.of(ConfigField.intField("breakEvery", "Break every (min)", 90));
@@ -403,6 +408,40 @@ class LiveManagementModelTest {
                 () -> assertFalse(targets().isDesiredRunning(BREAKS), "not started again after a host restart"),
                 () -> assertFalse(targets().isDesiredRunning(RESTARTS)),
                 () -> assertNotNull(runner(BREAKS), "still loaded, so it can be started again"));
+    }
+
+    @Test
+    void stopAll_takesBackAStartThatWaitsForThePreviousRun() throws Exception {
+        CountDownLatch looping = new CountDownLatch(1);
+        CountDownLatch letGo = new CountDownLatch(1);
+        breaks.inLoop = () -> holdThroughInterrupts(looping, letGo);
+        try {
+            ctx.getManagementControl().start(BREAKS);
+            assertTrue(looping.await(AWAIT_SECONDS, TimeUnit.SECONDS), "not started");
+            runner(BREAKS).stop();
+            runner(BREAKS).start();
+            assertTrue(runner(BREAKS).isStartWaiting());
+
+            model.stopAll();
+
+            assertAll(
+                    () -> assertFalse(runner(BREAKS).isStartWaiting()),
+                    () -> assertFalse(targets().isDesiredRunning(BREAKS)));
+        } finally {
+            letGo.countDown();
+        }
+    }
+
+    /** One loop that lasts until {@code letGo}, whatever interrupts it. */
+    private static void holdThroughInterrupts(CountDownLatch looping, CountDownLatch letGo) {
+        looping.countDown();
+        while (letGo.getCount() > 0) {
+            try {
+                letGo.await();
+            } catch (InterruptedException e) {
+                // A long call does not end over a stop either.
+            }
+        }
     }
 
     @Test

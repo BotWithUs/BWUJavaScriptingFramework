@@ -71,7 +71,7 @@ public final class ScriptReloader {
     /** Reloads the management runtime, restarting as {@code after} says. */
     public ManagementReload reloadManagement(ManagementScriptRuntime runtime, AfterReload after) {
         List<String> wasRunning = runtime.getRunners().stream()
-                .filter(ManagementScriptRunner::isRunning)
+                .filter(runner -> runner.isStartWaiting() || runner.isRunning())
                 .map(ManagementScriptRunner::getScriptName)
                 .toList();
         runtime.stopAll();
@@ -105,7 +105,7 @@ public final class ScriptReloader {
         List<RunningPair> running = new ArrayList<>();
         for (ReloadTarget target : targets) {
             for (ScriptRunner runner : target.runtime().getRunners()) {
-                if (runner.isRunning()) {
+                if (runner.isStartWaiting() || runner.isRunning()) {
                     running.add(new RunningPair(target.connection(), runner.getScriptName()));
                 }
             }
