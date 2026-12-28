@@ -43,14 +43,23 @@ public sealed interface CacheSource {
      * No local cache can be used, with the reason a user should see. Opening
      * this fails closed; it never falls back to the network.
      *
-     * @param reason     why there is no cache, written for a log a user sends us
-     * @param isExplicit {@code true} when an operator override (a refused
-     *                   {@code -Dnxtcache.live}, or a {@code -Dnxtcache.path}
-     *                   that holds no cache) caused it
+     * @param reason       why there is no cache, written for a log a user sends us
+     * @param isExplicit   {@code true} when an operator override (a refused
+     *                     {@code -Dnxtcache.live}, or a {@code -Dnxtcache.path}
+     *                     that holds no cache) caused it
+     * @param isBetaClient {@code true} when the client is the beta client and has no
+     *                     cache of its own. Nothing taken from the live game may stand
+     *                     in for it, the shipped gameval index included: the beta game is
+     *                     another content build, where the same id can mean another thing.
      */
-    record Unavailable(String reason, boolean isExplicit) implements CacheSource {
+    record Unavailable(String reason, boolean isExplicit, boolean isBetaClient) implements CacheSource {
         public Unavailable {
             Objects.requireNonNull(reason, "reason");
+        }
+
+        /** No cache for a client that is not known to be the beta client. */
+        public Unavailable(String reason, boolean isExplicit) {
+            this(reason, isExplicit, false);
         }
     }
 }

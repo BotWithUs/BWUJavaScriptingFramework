@@ -32,6 +32,7 @@ import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -52,6 +53,7 @@ class GamevalIndexesTest {
     private static final long SECOND_CLIENT_A = 11;
     private static final long CLIENT_B = 20;
     private static final long NO_CACHE_CLIENT = 30;
+    private static final long BETA_CLIENT = 40;
     private static final long TIMEOUT_SECONDS = 10;
 
     @TempDir
@@ -75,6 +77,7 @@ class GamevalIndexesTest {
         install("A", cacheA, CLIENT_A, SECOND_CLIENT_A);
         install("B", cacheB, CLIENT_B);
         sources.put(NO_CACHE_CLIENT, new CacheSource.Unavailable("none in this test", false));
+        sources.put(BETA_CLIENT, new CacheSource.Unavailable("none in this test", false, true));
         indexes = indexes(Optional.empty());
     }
 
@@ -218,6 +221,46 @@ class GamevalIndexesTest {
 
     @Test
     void aClientWithNoCache_isToldOnceAtInfoThatItReadsTheShippedIndex() {
+        String line = infoLoggedFor(NO_CACHE_CLIENT);
+        assertTrue(line.contains(NO_CACHE_CLIENT + " has no game cache"), line);
+    }
+
+    @Test
+    void aBetaClientWithNoCache_readsNoNamesAndAffectsNobodyElse() throws InterruptedException {
+        GamevalIndex before = indexes.forClient(NO_CACHE_CLIENT);
+        GamevalIndex beta = indexes.forClient(BETA_CLIENT);
+        GamevalIndex after = indexes.forClient(NO_CACHE_CLIENT);
+        GamevalIndex a = indexes.forClient(CLIENT_A);
+        awaitBuilds();
+
+        assertAll(
+                () -> assertFalse(beta.isAvailable()),
+                () -> assertEquals(OptionalInt.empty(), marker(beta)),
+                () -> assertEquals(OptionalInt.of(SHIPPED_MARKER), marker(before)),
+                () -> assertSame(before, after),
+                () -> assertEquals(OptionalInt.of(MARKER_A), marker(a)));
+    }
+
+    @Test
+    void aBetaClientWithNoCache_isToldOnceAtInfoThatItReadsNoNames() {
+        String line = infoLoggedFor(BETA_CLIENT);
+        assertTrue(line.contains(BETA_CLIENT + " is the beta client"), line);
+        assertTrue(line.contains("it reads none"), line);
+    }
+
+    @Test
+    void aBetaClientWhoseCacheAppearsLater_readsItOnItsNextConnection() throws InterruptedException {
+        indexes.forClient(BETA_CLIENT);
+        install("B", cacheB, BETA_CLIENT);
+
+        GamevalIndex next = indexes.forClient(BETA_CLIENT);
+        awaitBuilds();
+
+        assertEquals(OptionalInt.of(MARKER_B), marker(next));
+    }
+
+    /** The one line logged for a client that connects, which must be at info. */
+    private String infoLoggedFor(long client) {
         ListAppender<ILoggingEvent> logs = new ListAppender<>();
         // rule-exception: {rule:no-casts} - attaching an appender needs logback's own Logger,
         // which the SLF4J facade cannot express.
@@ -225,14 +268,12 @@ class GamevalIndexesTest {
         logs.start();
         logger.addAppender(logs);
         try {
-            indexes.forClient(NO_CACHE_CLIENT);
+            indexes.forClient(client);
         } finally {
             logger.detachAppender(logs);
         }
-
         assertEquals(List.of(Level.INFO), logs.list.stream().map(ILoggingEvent::getLevel).toList());
-        String line = logs.list.getFirst().getFormattedMessage();
-        assertTrue(line.contains(NO_CACHE_CLIENT + " has no game cache"), line);
+        return logs.list.getFirst().getFormattedMessage();
     }
 
     @Test

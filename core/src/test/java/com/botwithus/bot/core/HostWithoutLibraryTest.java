@@ -33,7 +33,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class HostWithoutLibraryTest {
 
     private static final long TIMEOUT_SECONDS = 60;
-    private static final long POLL_MILLIS = 50;
     private static final String NAMES = "gameval: reading the shipped index; NXTCache.dll could not be loaded (";
     private static final String UNUSABLE = "NXTCache.dll could not be loaded, config-type lookups will throw";
 
@@ -44,8 +43,7 @@ class HostWithoutLibraryTest {
     Path dir;
 
     private Path cache;
-    private Path executable;
-    private Process client;
+    private ClientProcess client;
 
     @BeforeEach
     void startAClientWithADamagedCache() throws IOException {
@@ -54,37 +52,12 @@ class HostWithoutLibraryTest {
         Files.createFile(cache.resolve("js5-19.jcache"));
         Path launcher = Files.createDirectories(dir.resolve("launcher"));
         Files.writeString(launcher.resolve(GameCacheCandidates.PREFERENCES_FILE), "cache_folder=" + dir);
-        executable = Files.copy(shell(), launcher.resolve(shell().getFileName()));
-        // It waits on its input, so it cannot outlive this JVM.
-        client = new ProcessBuilder(executable.toString()).redirectErrorStream(true)
-                .redirectOutput(ProcessBuilder.Redirect.DISCARD).start();
-    }
-
-    private static Path shell() {
-        return System.getProperty("os.name").startsWith("Windows")
-                ? Path.of(System.getenv("SystemRoot"), "System32", "cmd.exe") : Path.of("/bin/sh");
+        client = ClientProcess.startIn(launcher);
     }
 
     @AfterEach
     void stopTheClient() throws IOException, InterruptedException {
-        client.destroyForcibly().waitFor();
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(TIMEOUT_SECONDS);
-        while (!isExecutableDeleted(deadline)) {
-            Thread.sleep(POLL_MILLIS);
-        }
-    }
-
-    /** Windows can keep a program's file in use just after it ends, which would fail the folder's clean-up. */
-    private boolean isExecutableDeleted(long deadline) throws IOException {
-        try {
-            Files.deleteIfExists(executable);
-            return true;
-        } catch (IOException e) {
-            if (System.nanoTime() > deadline) {
-                throw e;
-            }
-            return false;
-        }
+        client.stop();
     }
 
     @Test

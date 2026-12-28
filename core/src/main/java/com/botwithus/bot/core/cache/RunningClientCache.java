@@ -67,6 +67,15 @@ import java.util.Optional;
  *       tiers answer.</li>
  * </ol>
  *
+ * <h2>The beta client reads its own cache or none</h2>
+ * A client whose executable sits directly in a folder named {@code BETA} is the beta
+ * client. Beta is another content build, where the same id can mean another thing, so
+ * only {@code RuneScape-BETA} is tried for it. Without a cache there it gets
+ * {@link CacheSource.Unavailable}, which also keeps the known install locations, all of
+ * them the live game's, from answering. Any other extra folder is a guess that keeps
+ * the order above. An executable path that cannot be read leaves the client unknown,
+ * and the caller falls through as for any other.
+ *
  * <p>Every candidate is gated on {@link CacheSourceResolver#holdsGameCache},
  * so a wrong guess costs one directory probe. That gate is also what walks past
  * a decoy: a {@code steamapps\common\RuneScape\launcher} left behind by an
@@ -76,8 +85,8 @@ import java.util.Optional;
  * <p>Nothing here throws. Every step — a pid that has since exited, an
  * executable path we cannot read, an absent or key-less {@code preferences.cfg},
  * a {@code cache_folder} naming a directory that no longer exists — is an
- * ordinary state that yields an empty result, so the caller falls through to the
- * next tier rather than failing the host's startup.</p>
+ * ordinary state that yields an empty result, or a refusal for the beta client, so
+ * the host's startup never fails here.</p>
  */
 public final class RunningClientCache {
 
@@ -105,19 +114,27 @@ public final class RunningClientCache {
     /** Joins the base game name to a variant, as in {@code RuneScape-BETA}. */
     private static final String VARIANT_SEPARATOR = "-";
 
+    /** The folder the beta client runs from, matched in any case. */
+    private static final String BETA_DIR = "BETA";
+
+    /** The beta client's game name, and so the leaf of its cache directory. */
+    private static final String BETA_GAME_NAME =
+            GameCacheCandidates.DEFAULT_GAME_NAME + VARIANT_SEPARATOR + BETA_DIR;
+
     private RunningClientCache() {
     }
 
     /**
-     * The cache directory of the client running as {@code pid}, when one can be
-     * established and actually holds index files.
+     * What the client running as {@code pid} says about its cache: the directory it
+     * reads, when one can be established and holds index files, or a refusal when it is
+     * the beta client and has none.
      *
      * <p>Empty when the process has exited, when its executable path is not
      * readable, or when no candidate leaf under its {@code cache_folder} holds a
      * cache. The pid being <em>present</em> is not the same as this succeeding,
      * which is why callers keep a lower tier behind it.</p>
      */
-    public static Optional<Path> forPid(long pid) {
+    public static Optional<CacheSource> forPid(long pid) {
         Optional<Path> executable = ProcessHandle.of(pid)
                 .flatMap(handle -> handle.info().command())
                 .flatMap(GameCacheCandidates::toPath);
@@ -130,7 +147,41 @@ public final class RunningClientCache {
                 "NXTCache: the client running as pid {} ({}) names its cache at {} — leaf chosen "
                         + "because it is {}",
                 pid, executable.get(), resolved.directory(), resolved.how()));
-        return resolution.map(Resolution::directory);
+        return sourceFrom(resolution, executable.get());
+    }
+
+    /** As {@link #forPid}, for a client executable at {@code executable}. */
+    static Optional<CacheSource> sourceFor(Path executable) {
+        return sourceFrom(resolveFor(executable), executable);
+    }
+
+    private static Optional<CacheSource> sourceFrom(Optional<Resolution> resolution, Path executable) {
+        if (resolution.isEmpty() && isBetaDirectory(executable.getParent())) {
+            return Optional.of(noBetaCache(executable.getParent()));
+        }
+        return resolution.map(found -> new CacheSource.LocalDirectory(found.directory(), false));
+    }
+
+    /** Whether a client whose executable is directly in {@code executableDirectory} is the beta client. */
+    private static boolean isBetaDirectory(Path executableDirectory) {
+        return executableDirectory != null && executableDirectory.getFileName() != null
+                && BETA_DIR.equalsIgnoreCase(executableDirectory.getFileName().toString());
+    }
+
+    /**
+     * An open connection keeps the cache it started with, even when its pipe drops and
+     * comes back, so the advice is a new connection or a restart.
+     */
+    private static CacheSource noBetaCache(Path executableDirectory) {
+        String where = preferencesDirectoryAbove(executableDirectory)
+                .flatMap(RunningClientCache::cacheFolderNamedIn)
+                .map(folder -> "none was found in " + folder.resolve(BETA_GAME_NAME))
+                .orElse("no " + GameCacheCandidates.PREFERENCES_FILE + " names its cache folder");
+        return new CacheSource.Unavailable("this is the beta client and it has no game cache of its own: "
+                + where + ". The live game's cache is not used, because the same id can mean something "
+                + "else there. Let the beta client download its files, then disconnect it and connect "
+                + "again, or restart the host; or pass -D" + CacheSourceResolver.PATH_PROPERTY
+                + "=<cache dir>, which every client of this host then reads", false, true);
     }
 
     /**
@@ -174,8 +225,7 @@ public final class RunningClientCache {
     /** Applies the game-name preference order documented on this class. */
     private static Optional<Resolution> cacheDirectoryUnder(Path preferencesDirectory,
                                                             Path executableDirectory) {
-        Optional<Path> cacheFolder = GameCacheCandidates.cacheFolder(
-                GameCacheCandidates.preferencesIn(preferencesDirectory));
+        Optional<Path> cacheFolder = cacheFolderNamedIn(preferencesDirectory);
         if (cacheFolder.isEmpty()) {
             return Optional.empty();
         }
@@ -190,14 +240,22 @@ public final class RunningClientCache {
                 return Optional.of(new Resolution(directory, how));
             }
         }
-        return soleCacheUnder(folder);
+        return isBetaDirectory(executableDirectory) ? Optional.empty() : soleCacheUnder(folder);
+    }
+
+    private static Optional<Path> cacheFolderNamedIn(Path preferencesDirectory) {
+        return GameCacheCandidates.cacheFolder(GameCacheCandidates.preferencesIn(preferencesDirectory));
     }
 
     /**
      * Game-name leaves to try: each variant suggested by the executable's
      * position below the preferences directory, deepest first, then the default.
+     * Only its own for the beta client, wherever its preferences are.
      */
     private static List<String> gameNames(Path preferencesDirectory, Path executableDirectory) {
+        if (isBetaDirectory(executableDirectory)) {
+            return List.of(BETA_GAME_NAME);
+        }
         List<String> names = new ArrayList<>();
         if (executableDirectory.startsWith(preferencesDirectory)) {
             for (Path element : preferencesDirectory.relativize(executableDirectory)) {

@@ -51,7 +51,8 @@ class CacheSourceResolverTest {
     private static CacheSourceResolver resolver(List<Path> candidates, Map<String, String> properties,
                                                 Path fromClient) {
         UnaryOperator<String> reader = properties::get;
-        return new CacheSourceResolver(candidates, reader, () -> Optional.ofNullable(fromClient));
+        return new CacheSourceResolver(candidates, reader, () -> Optional.ofNullable(fromClient)
+                .map(directory -> new CacheSource.LocalDirectory(directory, false)));
     }
 
     // ------------------------------------------------------- The predicate
@@ -316,7 +317,7 @@ class CacheSourceResolverTest {
                 Map.of(CacheSourceResolver.PATH_PROPERTY, dir.toString())::get,
                 () -> {
                     consulted.set(true);
-                    return Optional.of(dir);
+                    return Optional.of(new CacheSource.LocalDirectory(dir, false));
                 });
 
         resolver.resolve();

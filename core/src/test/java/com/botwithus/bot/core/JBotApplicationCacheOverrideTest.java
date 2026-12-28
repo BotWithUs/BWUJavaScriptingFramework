@@ -7,6 +7,7 @@ import ch.qos.logback.core.read.ListAppender;
 import com.botwithus.bot.core.cache.CacheOpening;
 import com.botwithus.bot.core.cache.CacheSource;
 import com.botwithus.bot.core.cache.CacheSourceResolver;
+import com.botwithus.bot.core.cache.GameCacheCandidates;
 import com.botwithus.bot.core.cache.NXTCache;
 import com.botwithus.bot.core.gameval.HostGamevals;
 import org.junit.jupiter.api.AfterEach;
@@ -15,6 +16,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.slf4j.LoggerFactory;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.List;
@@ -88,6 +90,33 @@ class JBotApplicationCacheOverrideTest {
         assertTrue(mentions.getFirst().getFormattedMessage().contains(problem));
         assertEquals(List.of(), messages().stream().filter(message -> message.contains("NXTCache.dll")).toList(),
                 "the DLL is not the problem, and is not looked for");
+    }
+
+    /** The live cache beside it is never opened: opening one would look for the DLL and say so. */
+    @Test
+    void aBetaClientWithNoCache_isToldWhyOnceAndReadsNoNames() throws Exception {
+        System.clearProperty(CacheSourceResolver.PATH_PROPERTY);
+        Path live = Files.createDirectories(dir.resolve(GameCacheCandidates.DEFAULT_GAME_NAME));
+        Files.createFile(live.resolve("js5-2.jcache"));
+        Path launcher = Files.createDirectories(dir.resolve("launcher"));
+        Files.writeString(launcher.resolve(GameCacheCandidates.PREFERENCES_FILE), "cache_folder=" + dir);
+
+        NXTCache cache;
+        ClientProcess client = ClientProcess.startIn(launcher.resolve("BETA"));
+        try {
+            cache = JBotApplication.openNxtCacheOrNull(client.pid());
+            HostGamevals.openForHost(client.pid()).close();
+        } finally {
+            client.stop();
+        }
+
+        assertNull(cache);
+        List<String> shown = logs.list.stream().filter(event -> event.getLevel().isGreaterOrEqual(Level.INFO))
+                .map(ILoggingEvent::getFormattedMessage).toList();
+        assertEquals(2, shown.size(), shown::toString);
+        assertEquals(warnings(), shown.subList(0, 1));
+        assertTrue(shown.getFirst().contains("this is the beta client"), shown::toString);
+        assertTrue(shown.getLast().startsWith("gameval: reading no names; this is the beta client"), shown::toString);
     }
 
     @Test
