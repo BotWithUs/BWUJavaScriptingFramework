@@ -94,11 +94,12 @@ public final class CacheOpening {
     }
 
     /**
-     * What failed, then what caused that. An error that has a cause says nothing itself: its
-     * message is missing, or names only a class. A cause is given with its type, because its
-     * message can be missing, a bare file name, or as little as "Input length = 1".
+     * Why {@code NXTCache.dll} could not be loaded: what failed, then what caused that. An
+     * error that has a cause says nothing itself: its message is missing, or names only a class.
+     * A cause is given with its type, because its message can be missing, a bare file name, or
+     * as little as "Input length = 1".
      */
-    private static String reasonFor(LinkageError error) {
+    public static String reasonFor(LinkageError error) {
         Throwable failure = error.getCause() == null ? error : error.getCause();
         String reason = failure.getMessage() == null ? failure.toString() : failure.getMessage();
         for (Throwable cause = failure.getCause(); cause != null; cause = cause.getCause()) {

@@ -25,6 +25,8 @@ dependencies {
     testImplementation(libs.junit.jupiter)
     testRuntimeOnly(libs.junit.platform.launcher)
     testImplementation(project(":test-support"))
+    // Tests read what is logged; at runtime the host supplies the logging backend.
+    testImplementation(libs.logback.classic)
 }
 
 tasks.named<Test>("test") {

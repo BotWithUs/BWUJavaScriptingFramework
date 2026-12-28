@@ -1,6 +1,10 @@
 package com.botwithus.bot.skilling.atlas;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.Optional;
 
@@ -22,6 +26,8 @@ public final class AtlasPaths {
     /** Dev override system property: an absolute path to a {@code resolved.sqlite}. */
     public static final String OVERRIDE_PROPERTY = "botwithus.atlas";
 
+    private static final Logger log = LoggerFactory.getLogger(AtlasPaths.class);
+
     private AtlasPaths() {}
 
     /** Default native-cache location of the Atlas; existence is not checked. */
@@ -33,17 +39,29 @@ public final class AtlasPaths {
     /**
      * Locate the Atlas without opening it: the {@code -Dbotwithus.atlas} override
      * first (when it points at an existing file), then the native-cache entry.
-     * Empty when neither is present.
+     * Empty when neither is present. An override that names no file, or is not a
+     * valid path, is logged and passed over.
      */
     public static Optional<Path> locate() {
         String override = System.getProperty(OVERRIDE_PROPERTY);
         if (override != null && !override.isBlank()) {
-            Path p = Path.of(override);
-            if (Files.isRegularFile(p)) {
-                return Optional.of(p);
+            Optional<Path> named = existingFile(override);
+            if (named.isPresent()) {
+                return named;
             }
+            log.warn("-D{}={} is not a readable file; falling back to the native cache entry",
+                    OVERRIDE_PROPERTY, override);
         }
         Path cached = defaultPath();
         return Files.isRegularFile(cached) ? Optional.of(cached) : Optional.empty();
+    }
+
+    /** The file {@code override} names; empty when there is none, or when it is not a valid path. */
+    private static Optional<Path> existingFile(String override) {
+        try {
+            return Optional.of(Path.of(override)).filter(Files::isRegularFile);
+        } catch (InvalidPathException e) {
+            return Optional.empty();
+        }
     }
 }

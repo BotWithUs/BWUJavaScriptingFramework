@@ -1,5 +1,6 @@
 package com.botwithus.bot.core.gameval;
 
+import com.botwithus.bot.core.cache.CacheOpening;
 import com.botwithus.bot.core.cache.CacheSource;
 import com.botwithus.bot.core.cache.CacheSourceResolver;
 import com.botwithus.bot.core.cache.GamevalIndexVersion;
@@ -61,7 +62,8 @@ public final class NxtCacheGamevalSource implements GamevalCacheSource {
             return NXTCache.supportsGamevalBuild() ? null
                     : "this " + NativeCache.NXTCACHE_DLL_NAME + " predates nxt_build_gameval_db";
         } catch (LinkageError e) {
-            return NativeCache.NXTCACHE_DLL_NAME + " could not be loaded (" + e + ")";
+            return NativeCache.NXTCACHE_DLL_NAME + " could not be loaded ("
+                    + CacheOpening.reasonFor(e) + ")";
         }
     }
 

@@ -124,15 +124,9 @@ public final class WorldWalker implements AutoCloseable {
         // Append the scripter-editable global teleports (spell + lodestone) so
         // the planner considers them and the executor can fire them. Never fatal
         // to open — the artifact is fully usable without them.
-        loadTeleports(art, NativeCache.locateTeleportsDir());
-        MemorySegment poolSeg;
-        try {
-            poolSeg = createPool(art, contextPoolSize);
-        } catch (RuntimeException e) {
-            // Pool failed — close the artifact we just opened so we don't leak it.
-            invokeVoid(N.wwArtifactClose, art);
-            throw e;
-        }
+        MemorySegment poolSeg = PoolOpening.openPool(art, WorldWalker::loadTeleports,
+                opened -> createPool(opened, contextPoolSize),
+                opened -> invokeVoid(N.wwArtifactClose, opened));
         return new WorldWalker(art, poolSeg);
     }
 
