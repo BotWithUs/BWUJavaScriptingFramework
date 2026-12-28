@@ -10,6 +10,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 
@@ -104,6 +105,17 @@ class HostWithoutLibraryTest {
         assertTrue(unusable.contains(notALibrary.toRealPath().toString()), unusable);
     }
 
+    /** The file has no digest and is no library either; the refusal shows that the check comes first. */
+    @Test
+    void withStrictChecking_aDllWithNoDigestIsRefusedBeforeItIsLoaded() throws Exception {
+        Path notALibrary = Files.writeString(dir.resolve("text.dll"), "not a library");
+
+        List<String> log = runHost(notALibrary, "-Dbotwithus.native.verify=enforce");
+
+        String unusable = assertOneLine(log, UNUSABLE);
+        assertTrue(unusable.contains("no integrity digest"), unusable);
+    }
+
     private void assertTheDamageIsReported(List<String> log) {
         assertOneLine(log, "the game cache at " + cache + " has damaged files: js5-19.jcache is empty");
     }
@@ -115,16 +127,19 @@ class HostWithoutLibraryTest {
     }
 
     /** What the host logs; it must end normally. Its home folder is empty, so {@code dll} is the only one. */
-    private List<String> runHost(Path dll) throws IOException, InterruptedException {
+    private List<String> runHost(Path dll, String... options) throws IOException, InterruptedException {
         Path output = dir.resolve("host.log");
-        ProcessBuilder builder = new ProcessBuilder(
-                Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+        List<String> command = new ArrayList<>();
+        command.add(Path.of(System.getProperty("java.home"), "bin", "java").toString());
+        command.addAll(List.of(options));
+        command.addAll(List.of(
                 "--enable-native-access=ALL-UNNAMED",
                 "-Duser.home=" + Files.createDirectories(dir.resolve("home")),
                 "-Dnxtcache.dll=" + dll,
                 "-Dstdout.encoding=UTF-8",
                 "-cp", System.getProperty("java.class.path"),
-                HostWithoutLibrary.class.getName(), Long.toString(client.pid()));
+                HostWithoutLibrary.class.getName(), Long.toString(client.pid())));
+        ProcessBuilder builder = new ProcessBuilder(command);
         builder.environment().remove("BOTWITHUS_GAMEVAL");
         Process host = builder.redirectErrorStream(true).redirectOutput(output.toFile()).start();
         boolean isDone = host.waitFor(TIMEOUT_SECONDS, TimeUnit.SECONDS);

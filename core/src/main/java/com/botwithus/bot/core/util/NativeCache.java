@@ -118,9 +118,9 @@ public final class NativeCache {
     public static Optional<Path> locateWorldWalkerDll() {
         String override = System.getProperty("worldwalker.dll");
         if (override != null && !override.isBlank()) {
-            Path overridePath = Path.of(override);
-            if (Files.isRegularFile(overridePath)) {
-                return Optional.of(overridePath);
+            Optional<Path> named = existingFile(override);
+            if (named.isPresent()) {
+                return named;
             }
         }
         Path cached = new NativeCache().resolve(WORLDWALKER_DLL_NAME);
@@ -137,9 +137,9 @@ public final class NativeCache {
     public static Optional<Path> locateWorldWalkerArtifact() {
         String override = System.getProperty("worldwalker.artifact");
         if (override != null && !override.isBlank()) {
-            Path overridePath = Path.of(override);
-            if (Files.isRegularFile(overridePath)) {
-                return Optional.of(overridePath);
+            Optional<Path> named = existingFile(override);
+            if (named.isPresent()) {
+                return named;
             }
         }
         Path cached = new NativeCache().resolve(WORLDWALKER_ARTIFACT_NAME);
@@ -173,8 +173,13 @@ public final class NativeCache {
 
     /** The file {@code override} names; empty when there is none, or when it is not a valid path. */
     private static Optional<Path> existingFile(String override) {
+        return validPath(override).filter(Files::isRegularFile);
+    }
+
+    /** {@code override} as a path; empty when it is not a valid one. */
+    private static Optional<Path> validPath(String override) {
         try {
-            return Optional.of(Path.of(override)).filter(Files::isRegularFile);
+            return Optional.of(Path.of(override));
         } catch (InvalidPathException e) {
             return Optional.empty();
         }
@@ -191,9 +196,9 @@ public final class NativeCache {
     public static Path locateTeleportsDir() {
         String override = System.getProperty("worldwalker.teleports");
         if (override != null && !override.isBlank()) {
-            Path overridePath = Path.of(override);
-            if (Files.isDirectory(overridePath)) {
-                return overridePath;
+            Optional<Path> named = validPath(override).filter(Files::isDirectory);
+            if (named.isPresent()) {
+                return named.get();
             }
         }
         return new NativeCache().cacheDir();

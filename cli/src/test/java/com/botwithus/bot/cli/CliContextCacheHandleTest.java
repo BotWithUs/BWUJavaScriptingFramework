@@ -39,6 +39,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
 import java.util.function.LongFunction;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -68,6 +69,8 @@ class CliContextCacheHandleTest {
     private static final int BETA_ID = 1516;
     private static final int SHIPPED_ID = 1514;
     private static final int LOOKUPS = 5;
+    private static final long RELEASE_TIMEOUT_SECONDS = 60;
+    private static final long POLL_MILLIS = 50;
 
     @TempDir
     Path tempDir;
@@ -333,21 +336,42 @@ class CliContextCacheHandleTest {
         Files.createFile(cache.resolve("js5-2.jcache"));
         Path launcher = Files.createDirectories(tempDir.resolve("launcher"));
         Files.writeString(launcher.resolve(GameCacheCandidates.PREFERENCES_FILE), "cache_folder=" + tempDir);
-        Process client = startClientIn(launcher);
+        Path shell = Path.of(System.getenv("SystemRoot"), "System32", "cmd.exe");
+        Path executable = Files.copy(shell, launcher.resolve(shell.getFileName()));
+        Process client = startClient(executable);
         try {
             connect(client.pid());
         } finally {
             client.destroyForcibly().waitFor();
         }
+        deleteOnceReleased(executable);
         return cache;
     }
 
-    /** A process whose executable is in {@code directory}; it waits on its input, so it cannot outlive this JVM. */
-    private static Process startClientIn(Path directory) throws IOException {
-        Path shell = Path.of(System.getenv("SystemRoot"), "System32", "cmd.exe");
-        Path executable = Files.copy(shell, directory.resolve(shell.getFileName()));
+    /** It waits on its input, so it cannot outlive this JVM. */
+    private static Process startClient(Path executable) throws IOException {
         return new ProcessBuilder(executable.toString()).redirectErrorStream(true)
                 .redirectOutput(ProcessBuilder.Redirect.DISCARD).start();
+    }
+
+    /** Windows can keep a program's file in use just after it ends, which would fail the folder's clean-up. */
+    private static void deleteOnceReleased(Path executable) throws IOException, InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(RELEASE_TIMEOUT_SECONDS);
+        while (!isDeleted(executable, deadline)) {
+            Thread.sleep(POLL_MILLIS);
+        }
+    }
+
+    private static boolean isDeleted(Path executable, long deadline) throws IOException {
+        try {
+            Files.deleteIfExists(executable);
+            return true;
+        } catch (IOException e) {
+            if (System.nanoTime() > deadline) {
+                throw e;
+            }
+            return false;
+        }
     }
 
     private Path clientReads(long pid, String directoryName) {
