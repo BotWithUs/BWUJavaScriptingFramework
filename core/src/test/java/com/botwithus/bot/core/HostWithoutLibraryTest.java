@@ -100,7 +100,8 @@ class HostWithoutLibraryTest {
         assertOneLine(log, "gameval: reading the shipped index; NXTCache.dll could not be loaded (");
         assertTheDamageIsReported(log);
         String unusable = assertOneLine(log, UNUSABLE);
-        assertTrue(unusable.contains(notALibrary.toString()), unusable);
+        // The real path is logged; a temporary folder can be named by its short Windows form.
+        assertTrue(unusable.contains(notALibrary.toRealPath().toString()), unusable);
     }
 
     private void assertTheDamageIsReported(List<String> log) {
