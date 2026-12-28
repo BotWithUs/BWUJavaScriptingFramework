@@ -112,6 +112,7 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
     private volatile ScriptUiLifecycle uiLifecycle = ScriptUiLifecycle.NONE;
     /** The plugin-UI run id of the current or last run; its release names this run only. */
     private volatile long uiRunId;
+    private volatile Runnable voiceOpener;
     private volatile Runnable watchdogArmer;
     private volatile RunnerListener runnerListener = RunnerListener.NONE;
     private volatile Supplier<RunLogging> runLogging = RunLogging::fileLess;
@@ -193,6 +194,15 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
      */
     public void setVoiceReleaser(Runnable voiceReleaser) {
         this.voiceReleaser = voiceReleaser;
+    }
+
+    /**
+     * Installs the hook that opens this script's voice input again at the start of each
+     * run, on the script thread before {@code onStart}: the runner is reused across
+     * restarts and the hook above closes it. Null in test seams.
+     */
+    public void setVoiceOpener(Runnable voiceOpener) {
+        this.voiceOpener = voiceOpener;
     }
 
     /**
@@ -734,6 +744,7 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
         long uiRun = lifecycle.runIds().getAsLong();
         this.uiRunId = uiRun;
         release(() -> lifecycle.opened().accept(name, uiRun), "Plugin UI open", name);
+        release(this.voiceOpener, "Voice open", name);
         MDC.put("script.name", name);
         if (connectionName != null) {
             MDC.put("connection.name", connectionName);

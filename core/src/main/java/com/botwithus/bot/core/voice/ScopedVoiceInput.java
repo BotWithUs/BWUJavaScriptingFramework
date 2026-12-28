@@ -24,8 +24,14 @@ import java.util.function.Consumer;
  * host's voice input only when {@link VoiceConsent} says the script is allowed. With no
  * decision, the session waits silently while the user is asked; an Allow starts the latest
  * session the script still holds open, and a Deny or a dismissal leaves it silent. A
- * dismissal, or a host that cannot ask, refuses the script for this run only: this object
- * lives for one run.</p>
+ * dismissal, or a host that cannot ask, refuses the script for this run only.</p>
+ *
+ * <p><b>Runs.</b> A script started again without a reload keeps this object, so
+ * {@link #openForRun} begins each run afresh: only a stored decision carries over, and an
+ * Allow the store could not save does not. An answer to a question of an earlier run changes
+ * nothing. Calls are not told apart by run, though: a thread an earlier run left behind can
+ * listen again once the script has been restarted, under the new run's consent, and what it
+ * opened is closed with that run.</p>
  *
  * <p><b>Scope.</b> Without this a stopped script's callback would keep firing on every
  * phrase heard, and could keep acting on the game after Stop, which is the same leak
@@ -45,20 +51,31 @@ public final class ScopedVoiceInput implements ScriptVoice {
     private final ScriptIdentity script;
     private final VoiceConsent consent;
     private final AtomicReference<Tracked> latest = new AtomicReference<>();
-    private final Consumer<ConsentAnswer> waiter = this::onAnswer;
     private final AtomicBoolean hasLoggedRefusal = new AtomicBoolean();
     private final Object lock = new Object();
     /** Guarded by {@link #lock}: the question this run is waiting on, if any. */
-    private ConsentRequest asking;
+    private Question asking;
     /** Guarded by {@link #lock}: allowed in this run, which holds even if the store could not save it. */
     private boolean isAllowedThisRun;
     /** Guarded by {@link #lock}: refused in this run by a Deny, a dismissal, or no way to ask. */
     private boolean isRefusedThisRun;
     /**
      * Guarded by {@link #lock}: {@link #closeAll} ran, so the script has stopped. A thread of
-     * it that ignored the stop gets dead sessions from here on and raises no question.
+     * it that ignored the stop gets dead sessions until the next run and raises no question.
      */
     private boolean isClosed;
+
+    /** One question of one run, so that a late answer is not taken for one to a later run's. */
+    private final class Question implements Consumer<ConsentAnswer> {
+
+        /** Guarded by {@link #lock}; null when the host could not ask. */
+        private ConsentRequest request;
+
+        @Override
+        public void accept(ConsentAnswer answer) {
+            onAnswer(this, answer);
+        }
+    }
 
     ScopedVoiceInput(VoiceInput delegate, ScriptIdentity script, VoiceConsent consent) {
         this.delegate = Objects.requireNonNull(delegate, "delegate");
@@ -94,13 +111,25 @@ public final class ScopedVoiceInput implements ScriptVoice {
         return session;
     }
 
+    /** Begins a run with nothing left of an earlier one; see the class comment. */
+    @Override
+    public void openForRun() {
+        closeAll();
+        synchronized (lock) {
+            isClosed = false;
+            isAllowedThisRun = false;
+            isRefusedThisRun = false;
+        }
+        hasLoggedRefusal.set(false);
+    }
+
     /**
      * Closes the session this script left open, if any, and withdraws its question.
      * Called from the runner's cleanup; repeatable.
      */
     @Override
     public void closeAll() {
-        ConsentRequest pending;
+        Question pending;
         synchronized (lock) {
             isClosed = true;
             pending = asking;
@@ -111,7 +140,7 @@ public final class ScopedVoiceInput implements ScriptVoice {
             open.close();
         }
         if (pending != null) {
-            consent.withdraw(pending, waiter);
+            consent.withdraw(pending.request, pending);
         }
         consent.untrack(this);
     }
@@ -172,21 +201,30 @@ public final class ScopedVoiceInput implements ScriptVoice {
             return Admission.REFUSED_THIS_RUN;
         }
         if (asking != null) {
-            asking.setPhrases(phrases);
+            asking.request.setPhrases(phrases);
             return Admission.ASKING;
         }
-        asking = consent.ask(script, phrases, waiter).orElse(null);
-        if (asking == null) {
+        Question question = new Question();
+        question.request = consent.ask(script, phrases, question).orElse(null);
+        if (question.request == null) {
             isRefusedThisRun = true;
             return Admission.NO_PROMPT;
         }
+        asking = question;
         return Admission.ASKING;
     }
 
     /** The user answered this script's question. Runs on the answering thread; returns promptly. */
-    private void onAnswer(ConsentAnswer answer) {
+    private void onAnswer(Question question, ConsentAnswer answer) {
+        Tracked open;
         synchronized (lock) {
+            if (asking != question) {
+                return;
+            }
             asking = null;
+            // Read here, while this run is surely still the one that asked. It is closed when
+            // the run ends, and a closed session does not start.
+            open = latest.get();
             if (answer == ConsentAnswer.ALLOW) {
                 isAllowedThisRun = true;
             } else {
@@ -195,8 +233,7 @@ public final class ScopedVoiceInput implements ScriptVoice {
         }
         switch (answer) {
             case ALLOW -> {
-                Tracked open = latest.get();
-                if (open != null && !isClosed()) {
+                if (open != null) {
                     open.start(delegate);
                 }
             }

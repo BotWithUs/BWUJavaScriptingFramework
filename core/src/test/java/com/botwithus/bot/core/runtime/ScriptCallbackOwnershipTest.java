@@ -139,6 +139,8 @@ class ScriptCallbackOwnershipTest {
             return shared.listen(phrases, onHeard);
         }
 
+        @Override public void openForRun() {}
+
         @Override public void closeAll() {}
     }
 
