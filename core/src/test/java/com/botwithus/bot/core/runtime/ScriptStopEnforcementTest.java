@@ -5,6 +5,7 @@ import com.botwithus.bot.api.GameAPI;
 import com.botwithus.bot.api.Navigation;
 import com.botwithus.bot.api.ScriptContext;
 import com.botwithus.bot.api.ScriptManifest;
+import com.botwithus.bot.api.domain.KeyboardAPI;
 import com.botwithus.bot.api.runtime.Liveness;
 import com.botwithus.bot.api.voice.Heard;
 import com.botwithus.bot.api.voice.VoiceInput;
@@ -207,6 +208,53 @@ class ScriptStopEnforcementTest {
         runtime.sweep(stopped + justPast(LivenessWatchdog.ABANDON_GRACE_MS));
         assertEquals(Liveness.ABANDONED, runner.liveness(),
                 "past the abandon grace the runner should be written off");
+    }
+
+    @Test
+    @DisplayName("a script still inside a full-length sendKey when it ends is not revoked, and can start again")
+    void stopDuringAFullLengthHold_isNotRevoked() throws Exception {
+        ScriptGate gate = new ScriptGate();
+        ScriptRuntime runtime = new ScriptRuntime(mockContext());
+        runtime.setScriptGate(gate);
+        ScriptRunner runner = startSpinner(runtime);
+        runner.stop();
+
+        sweepAfterStop(runtime, runner, KeyboardAPI.MAX_HOLD_MS);
+        assertEquals(Liveness.STALLED, runner.liveness(), "as the key goes up");
+        sweepAfterStop(runtime, runner, LivenessWatchdog.REVOKE_GRACE_MS - 1);
+        assertEquals(Liveness.STALLED, runner.liveness(), "until the margin is over");
+        assertFalse(gate.isRevoked("Spinner"));
+
+        releaseSpinners();
+        assertTrue(runner.awaitStop(SCRIPT_WAIT_MS));
+        assertTrue(runner.tryStart(), "a script that stopped as asked can start again");
+        runner.stop();
+    }
+
+    @Test
+    @DisplayName("a script that ignores the stop is revoked as the grace ends, and later abandoned")
+    void ignoredStop_isRevokedAtTheGraceAndAbandonedLater() throws Exception {
+        ScriptGate gate = new ScriptGate();
+        ScriptRuntime runtime = new ScriptRuntime(mockContext());
+        runtime.setScriptGate(gate);
+        ScriptRunner runner = startSpinner(runtime);
+        runner.stop();
+
+        sweepAfterStop(runtime, runner, LivenessWatchdog.REVOKE_GRACE_MS);
+        assertEquals(Liveness.REVOKED, runner.liveness());
+        assertTrue(gate.isRevoked("Spinner"), "it can make no further call");
+
+        sweepAfterStop(runtime, runner, LivenessWatchdog.ABANDON_GRACE_MS - 1);
+        assertEquals(Liveness.REVOKED, runner.liveness());
+        sweepAfterStop(runtime, runner, LivenessWatchdog.ABANDON_GRACE_MS);
+        assertEquals(Liveness.ABANDONED, runner.liveness());
+    }
+
+    /** One sweep at which exactly {@code sinceStopMs} have passed since the stop, however busy the PC is. */
+    private static void sweepAfterStop(ScriptRuntime runtime, ScriptRunner runner, long sinceStopMs) {
+        long now = System.nanoTime();
+        long passedMs = runner.livenessState().millisSinceStopRequested(now);
+        runtime.sweep(now + TimeUnit.MILLISECONDS.toNanos(sinceStopMs - passedMs));
     }
 
     /** A threshold far below the default, so a sweep past it proves the setting was used. */

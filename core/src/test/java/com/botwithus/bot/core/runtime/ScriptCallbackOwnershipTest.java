@@ -63,6 +63,7 @@ class ScriptCallbackOwnershipTest {
     private static final String CHANNEL = "keys";
     private static final int VK_1 = 0x31;
     private static final int CAP_MS = 120_000;
+    private static final long MARGIN_MS = 1_000;
     private static final int LOOP_DELAY_MS = 10;
     private static final int IFACE = 1477;
     private static final int COMP = 61;
@@ -375,8 +376,8 @@ class ScriptCallbackOwnershipTest {
     }
 
     @Test
-    @DisplayName("the sendKey cap is not above the time a stopped script has before it is revoked")
-    void sendKeyCap_isNotAboveTheStopGrace() {
-        assertTrue(KeyboardAPI.MAX_HOLD_MS <= LivenessWatchdog.REVOKE_GRACE_MS);
+    @DisplayName("a stopped script has a second more than the longest sendKey before it is revoked")
+    void stopGrace_isTheSendKeyCapAndAMargin() {
+        assertEquals(KeyboardAPI.MAX_HOLD_MS + MARGIN_MS, LivenessWatchdog.REVOKE_GRACE_MS);
     }
 }
