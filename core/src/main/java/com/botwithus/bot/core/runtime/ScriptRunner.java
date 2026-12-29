@@ -781,8 +781,9 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
     /** Opens this run's log on the script thread, so hashing the script jar costs no caller. */
     private ScriptRun openRun(RunLogging logging) {
         Class<?> scriptClass = script.getClass();
-        ScriptRun run = logging.logs().open(new RunLogs.RunRequest(ScriptIdentity.of(scriptClass),
-                connectionName, logging.slot(), logging.agent().get(), logging.names(),
+        ScriptIdentity identity = ScriptIdentity.of(scriptClass).withBuild(logging.builds().apply(scriptClass));
+        ScriptRun run = logging.logs().open(new RunLogs.RunRequest(identity, connectionName,
+                logging.slot(), logging.agent().get(), logging.names(),
                 ScriptFrames.of(scriptClass)));
         lastTile = null;
         lastState = STATE_NEW;

@@ -26,6 +26,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Set;
@@ -183,6 +184,35 @@ class SdnInstallerPipeTest {
                 () -> assertInstanceOf(OtherScript.class, installed.scriptsFor(OTHER_ID).getFirst()));
     }
 
+    /**
+     * The build is the one the launcher says it served, not the catalogue's (1 for both
+     * entries here), and a script the launcher named no build for has none.
+     */
+    @Test
+    void aDeliveredScriptsBuild_isTheOneItWasServedAs_neverTheCatalogues() {
+        ServingChannel channel = new ServingChannel(bundle, true);
+        channel.delivered = Optional.of(List.of(OTHER_ID, ENTRY_ID));
+        channel.builds = Map.of(ENTRY_ID, 38L);
+        definedAs = () -> new SdnDelivery(2, List.of(new SdnDelivery.Jar(0, List.of(new OtherScript())),
+                new SdnDelivery.Jar(1, List.of(new PipeScript()))));
+        SdnInstaller installer = installer(Optional.of(channel));
+
+        assertInstanceOf(SdnInstallResult.Installed.class, installer.install(List.of(entry(), other())));
+
+        assertAll(() -> assertEquals(OptionalLong.of(38), installer.shelf().buildOf(PipeScript.class)),
+                () -> assertEquals(OptionalLong.empty(), installer.shelf().buildOf(OtherScript.class)));
+    }
+
+    /** The file route says nothing of builds, so none is recorded. */
+    @Test
+    void aFileDelivery_hasNoKnownBuild() {
+        SdnInstaller installer = installer(Optional.empty());
+
+        assertInstanceOf(SdnInstallResult.Installed.class, installer.install(List.of(entry())));
+
+        assertEquals(OptionalLong.empty(), installer.shelf().buildOf(PipeScript.class));
+    }
+
     /** A bundle that holds a different number of jars than were listed is refused before anything is made. */
     @Test
     void aBundleWhoseJarCountDisagreesWithTheList_isRefusedBeforeDefining() {
@@ -314,6 +344,7 @@ class SdnInstallerPipeTest {
         boolean isTimedOut;
         Optional<List<String>> delivered = Optional.empty();
         List<SdnScriptFailure> failed = List.of();
+        Map<String, Long> builds = Map.of();
         private final byte[] bundle;
         private final boolean isOffered;
 
@@ -347,7 +378,7 @@ class SdnInstallerPipeTest {
             }
             try {
                 return new SdnCall.Answered<>(new SdnBundleOffer(1, bundle.length,
-                        MessageDigest.getInstance("SHA-256").digest(bundle), CHUNK, delivered, failed));
+                        MessageDigest.getInstance("SHA-256").digest(bundle), CHUNK, delivered, failed, builds));
             } catch (Exception e) {
                 throw new IllegalStateException(e);
             }

@@ -63,8 +63,9 @@ class LauncherReportChannelTest {
     }
 
     private static ReportRequest request() {
-        return new ReportRequest("Agility", "agility", OptionalLong.of(123), Optional.of("1.4.2"), "2.0",
-                Optional.of("3f9c1a2be0d84c1e9a7f5d2b6c0e4a11"), Optional.empty(), OptionalLong.of(9001),
+        return new ReportRequest("Agility", "agility", OptionalLong.of(123), Optional.of("1.4.2"),
+                OptionalLong.empty(), "2.0", Optional.of("3f9c1a2be0d84c1e9a7f5d2b6c0e4a11"), Optional.empty(),
+                OptionalLong.of(9001),
                 new KnownNames(List.of("Main Acc"), List.of("Zezima")), Optional.empty(), ProblemKind.STUCK,
                 "it stopped at the bank chest");
     }
@@ -255,8 +256,9 @@ class LauncherReportChannelTest {
         });
         threads.add(watcher);
         String bigNote = "x".repeat(ReportRequest.MAX_NOTE_CHARS);
-        ReportRequest big = new ReportRequest("Agility", "agility", OptionalLong.empty(), Optional.empty(), "2.0",
-                Optional.empty(), Optional.empty(), OptionalLong.empty(), KnownNames.NONE,
+        ReportRequest big = new ReportRequest("Agility", "agility", OptionalLong.empty(), Optional.empty(),
+                OptionalLong.empty(), "2.0", Optional.empty(), Optional.empty(),
+                OptionalLong.empty(), KnownNames.NONE,
                 Optional.of(new CrashPayload("on_loop", "E", "f", "s".repeat(CrashPayload.MAX_STACK_BYTES),
                         List.of())), ProblemKind.OTHER, bigNote);
 

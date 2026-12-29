@@ -8,6 +8,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.OptionalLong;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
@@ -109,7 +110,7 @@ class AgentInfoProbeTest {
     void theHeader_keepsTheSentinel_throughRedaction() {
         AgentIdentity id = AgentInfoProbe.fetch(AgentInfoProbeTest::fullReply, DEADLINE);
         RunLogHeader header = new RunLogHeader("3f9c1a2be0d84c1e9a7f5d2b6c0e4a11", "v", 22,
-                id.agentBuild(), id.gameRevision(), "S", "1", "a", "local", null, "os", "rt",
+                id.agentBuild(), id.gameRevision(), "S", "1", "a", "local", null, OptionalLong.empty(), "os", "rt",
                 Instant.parse("2026-10-06T00:00:00Z"), 1);
         List<String> lines = header.render(Redactor.withNames(KnownNames.NONE));
         assertAll(

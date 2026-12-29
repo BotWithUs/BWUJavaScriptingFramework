@@ -219,8 +219,8 @@ public final class RunLogs {
         AgentIdentity agent = request.agent();
         return new RunLogHeader(runId, host.hostVersion(), host.protocolVersion(),
                 agent.agentBuild(), agent.gameRevision(), script.name(), script.version(),
-                script.author(), script.source(), script.sha256(), host.os(), host.runtime(),
-                startedAt, request.slot());
+                script.author(), script.source(), script.sha256(), script.build(), host.os(),
+                host.runtime(), startedAt, request.slot());
     }
 
     /** A crash of the same run stays: that one was the script's own. */

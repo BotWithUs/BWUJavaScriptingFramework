@@ -16,7 +16,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.Set;
+import java.util.WeakHashMap;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
@@ -51,6 +53,13 @@ public final class StoreShelf {
     private final Object lock = new Object();
     /** Keyed by script class, in delivery order. Guarded by {@link #lock}. */
     private final Map<String, Copy> byClass = new LinkedHashMap<>();
+    /**
+     * The build each delivered class was served as, where the launcher named one. Keyed
+     * by the class itself, not its name: an update defines a new class of the same name,
+     * while a script still running the earlier one keeps that one's build. Weak, so an
+     * outdated delivery is not kept loaded by its entry here. Guarded by {@link #lock}.
+     */
+    private final Map<Class<?>, Long> buildByClass = new WeakHashMap<>();
     /** Classes a copy of which overran its budget this run. Guarded by {@link #lock}. */
     private final Set<String> stalledCopies = new HashSet<>();
     /** Which of {@link #stalledCopies} have been warned about. Guarded by {@link #lock}. */
@@ -69,17 +78,27 @@ public final class StoreShelf {
         this.budget = budget;
     }
 
+    /** As {@link #stock(Optional, SdnDelivery.Jar, OptionalLong)}, for a jar whose build is not known. */
+    public List<String> stock(Optional<String> catalogueId, SdnDelivery.Jar jar) {
+        return stock(catalogueId, jar, OptionalLong.empty());
+    }
+
     /**
      * Shelves the scripts in {@code jar}, delivered for {@code catalogueId},
      * replacing any earlier delivery of the same class.
      *
+     * @param build the build number the jar was served as; empty when the launcher did
+     *              not name it. Never the catalogue's current build, which is only what
+     *              a download would serve now.
      * @return the class names shelved
      */
-    public List<String> stock(Optional<String> catalogueId, SdnDelivery.Jar jar) {
+    public List<String> stock(Optional<String> catalogueId, SdnDelivery.Jar jar, OptionalLong build) {
         List<String> classes = new ArrayList<>();
         synchronized (lock) {
             for (int i = 0; i < jar.scripts().size(); i++) {
-                String cls = jar.scripts().get(i).getClass().getName();
+                Class<?> type = jar.scripts().get(i).getClass();
+                String cls = type.getName();
+                build.ifPresentOrElse(b -> buildByClass.put(type, b), () -> buildByClass.remove(type));
                 byClass.put(cls, new Copy(catalogueId, jar.copies().get(i)));
                 // A new delivery is a new loader: its instances get a fresh chance.
                 stalledCopies.remove(cls);
@@ -88,6 +107,17 @@ public final class StoreShelf {
             }
         }
         return classes;
+    }
+
+    /**
+     * The build number {@code scriptClass} was delivered as. Empty for a script the Store
+     * did not deliver in this run of the host, and when the launcher did not name the build.
+     */
+    public OptionalLong buildOf(Class<?> scriptClass) {
+        synchronized (lock) {
+            Long build = buildByClass.get(scriptClass);
+            return build == null ? OptionalLong.empty() : OptionalLong.of(build);
+        }
     }
 
     /** A new instance of every shelved script, in delivery order. */

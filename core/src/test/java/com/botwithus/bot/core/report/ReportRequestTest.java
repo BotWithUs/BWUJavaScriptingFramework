@@ -21,8 +21,9 @@ class ReportRequestTest {
     private static final String EMOJI = "😀";
 
     private static ReportRequest withNote(String note) {
-        return new ReportRequest("Agility", "agility", OptionalLong.empty(), Optional.empty(), "2.0",
-                Optional.empty(), Optional.empty(), OptionalLong.empty(), KnownNames.NONE, Optional.empty(),
+        return new ReportRequest("Agility", "agility", OptionalLong.empty(), Optional.empty(),
+                OptionalLong.empty(), "2.0", Optional.empty(), Optional.empty(),
+                OptionalLong.empty(), KnownNames.NONE, Optional.empty(),
                 ProblemKind.OTHER, note);
     }
 
@@ -39,12 +40,23 @@ class ReportRequestTest {
     }
 
     @Test
+    void toJson_carriesTheRunningBuild_andLeavesAnUnknownOneOut() {
+        ReportRequest known = new ReportRequest("Agility", "agility", OptionalLong.of(7), Optional.empty(),
+                OptionalLong.of(38), "2.0", Optional.empty(), Optional.empty(), OptionalLong.empty(),
+                KnownNames.NONE, Optional.empty(), ProblemKind.OTHER, "long enough note here");
+        assertAll(
+                () -> assertTrue(known.toJson().contains("\"running_build\":38,"), known.toJson()),
+                () -> assertFalse(withNote("long enough note here").toJson().contains("running_build")));
+    }
+
+    @Test
     void constructor_refusesAShortNote_andANullProblem() {
         assertAll(
                 () -> assertThrows(IllegalArgumentException.class, () -> withNote("too short")),
                 () -> assertThrows(IllegalArgumentException.class, () -> withNote(null)),
                 () -> assertThrows(NullPointerException.class, () -> new ReportRequest("A", "a",
-                        OptionalLong.empty(), Optional.empty(), "2.0", Optional.empty(), Optional.empty(),
+                        OptionalLong.empty(), Optional.empty(), OptionalLong.empty(),
+                        "2.0", Optional.empty(), Optional.empty(),
                         OptionalLong.empty(), KnownNames.NONE, Optional.empty(), null, "long enough note here")));
     }
 

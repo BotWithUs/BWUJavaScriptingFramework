@@ -14,7 +14,9 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.ProtectionDomain;
 import java.util.HexFormat;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.OptionalLong;
 
 /**
  * The header values that describe the script: its manifest, where it came from
@@ -34,11 +36,26 @@ import java.util.Optional;
  * @param author  manifest author, or {@code unknown} when blank
  * @param source  {@code sdn}, {@code local} or {@code unknown}
  * @param sha256  lowercase hex SHA-256 of the script jar, or {@code unknown}
+ * @param build   the Store's number for the build that is loaded; empty unless it is known for certain
  */
 public record ScriptIdentity(String name, String version, String author, String source,
-                             String sha256) {
+                             String sha256, OptionalLong build) {
 
     private static final int HASH_BUFFER_BYTES = 64 * 1024;
+
+    public ScriptIdentity {
+        Objects.requireNonNull(build, "build");
+    }
+
+    /** The identity of a script whose Store build is not known, or that has none. */
+    public ScriptIdentity(String name, String version, String author, String source, String sha256) {
+        this(name, version, author, source, sha256, OptionalLong.empty());
+    }
+
+    /** This identity, loaded from Store build {@code storeBuild}. */
+    public ScriptIdentity withBuild(OptionalLong storeBuild) {
+        return new ScriptIdentity(name, version, author, source, sha256, storeBuild);
+    }
 
     /** Reads the identity of {@code scriptClass}. Hashes its jar, so call it off any UI thread. */
     public static ScriptIdentity of(Class<?> scriptClass) {

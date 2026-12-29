@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -140,6 +141,25 @@ class LauncherServiceSdnTest {
         assertAll(() -> assertEquals(Optional.of(List.of("7")), fetched.delivered()),
                 () -> assertEquals(List.of(new SdnScriptFailure("12", "not_entitled",
                         OptionalLong.of(HTTP_FORBIDDEN), Optional.empty())), fetched.failed()));
+    }
+
+    /** A build that is not a positive number, or names no script, is as good as absent, as an older launcher's is. */
+    @Test
+    void anOffersBuilds_areReadByScript_andUnusableOnesAreLeftOut() throws Exception {
+        byte[] bundle = SdnBundleDownloadTest.bytes(CHUNK);
+        MsgValue builds = MsgValue.of(List.of(
+                FakeLauncherService.body().put("scriptId", "7").put("build", 38).build(),
+                FakeLauncherService.body().put("scriptId", "12").put("build", 0).build(),
+                FakeLauncherService.body().put("scriptId", "13").put("build", "41").build(),
+                FakeLauncherService.body().put("build", 5).build()));
+        serve(bundle, offer -> offer.put("builds", builds));
+        start();
+        assertEquals(Map.of("7", 38L), assertInstanceOf(SdnBundleFetch.Fetched.class,
+                SdnBundleDownload.fetch(service, KEY, List.of("7"))).builds());
+
+        serve(bundle);
+        assertEquals(Map.of(), assertInstanceOf(SdnBundleFetch.Fetched.class,
+                SdnBundleDownload.fetch(service, KEY, List.of("7"))).builds());
     }
 
     /** A list naming a script that was not asked for is refused before any chunk is fetched. */

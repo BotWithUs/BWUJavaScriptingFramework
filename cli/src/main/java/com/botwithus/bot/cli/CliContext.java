@@ -991,6 +991,7 @@ public class CliContext {
         runtime.setRunLogs(logs);
         runtime.setSlot(nextSlot.incrementAndGet());
         runtime.setRunNames(conn::knownNames);
+        runtime.setStoreBuilds(storeShelf::buildOf);
         rpc.setCallObserver(logs::recordRpc);
         runtime.setAgentIdentity(AgentInfoProbe.start(
                 () -> rpc.callSync(AgentInfoProbe.METHOD, Map.of()), AgentInfoProbe.DEFAULT_DEADLINE)

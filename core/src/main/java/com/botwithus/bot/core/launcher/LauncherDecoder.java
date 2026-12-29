@@ -36,7 +36,8 @@ final class LauncherDecoder {
     static SdnBundleOffer sdnBundleOffer(MsgValue body) {
         return new SdnBundleOffer(WireValues.integer(body, "deliveryId", 0L), WireValues.integer(body, "size", 0L),
                 WireValues.binary(body, "sha256").orElseGet(() -> new byte[0]),
-                WireValues.integer(body, "chunkSize", 0L), SdnWire.delivered(body), SdnWire.failed(body));
+                WireValues.integer(body, "chunkSize", 0L), SdnWire.delivered(body), SdnWire.failed(body),
+                SdnWire.builds(body));
     }
 
     /** @return {@code sdn.bundle_chunk}'s bytes; empty when absent, which the download refuses */
