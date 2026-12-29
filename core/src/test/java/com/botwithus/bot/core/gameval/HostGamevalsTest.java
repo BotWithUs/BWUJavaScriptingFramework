@@ -2,6 +2,7 @@ package com.botwithus.bot.core.gameval;
 
 import com.botwithus.bot.api.gameval.GamevalIndex;
 import com.botwithus.bot.api.gameval.GamevalType;
+import com.botwithus.bot.core.cache.CacheSource;
 import com.botwithus.bot.core.cache.GamevalIndexVersion;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -83,6 +84,25 @@ class HostGamevalsTest {
 
     private void shipVersion(Optional<String> version) {
         GamevalFixtures.writeDb(shipped(), version, SHIPPED_MARKER);
+    }
+
+    @Test
+    void theBetaClientWithNoCache_readsNoNamesWhereAnotherClientReadsTheShippedDb() {
+        shipVersion(Optional.empty());
+
+        try (GamevalIndex beta = host(withoutCache(true)).open();
+             GamevalIndex other = host(withoutCache(false)).open()) {
+            assertAll(
+                    () -> assertFalse(beta.isAvailable()),
+                    () -> assertEquals(OptionalInt.empty(), marker(beta)),
+                    () -> assertEquals(OptionalInt.of(SHIPPED_MARKER), marker(other)));
+        }
+    }
+
+    /** The host's own opener, for a client with no cache; it needs no {@code NXTCache.dll} to say so. */
+    private static GamevalSourceOpener withoutCache(boolean isBetaClient) {
+        return NxtCacheGamevalSource.forResolver(
+                () -> new CacheSource.Unavailable("none in this test", false, isBetaClient));
     }
 
     @Test

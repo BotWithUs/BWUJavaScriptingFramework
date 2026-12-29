@@ -2,6 +2,8 @@ package com.botwithus.bot.core.cache;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -12,6 +14,7 @@ import java.util.Optional;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 
 /**
  * Pins how a running client's own {@code preferences.cfg} is turned into a cache
@@ -31,6 +34,8 @@ class RunningClientCacheTest {
 
     private static final String LAUNCHER = "launcher";
     private static final String CLIENT_EXE = "rs2client.exe";
+    private static final String BETA = "BETA";
+    private static final String BETA_CACHE = "RuneScape-BETA";
 
     /**
      * Writes a {@code preferences.cfg} into {@code directory} naming
@@ -132,17 +137,121 @@ class RunningClientCacheTest {
                         + "cache would return plausible wrong ids rather than stale ones");
     }
 
+    /** The live game is another content build, so its cache is no substitute for the beta client's own. */
+    @ParameterizedTest
+    @ValueSource(strings = {"BETA", "beta"})
+    void aBetaClientWithAnEmptyFolderOfItsOwnIsNotGivenTheLiveCache(String directory, @TempDir Path root)
+            throws IOException {
+        Path executable = clientBesideALiveCache(root, directory);
+        Files.createDirectories(root.resolve(BETA_CACHE));
+
+        assertEquals(Optional.empty(), RunningClientCache.forExecutable(executable));
+    }
+
     @Test
-    void theDefaultLeafIsTakenWhenTheVariantHoldsNoCache(@TempDir Path root) throws IOException {
-        Path install = root.resolve("Jagex");
+    void aBetaClientWithNoFolderOfItsOwnIsNotGivenTheLiveCache(@TempDir Path root) throws IOException {
+        Path executable = clientBesideALiveCache(root, BETA);
+
+        assertEquals(Optional.empty(), RunningClientCache.forExecutable(executable));
+    }
+
+    @Test
+    void aBetaClientIsNotGivenTheOnlyCacheThereIs(@TempDir Path root) throws IOException {
+        Path executable = clientExecutable(root.resolve(LAUNCHER).resolve(BETA));
+        writePreferences(root.resolve(LAUNCHER), root);
+        cacheDirectory(root.resolve("SomeFutureVariant"));
+
+        assertEquals(Optional.empty(), RunningClientCache.forExecutable(executable));
+    }
+
+    @Test
+    void aBetaClientWithPreferencesOfItsOwnReadsOnlyTheBetaCache(@TempDir Path root) throws IOException {
+        Path executable = clientBesideALiveCache(root, BETA);
+        writePreferences(executable.getParent(), root);
+
+        assertEquals(Optional.empty(), RunningClientCache.forExecutable(executable));
+
+        Path betaCache = cacheDirectory(root.resolve(BETA_CACHE));
+        assertEquals(Optional.of(betaCache), RunningClientCache.forExecutable(executable));
+    }
+
+    @Test
+    void aBetaClientWithNoCacheIsToldWhereItWasLookedForAndWhatToDo(@TempDir Path root) throws IOException {
+        CacheSource.Unavailable refused = refusal(clientBesideALiveCache(root, BETA));
+
+        assertTrue(refused.isBetaClient());
+        assertFalse(refused.isExplicit(), "no setting caused this");
+        for (String part : List.of("beta client", root.resolve(BETA_CACHE).toString(),
+                "The live game's cache is not used", "connect again, or restart the host",
+                "-D" + CacheSourceResolver.PATH_PROPERTY + "=")) {
+            assertTrue(refused.reason().contains(part), refused::reason);
+        }
+    }
+
+    @Test
+    void aBetaClientWhosePreferencesNameNoCacheFolderIsRefusedToo(@TempDir Path root) throws IOException {
+        Path executable = clientExecutable(root.resolve(LAUNCHER).resolve(BETA));
+        assertNoCacheFolderIsKnown(refusal(executable));
+
+        Files.write(root.resolve(LAUNCHER).resolve(GameCacheCandidates.PREFERENCES_FILE), List.of("Language=0"));
+        assertNoCacheFolderIsKnown(refusal(executable));
+    }
+
+    private static void assertNoCacheFolderIsKnown(CacheSource.Unavailable refused) {
+        assertTrue(refused.isBetaClient());
+        assertTrue(refused.reason().contains("no preferences.cfg names its cache folder"), refused::reason);
+    }
+
+    private static CacheSource.Unavailable refusal(Path executable) {
+        return switch (RunningClientCache.sourceFor(executable).orElseThrow()) {
+            case CacheSource.Unavailable unavailable -> unavailable;
+            case CacheSource.LocalDirectory local -> fail("resolved " + local);
+        };
+    }
+
+    /** The known locations are all the live game's. */
+    @Test
+    void theKnownLocationsAnswerForAnyClientButTheBetaClient(@TempDir Path root) throws IOException {
+        Path known = cacheDirectory(root.resolve("known"));
+        CacheSource live = new CacheSource.LocalDirectory(known, false);
+
+        assertEquals(live, resolve(known, clientExecutable(root.resolve("MyGames"))));
+        Path beta = clientExecutable(root.resolve(BETA));
+        assertEquals(refusal(beta), resolve(known, beta));
+    }
+
+    private static CacheSource resolve(Path known, Path executable) {
+        return new CacheSourceResolver(List.of(known), property -> null,
+                () -> RunningClientCache.sourceFor(executable)).resolve();
+    }
+
+    /** Only a folder named BETA is known to mean another game build. */
+    @ParameterizedTest
+    @ValueSource(strings = {"BETA2", "MyGames"})
+    void aClientInAnyOtherFolderStillReadsTheDefaultCache(String directory, @TempDir Path root)
+            throws IOException {
+        Path executable = clientBesideALiveCache(root, directory);
+
+        assertEquals(Optional.of(root.resolve(GameCacheCandidates.DEFAULT_GAME_NAME)),
+                RunningClientCache.forExecutable(executable));
+    }
+
+    /** A folder named BETA further up says nothing about the client itself. */
+    @Test
+    void aClientBelowAFolderNamedBetaStillReadsTheDefaultCache(@TempDir Path root) throws IOException {
+        Path executable = clientExecutable(root.resolve(BETA).resolve(LAUNCHER));
+        writePreferences(executable.getParent(), root);
+        Path liveCache = cacheDirectory(root.resolve(GameCacheCandidates.DEFAULT_GAME_NAME));
+
+        assertEquals(Optional.of(liveCache), RunningClientCache.forExecutable(executable));
+    }
+
+    /** An install whose client sits in {@code directory} under the launcher, with a live cache only. */
+    private static Path clientBesideALiveCache(Path install, String directory) throws IOException {
         Path launcher = install.resolve(LAUNCHER);
         writePreferences(launcher, install);
-        Path executable = clientExecutable(launcher.resolve("BETA"));
-        Files.createDirectories(install.resolve("RuneScape-BETA"));
-        Path liveCache = cacheDirectory(install.resolve(GameCacheCandidates.DEFAULT_GAME_NAME));
-
-        assertEquals(Optional.of(liveCache), RunningClientCache.forExecutable(executable),
-                "an empty variant directory must not win merely by existing");
+        cacheDirectory(install.resolve(GameCacheCandidates.DEFAULT_GAME_NAME));
+        return clientExecutable(launcher.resolve(directory));
     }
 
     @Test

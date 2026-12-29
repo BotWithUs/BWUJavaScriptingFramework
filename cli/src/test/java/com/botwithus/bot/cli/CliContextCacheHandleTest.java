@@ -300,12 +300,79 @@ class CliContextCacheHandleTest {
         connect(LIVE_PID);
 
         assertEquals(OptionalInt.of(LIVE_ID), idReadBy(LIVE_PID), "the names were read too");
-        List<String> warnings = logs.list.stream().filter(event -> event.getLevel() == Level.WARN)
-                .map(ILoggingEvent::getFormattedMessage)
-                .filter(message -> message.contains("damaged")).toList();
+        List<String> warnings = warnings().stream().filter(message -> message.contains("damaged")).toList();
         assertEquals(1, warnings.size(), warnings::toString);
         assertTrue(warnings.getFirst().contains(named + " has damaged files: js5-19.jcache is empty"),
                 warnings::toString);
+    }
+
+    /** Only the opens are stand-ins: a live client, then a beta client with no cache, then a live client. */
+    @Test
+    void aBetaClientWithNoCache_readsNothingOfTheLiveGameNextToIt() throws Throwable {
+        Path live = installedCache(GameCacheCandidates.DEFAULT_GAME_NAME);
+        names.put(live, namesWith(LIVE_ID));
+        ctx = contextFindingCaches();
+
+        long before = connectToAClientIn(launcher());
+        long beta = connectToAClientIn(betaDirectory());
+        long after = connectToAClientIn(launcher());
+
+        assertEquals(List.of(live, live), opened);
+        assertEquals(OptionalInt.empty(), idReadBy(beta));
+        assertEquals(OptionalInt.of(LIVE_ID), idReadBy(before));
+        assertEquals(OptionalInt.of(LIVE_ID), idReadBy(after));
+    }
+
+    @Test
+    void aBetaClientWithNoCache_isToldWhyOncePerConnection() throws Throwable {
+        installedCache(GameCacheCandidates.DEFAULT_GAME_NAME);
+        ctx = contextFindingCaches();
+
+        for (int connections = 1; connections <= 2; connections++) {
+            connectToAClientIn(betaDirectory());
+
+            List<String> reasons = logs.list.stream().map(ILoggingEvent::getFormattedMessage)
+                    .filter(message -> message.contains(CacheSourceResolver.PATH_PROPERTY)
+                            || message.contains("RuneScape-BETA"))
+                    .toList();
+            assertEquals(connections, reasons.size(), reasons::toString);
+            assertEquals(reasons, warnings());
+        }
+    }
+
+    @Test
+    void aBetaClientWhoseCacheIsFilledLater_readsItOnItsNextConnection() throws Throwable {
+        installedCache(GameCacheCandidates.DEFAULT_GAME_NAME);
+        ctx = contextFindingCaches();
+        connectToAClientIn(betaDirectory());
+        assertEquals(List.of(), opened);
+
+        Path beta = installedCache("RuneScape-BETA");
+        names.put(beta, namesWith(BETA_ID));
+        long again = connectToAClientIn(betaDirectory());
+
+        assertEquals(List.of(beta), opened);
+        assertEquals(OptionalInt.of(BETA_ID), idReadBy(again));
+    }
+
+    @Test
+    void aBetaClientWithAGoodPathOverride_readsTheNamedCacheAndItsNames() throws Throwable {
+        installedCache(GameCacheCandidates.DEFAULT_GAME_NAME);
+        Path named = installedCache("named");
+        names.put(named, namesWith(BETA_ID));
+        overridePath(named);
+        ctx = contextFindingCaches();
+
+        long beta = connectToAClientIn(betaDirectory());
+
+        assertEquals(List.of(named), opened);
+        assertEquals(OptionalInt.of(BETA_ID), idReadBy(beta));
+    }
+
+    /** Finds each client's cache and names from its pid, as the host does. */
+    private CliContext contextFindingCaches() {
+        return context(CliContext.cachePerClient(this::recordAndFail),
+                pid -> new CacheSourceResolver(pid).resolve());
     }
 
     /** One ERROR per connection says it all, and no line of any level says it again. */
@@ -321,6 +388,11 @@ class CliContextCacheHandleTest {
         assertEquals(errors, mentions);
     }
 
+    private List<String> warnings() {
+        return logs.list.stream().filter(event -> event.getLevel() == Level.WARN)
+                .map(ILoggingEvent::getFormattedMessage).toList();
+    }
+
     private List<String> errors() {
         return logs.list.stream().filter(event -> event.getLevel() == Level.ERROR)
                 .map(ILoggingEvent::getFormattedMessage).toList();
@@ -332,12 +404,32 @@ class CliContextCacheHandleTest {
 
     /** Connects to a real process running from a made-up install, and returns that install's cache. */
     private Path connectToAClientWithItsOwnCache() throws Throwable {
-        Path cache = Files.createDirectories(tempDir.resolve(GameCacheCandidates.DEFAULT_GAME_NAME));
+        Path cache = installedCache(GameCacheCandidates.DEFAULT_GAME_NAME);
+        connectToAClientIn(launcher());
+        return cache;
+    }
+
+    /** Puts a game cache in the made-up install. */
+    private Path installedCache(String name) throws IOException {
+        Path cache = Files.createDirectories(tempDir.resolve(name));
         Files.createFile(cache.resolve("js5-2.jcache"));
-        Path launcher = Files.createDirectories(tempDir.resolve("launcher"));
-        Files.writeString(launcher.resolve(GameCacheCandidates.PREFERENCES_FILE), "cache_folder=" + tempDir);
+        return cache;
+    }
+
+    private Path launcher() {
+        return tempDir.resolve("launcher");
+    }
+
+    private Path betaDirectory() {
+        return launcher().resolve("BETA");
+    }
+
+    /** Connects to a real process running from {@code directory} of the made-up install, and returns its pid. */
+    private long connectToAClientIn(Path directory) throws Throwable {
+        Files.createDirectories(directory);
+        Files.writeString(launcher().resolve(GameCacheCandidates.PREFERENCES_FILE), "cache_folder=" + tempDir);
         Path shell = Path.of(System.getenv("SystemRoot"), "System32", "cmd.exe");
-        Path executable = Files.copy(shell, launcher.resolve(shell.getFileName()));
+        Path executable = Files.copy(shell, directory.resolve(shell.getFileName()));
         Process client = startClient(executable);
         try {
             connect(client.pid());
@@ -345,7 +437,7 @@ class CliContextCacheHandleTest {
             client.destroyForcibly().waitFor();
         }
         deleteOnceReleased(executable);
-        return cache;
+        return client.pid();
     }
 
     /** It waits on its input, so it cannot outlive this JVM. */

@@ -33,7 +33,8 @@ import java.util.function.Supplier;
  *       background and swapped in when ready (see {@link SwappableGamevalIndex}).</li>
  * </ol>
  * <p>A cache with no index 67, an {@code NXTCache.dll} without the builder, or no
- * local cache at all reads the shipped DB, with one log line saying why. Where
+ * local cache at all reads the shipped DB, with one log line saying why. The beta
+ * client with no cache reads no names: the shipped DB is the live game's. Where
  * local builds live and how hosts sharing them stay out of each other's way is
  * {@link LocalGamevalStore}'s business.</p>
  *
@@ -149,7 +150,8 @@ public final class HostGamevals {
     /**
      * The index for this cache, whatever override is set, or empty (with the reason
      * logged) when the cache names no index version and only the shipped DB is left.
-     * In that case nothing is opened. Any build continues on {@code background}.
+     * In that case nothing is opened. Any build continues on {@code background}. The
+     * beta client with no cache gets an index with no names.
      */
     Optional<SwappableGamevalIndex> openOwn() {
         GamevalSourceOpener.Opening opening = opener.open();
@@ -157,7 +159,19 @@ public final class HostGamevals {
             case GamevalSourceOpener.Opening.Opened opened -> Optional.of(opened.source());
             case GamevalSourceOpener.Opening.Unavailable unavailable -> Optional.empty();
         };
+        if (isBetaClientWithNoCache(opening)) {
+            log.info("gameval: reading no names; this is the beta client, it has no game cache to read "
+                    + "them from, and the shipped index is the live game's");
+            return Optional.of(new SwappableGamevalIndex(GamevalIndex.empty()));
+        }
         return carryOut(GamevalPlan.decide(probe(opening), store::published, this::shippedVersion), source);
+    }
+
+    private static boolean isBetaClientWithNoCache(GamevalSourceOpener.Opening opening) {
+        return switch (opening) {
+            case GamevalSourceOpener.Opening.Unavailable unavailable -> unavailable.isBetaClient();
+            case GamevalSourceOpener.Opening.Opened opened -> false;
+        };
     }
 
     private GamevalIndex openShipped() {

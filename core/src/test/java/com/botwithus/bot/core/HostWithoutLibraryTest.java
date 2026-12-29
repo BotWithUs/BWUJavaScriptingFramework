@@ -23,8 +23,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * What the single-client entry point does with a good cache and no usable
- * {@code NXTCache.dll}, wired as it ships. The cache is that of a real process running
- * from a made-up install, so it is found only through the pid.
+ * {@code NXTCache.dll}, or for a beta client with no cache, wired as it ships. The client
+ * is a real process running from a made-up install, so its cache is found only through the pid.
  *
  * <p>Each case has a JVM of its own. {@code NXTCache} loads the DLL when its class is
  * initialised, which a JVM tries once, so a failure in the test JVM would break every
@@ -54,7 +54,11 @@ class HostWithoutLibraryTest {
         Files.createFile(cache.resolve("js5-19.jcache"));
         Path launcher = Files.createDirectories(dir.resolve("launcher"));
         Files.writeString(launcher.resolve(GameCacheCandidates.PREFERENCES_FILE), "cache_folder=" + dir);
-        executable = Files.copy(shell(), launcher.resolve(shell().getFileName()));
+        startClientIn(launcher);
+    }
+
+    private void startClientIn(Path directory) throws IOException {
+        executable = Files.copy(shell(), directory.resolve(shell().getFileName()));
         // It waits on its input, so it cannot outlive this JVM.
         client = new ProcessBuilder(executable.toString()).redirectErrorStream(true)
                 .redirectOutput(ProcessBuilder.Redirect.DISCARD).start();
@@ -144,6 +148,23 @@ class HostWithoutLibraryTest {
             assertEquals(2, lines.size(), () -> String.join("\n", log));
             assertTrue(lines.stream().allMatch(line -> line.contains(reason)), () -> String.join("\n", lines));
         }
+    }
+
+    /** The beta client's folder is beside a live cache, which would be reported as damaged if it were opened. */
+    @Test
+    void aBetaClientWithNoCache_isToldWhyOnceAndReadsNoNames() throws Exception {
+        stopTheClient();
+        startClientIn(Files.createDirectories(dir.resolve("launcher").resolve("BETA")));
+
+        List<String> log = runHost();
+
+        List<String> shown = log.stream().filter(line -> !line.contains(" DEBUG ")).toList();
+        assertEquals(2, shown.size(), () -> String.join("\n", log));
+        String names = assertOneLine(shown, "gameval: reading no names; this is the beta client");
+        assertTrue(names.contains(" INFO "), names);
+        String reason = assertOneLine(shown, "this is the beta client and it has no game cache of its own");
+        assertTrue(reason.contains(" WARN ") && reason.contains("-Dnxtcache.path="), reason);
+        assertTrue(reason.contains(dir.resolve("RuneScape-BETA").toString()), reason);
     }
 
     private void assertTheDamageIsReported(List<String> log) {

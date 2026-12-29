@@ -355,7 +355,10 @@ Three things to keep straight when extending it:
   and through the same `CacheHandles`: clients on one install share an index, clients
   on two installs each read their own names. A client whose cache cannot be found or
   opened, or has no index 67, reads the shipped index; all such clients share one, and
-  the result is not remembered, so the next connection looks again. The
+  the result is not remembered, so the next connection looks again. The beta client (its
+  executable sits directly in a `BETA` folder) reads only `RuneScape-BETA`: without a cache
+  there it gets no cache and `GamevalIndex.empty()`, never the live cache or the shipped
+  index, because the same id can mean something else in the beta game. The
   `-Dbotwithus.gameval` override is one index for every client.
   `JBotApplication` has one client and calls `HostGamevals.openForHost(pid)`.
 - **The host keeps the index current from the player's own cache**
@@ -368,7 +371,8 @@ Three things to keep straight when extending it:
   already built it; the shipped DB if its `meta.index_version` already matches;
   otherwise the shipped DB *now* while a background build runs, then a swap
   (`SwappableGamevalIndex`). NOT_FOUND, an `NXTCache.dll` without the builder,
-  or no local cache all read the shipped DB with one log line.
+  or no local cache all read the shipped DB with one log line (no names at all for the
+  beta client with no cache).
   - **The shipped `gameval.sqlite` is never written.** It is a launcher data.zip
     payload with a `.sha256` sidecar, and the next data.zip apply would undo a
     host write anyway.

@@ -48,7 +48,7 @@ public final class NxtCacheGamevalSource implements GamevalCacheSource {
         return switch (resolve.get()) {
             // The reason is left to whoever opens the client's cache handle, which reports it.
             case CacheSource.Unavailable unavailable -> new GamevalSourceOpener.Opening.Unavailable(
-                    "there is no local game cache to read names from");
+                    "there is no local game cache to read names from", unavailable.isBetaClient());
             case CacheSource.LocalDirectory local -> openLocal(local.directory());
         };
     }

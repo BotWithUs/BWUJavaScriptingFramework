@@ -1,5 +1,7 @@
 package com.botwithus.bot.core.gameval;
 
+import com.botwithus.bot.core.cache.CacheSource;
+
 import java.util.Objects;
 
 /**
@@ -24,10 +26,22 @@ public interface GamevalSourceOpener {
             }
         }
 
-        /** No source; {@code reason} is a sentence fit for the host log. */
-        record Unavailable(String reason) implements Opening {
+        /**
+         * No source.
+         *
+         * @param reason       a sentence fit for the host log
+         * @param isBetaClient {@code true} when the client is the beta client and has no
+         *                     cache, so the shipped index, the live game's, is no
+         *                     substitute; see {@link CacheSource.Unavailable#isBetaClient()}
+         */
+        record Unavailable(String reason, boolean isBetaClient) implements Opening {
             public Unavailable {
                 Objects.requireNonNull(reason, "reason");
+            }
+
+            /** No source, and the shipped index may be read instead. */
+            public Unavailable(String reason) {
+                this(reason, false);
             }
         }
     }

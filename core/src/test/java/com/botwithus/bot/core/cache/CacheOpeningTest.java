@@ -79,7 +79,8 @@ class CacheOpeningTest {
     private static CacheSource resolve(List<Path> candidates, Map<String, String> properties,
                                        Path fromClient) {
         return new CacheSourceResolver(candidates, properties::get,
-                () -> Optional.ofNullable(fromClient)).resolve();
+                () -> Optional.ofNullable(fromClient)
+                        .map(directory -> new CacheSource.LocalDirectory(directory, false))).resolve();
     }
 
     @Test

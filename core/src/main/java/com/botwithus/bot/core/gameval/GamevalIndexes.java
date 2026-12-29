@@ -23,7 +23,9 @@ import java.util.function.Supplier;
  *
  * <p>A client whose cache cannot be found or opened, or has no names in it, reads
  * the shipped index. All such clients share one, opened once, and nothing about
- * them is remembered: the next connection looks for its cache again.</p>
+ * them is remembered: the next connection looks for its cache again. The beta client
+ * with no cache is the exception: it reads no names, because the shipped index is the
+ * live game's and an id can mean something else in the beta game.</p>
  *
  * <p>When an override is configured it is the one index for every client, and no
  * client's cache is looked for.</p>
@@ -89,6 +91,12 @@ public final class GamevalIndexes implements AutoCloseable {
             return ownIndexes.forClient(clientPid);
         } catch (NoLocalCacheException e) {
             // The reason is left to whoever opens this client's cache handle, which reports it.
+            if (e.isBetaClient()) {
+                log.info("gameval: the client running as {} is the beta client and has no game cache to read "
+                        + "names from; it reads none until it connects again, because the shipped index is "
+                        + "the live game's", clientPid);
+                return GamevalIndex.empty();
+            }
             log.info("gameval: the client running as {} has no game cache to read names from; it reads the "
                     + "shipped index until it connects again", clientPid);
         } catch (IOException | RuntimeException e) {

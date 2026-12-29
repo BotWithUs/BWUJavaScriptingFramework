@@ -32,7 +32,10 @@ import java.util.function.UnaryOperator;
  *   <li>The cache directory named by the <b>running client's own</b>
  *       {@code preferences.cfg}, when a pid was supplied — see
  *       {@link RunningClientCache}. This is the authoritative answer and it is
- *       the only tier that is right for a user who relocated their cache.</li>
+ *       the only tier that is right for a user who relocated their cache. For a
+ *       beta client it is the last tier too: with no cache of its own the answer is
+ *       {@link CacheSource.Unavailable}, because every known location below is the
+ *       live game's.</li>
  *   <li>A discovered NXT client cache directory: the first
  *       {@linkplain #defaultCandidates candidate} that actually holds
  *       {@code js5-*.jcache} files.</li>
@@ -96,7 +99,7 @@ public final class CacheSourceResolver {
 
     private final List<Path> candidates;
     private final UnaryOperator<String> systemProperties;
-    private final Supplier<Optional<Path>> runningClientCache;
+    private final Supplier<Optional<CacheSource>> runningClientCache;
 
     /**
      * Resolver with no running client to ask: overrides, then the platform's
@@ -138,11 +141,12 @@ public final class CacheSourceResolver {
      *
      * @param candidates         directories to probe, in preference order
      * @param systemProperties   reads a system property by name, {@code null} when unset
-     * @param runningClientCache the running client's own cache directory, consulted
-     *                           only once the overrides have declined
+     * @param runningClientCache what the running client says about its cache, consulted
+     *                           only once the overrides have declined. A present answer
+     *                           is final; empty leaves it to the candidates
      */
     public CacheSourceResolver(List<Path> candidates, UnaryOperator<String> systemProperties,
-                               Supplier<Optional<Path>> runningClientCache) {
+                               Supplier<Optional<CacheSource>> runningClientCache) {
         this.candidates = List.copyOf(Objects.requireNonNull(candidates, "candidates"));
         this.systemProperties = Objects.requireNonNull(systemProperties, "systemProperties");
         this.runningClientCache =
@@ -160,9 +164,9 @@ public final class CacheSourceResolver {
         if (override != null && !override.isBlank()) {
             return named(override);
         }
-        Optional<Path> fromRunningClient = runningClientCache.get();
+        Optional<CacheSource> fromRunningClient = runningClientCache.get();
         if (fromRunningClient.isPresent()) {
-            return new CacheSource.LocalDirectory(fromRunningClient.get(), false);
+            return fromRunningClient.get();
         }
         for (Path candidate : candidates) {
             if (holdsGameCache(candidate)) {
