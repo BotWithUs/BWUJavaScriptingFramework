@@ -104,6 +104,7 @@ import com.botwithus.bot.api.isc.MessageBus;
 import com.botwithus.bot.api.isc.SharedState;
 import com.botwithus.bot.api.script.ManagementContext;
 import com.botwithus.bot.api.script.ManagementScript;
+import com.botwithus.bot.core.cache.CacheFileCheck;
 import com.botwithus.bot.core.cache.CacheHandles;
 import com.botwithus.bot.core.cache.CacheOpening;
 import com.botwithus.bot.core.cache.CacheSource;
@@ -279,7 +280,7 @@ public class CliContext {
      *                   as the host events are delivered.
      */
     CliContext(LogBuffer logBuffer, LogCapture logCapture, Path groupsFile, Executor background) {
-        this(logBuffer, logCapture, groupsFile, background, cachePerClient(CliContext::openWithVarpWarmup),
+        this(logBuffer, logCapture, groupsFile, background, cachePerClient(NXTCache::openLocalWarm),
                 GamevalIndexes.forHost(CliContext::cacheOfClient));
     }
 
@@ -342,39 +343,24 @@ public class CliContext {
         } catch (NoLocalCacheException e) {
             CacheOpening.logRefusal(e);
         } catch (LinkageError e) {
-            log.warn("NXTCache.dll could not be loaded, config-type lookups will throw until that is fixed "
-                    + "and the host restarted: {}", rootCause(e).getMessage());
+            CacheOpening.logUnusableLibrary(e);
         } catch (Throwable t) {
             log.warn("NXTCache failed to open, config-type lookups will throw: {}", t.getMessage());
         }
         return null;
     }
 
-    /** Where a failed class load says why: the error itself has no message, or names only the class. */
-    private static Throwable rootCause(Throwable thrown) {
-        Throwable root = thrown;
-        while (root.getCause() != null) {
-            root = root.getCause();
-        }
-        return root;
-    }
-
     /**
-     * Handles on the cache each client itself uses, found from its pid. Package-private
-     * so a test can check that with {@code opener} standing in for {@code NXTCache.dll}.
+     * Handles on the cache each client itself uses, found from its pid, with a warning
+     * when one is opened with damaged files. Package-private so a test can check that
+     * with {@code opener} standing in for {@code NXTCache.dll}.
      */
     static CacheHandles<NXTCache> cachePerClient(CacheOpening.LocalOpener<NXTCache> opener) {
-        return new CacheHandles<>(CliContext::cacheOfClient, opener);
+        return new CacheHandles<>(CliContext::cacheOfClient, CacheFileCheck.thenOpen(opener));
     }
 
     private static CacheSource cacheOfClient(long clientPid) {
         return new CacheSourceResolver(clientPid).resolve();
-    }
-
-    private static NXTCache openWithVarpWarmup(Path directory) throws IOException {
-        NXTCache cache = NXTCache.openLocal(directory);
-        cache.startVarpInfoWarmup();
-        return cache;
     }
 
     /**

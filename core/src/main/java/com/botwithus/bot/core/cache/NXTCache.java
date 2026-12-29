@@ -241,9 +241,7 @@ public final class NXTCache implements AutoCloseable {
      * @throws IOException if the resolved directory cannot be opened
      */
     public static NXTCache openForHost() throws IOException {
-        NXTCache cache = open(new CacheSourceResolver().resolve());
-        cache.startVarpInfoWarmup();
-        return cache;
+        return openForHost(new CacheSourceResolver().resolve());
     }
 
     /**
@@ -269,9 +267,11 @@ public final class NXTCache implements AutoCloseable {
      * @throws IOException if the resolved directory cannot be opened
      */
     public static NXTCache openForHost(long clientPid) throws IOException {
-        NXTCache cache = open(new CacheSourceResolver(clientPid).resolve());
-        cache.startVarpInfoWarmup();
-        return cache;
+        return openForHost(new CacheSourceResolver(clientPid).resolve());
+    }
+
+    private static NXTCache openForHost(CacheSource source) throws IOException {
+        return CacheOpening.open(source, CacheFileCheck.thenOpen(NXTCache::openLocalWarm));
     }
 
     /**
@@ -287,6 +287,17 @@ public final class NXTCache implements AutoCloseable {
     /** Opens a sqlite-backed cache from the given directory. */
     public static NXTCache openLocal(Path cachePath) throws IOException {
         return openLocal(cachePath, new HandleGuard());
+    }
+
+    /**
+     * As {@link #openLocal(Path)}, for a handle scripts read: it also starts
+     * {@link #startVarpInfoWarmup()}. Calling it loads the DLL, so a host decides its
+     * {@link CacheSource} first, or a missing DLL would hide a wrong path.
+     */
+    public static NXTCache openLocalWarm(Path cachePath) throws IOException {
+        NXTCache cache = openLocal(cachePath);
+        cache.startVarpInfoWarmup();
+        return cache;
     }
 
     /** As {@link #openLocal(Path)}, with the guard supplied; the test seam for serialisation. */

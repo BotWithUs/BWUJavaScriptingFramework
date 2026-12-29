@@ -4,8 +4,12 @@ import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
@@ -41,6 +45,26 @@ class CacheOpeningTest {
         }
     }
 
+    private final ListAppender<ILoggingEvent> logs = new ListAppender<>();
+    // rule-exception: {rule:no-casts} - attaching an appender needs logback's own Logger,
+    // which the SLF4J facade cannot express.
+    private final Logger logger = (Logger) LoggerFactory.getLogger(CacheOpening.class);
+
+    @BeforeEach
+    void setUp() {
+        logs.start();
+        logger.addAppender(logs);
+    }
+
+    @AfterEach
+    void tearDown() {
+        logger.detachAppender(logs);
+    }
+
+    private List<Level> levels() {
+        return logs.list.stream().map(ILoggingEvent::getLevel).toList();
+    }
+
     private static CacheSource resolve(List<Path> candidates, Map<String, String> properties,
                                        Path fromClient) {
         return new CacheSourceResolver(candidates, properties::get,
@@ -68,27 +92,28 @@ class CacheOpeningTest {
         assertEquals(List.of(), spy.opened);
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void aCacheThatOpensIsNamedInOneInfoLine(boolean isExplicit, @TempDir Path dir) throws IOException {
+        CacheOpening.open(new CacheSource.LocalDirectory(dir, isExplicit), new SpyOpener());
+
+        assertEquals(List.of(Level.INFO), levels());
+        String line = logs.list.getFirst().getFormattedMessage();
+        assertTrue(line.contains(dir.toString()), line);
+        assertEquals(isExplicit, line.contains("-D" + CacheSourceResolver.PATH_PROPERTY), line);
+    }
+
     /** The caller owning the connection logs a refusal; logging it here too would repeat it. */
     @Test
     void aRefusalIsLoggedOnlyWhenAskedAndIsAnErrorOnlyWhenTheOperatorCausedIt() {
-        ListAppender<ILoggingEvent> logs = new ListAppender<>();
-        // rule-exception: {rule:no-casts} - attaching an appender needs logback's own Logger,
-        // which the SLF4J facade cannot express.
-        Logger logger = (Logger) LoggerFactory.getLogger(CacheOpening.class);
-        logs.start();
-        logger.addAppender(logs);
-        try {
-            NoLocalCacheException typo = refusal(new CacheSource.Unavailable("a typo", true));
-            NoLocalCacheException noGame = refusal(new CacheSource.Unavailable("no game here", false));
-            assertEquals(List.of(), logs.list);
+        NoLocalCacheException typo = refusal(new CacheSource.Unavailable("a typo", true));
+        NoLocalCacheException noGame = refusal(new CacheSource.Unavailable("no game here", false));
+        assertEquals(List.of(), logs.list);
 
-            CacheOpening.logRefusal(typo);
-            CacheOpening.logRefusal(noGame);
-        } finally {
-            logger.detachAppender(logs);
-        }
+        CacheOpening.logRefusal(typo);
+        CacheOpening.logRefusal(noGame);
 
-        assertEquals(List.of(Level.ERROR, Level.WARN), logs.list.stream().map(ILoggingEvent::getLevel).toList());
+        assertEquals(List.of(Level.ERROR, Level.WARN), levels());
         assertTrue(logs.list.getFirst().getFormattedMessage().contains("a typo"));
         assertTrue(logs.list.getLast().getFormattedMessage().contains("no game here"));
     }

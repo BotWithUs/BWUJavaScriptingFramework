@@ -4,36 +4,46 @@ import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import com.botwithus.bot.core.cache.CacheOpening;
+import com.botwithus.bot.core.cache.CacheSource;
 import com.botwithus.bot.core.cache.CacheSourceResolver;
 import com.botwithus.bot.core.cache.NXTCache;
 import com.botwithus.bot.core.gameval.HostGamevals;
-import com.botwithus.bot.core.util.NativeCache;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.slf4j.LoggerFactory;
 
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
- * What the single-client entry point does with a wrong {@code -Dnxtcache.path}. It
- * loads {@code NXTCache.dll} before it looks for a cache, so this skips where no DLL
- * is deployed; the CLI's half, {@code CliContextCacheHandleTest}, needs none.
+ * What the single-client entry point logs about a cache it cannot fully use. No
+ * {@code NXTCache.dll} is needed: the home folder is an empty one, so none is found, and
+ * a stand-in fails as it would. The CLI's half is {@code CliContextCacheHandleTest}.
  */
 class JBotApplicationCacheOverrideTest {
 
     /** Not a real Windows pid (those are multiples of 4). */
     private static final long CLIENT_PID = 999_999_989L;
 
-    private final String previousOverride = System.getProperty(CacheSourceResolver.PATH_PROPERTY);
+    private static final String DLL_PROPERTY = "nxtcache.dll";
+    private static final String HOME_PROPERTY = "user.home";
+
+    @TempDir
+    Path dir;
+
+    private final Map<String, String> previousProperties = new HashMap<>();
     private final ListAppender<ILoggingEvent> logs = new ListAppender<>();
     // rule-exception: {rule:no-casts} - attaching an appender needs logback's own Logger,
     // which the SLF4J facade cannot express.
@@ -41,7 +51,11 @@ class JBotApplicationCacheOverrideTest {
 
     @BeforeEach
     void setUp() {
-        assumeTrue(NativeCache.locateNxtCacheDll().isPresent(), "no NXTCache.dll deployed");
+        for (String property : List.of(CacheSourceResolver.PATH_PROPERTY, DLL_PROPERTY, HOME_PROPERTY)) {
+            previousProperties.put(property, System.getProperty(property));
+        }
+        System.clearProperty(DLL_PROPERTY);
+        System.setProperty(HOME_PROPERTY, dir.toString());
         logs.list = new CopyOnWriteArrayList<>();
         logs.start();
         hostLogger.addAppender(logs);
@@ -50,15 +64,17 @@ class JBotApplicationCacheOverrideTest {
     @AfterEach
     void tearDown() {
         hostLogger.detachAppender(logs);
-        if (previousOverride == null) {
-            System.clearProperty(CacheSourceResolver.PATH_PROPERTY);
-        } else {
-            System.setProperty(CacheSourceResolver.PATH_PROPERTY, previousOverride);
-        }
+        previousProperties.forEach((property, value) -> {
+            if (value == null) {
+                System.clearProperty(property);
+            } else {
+                System.setProperty(property, value);
+            }
+        });
     }
 
     @Test
-    void aWrongPathOverride_opensNothingAndIsLoggedOnceAsAnError(@TempDir Path dir) {
+    void aWrongPathOverride_opensNothingAndIsLoggedOnceAsAnError() {
         Path missing = dir.resolve("missing");
         System.setProperty(CacheSourceResolver.PATH_PROPERTY, missing.toString());
 
@@ -71,5 +87,45 @@ class JBotApplicationCacheOverrideTest {
         assertEquals(List.of(Level.ERROR), mentions.stream().map(ILoggingEvent::getLevel).toList());
         String problem = "-D" + CacheSourceResolver.PATH_PROPERTY + "=" + missing + " does not exist";
         assertTrue(mentions.getFirst().getFormattedMessage().contains(problem));
+        assertEquals(List.of(), messages().stream().filter(message -> message.contains("NXTCache.dll")).toList(),
+                "the DLL is not the problem, and is not looked for");
+    }
+
+    @Test
+    void aDllThatDoesNotLoad_isNamedWithItsReason() {
+        NXTCache cache = openWith(directory -> {
+            throw new ExceptionInInitializerError(new IllegalStateException("not a library"));
+        });
+
+        assertNull(cache);
+        List<String> warnings = warnings();
+        assertEquals(1, warnings.size(), warnings::toString);
+        assertTrue(warnings.getFirst().startsWith("NXTCache.dll could not be loaded"), warnings::toString);
+        assertTrue(warnings.getFirst().endsWith("not a library"), warnings::toString);
+    }
+
+    @Test
+    void aDamagedCacheFile_isOneWarning() throws IOException {
+        Files.createFile(dir.resolve("js5-19.jcache"));
+
+        openWith(directory -> null);
+
+        List<String> warnings = warnings();
+        assertEquals(1, warnings.size(), warnings::toString);
+        assertTrue(warnings.getFirst().contains(dir + " has damaged files: js5-19.jcache is empty"),
+                warnings::toString);
+    }
+
+    private NXTCache openWith(CacheOpening.LocalOpener<NXTCache> opener) {
+        return JBotApplication.openNxtCacheOrNull(new CacheSource.LocalDirectory(dir, false), opener);
+    }
+
+    private List<String> warnings() {
+        return logs.list.stream().filter(event -> event.getLevel() == Level.WARN)
+                .map(ILoggingEvent::getFormattedMessage).toList();
+    }
+
+    private List<String> messages() {
+        return logs.list.stream().map(ILoggingEvent::getFormattedMessage).toList();
     }
 }

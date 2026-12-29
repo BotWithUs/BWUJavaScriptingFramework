@@ -13,7 +13,10 @@ import com.botwithus.bot.core.impl.ScriptContextChannel;
 import com.botwithus.bot.core.impl.ScriptContextImpl;
 import com.botwithus.bot.core.impl.ScriptManagerImpl;
 import com.botwithus.bot.core.impl.snapshot.GameSnapshotImpl;
+import com.botwithus.bot.core.cache.CacheFileCheck;
 import com.botwithus.bot.core.cache.CacheOpening;
+import com.botwithus.bot.core.cache.CacheSource;
+import com.botwithus.bot.core.cache.CacheSourceResolver;
 import com.botwithus.bot.core.cache.NXTCache;
 import com.botwithus.bot.core.cache.NoLocalCacheException;
 import com.botwithus.bot.core.pipe.AgentPin;
@@ -142,20 +145,30 @@ public final class JBotApplication {
 
     /**
      * Opens the process-wide cache handle. See
-     * {@link NXTCache#openForHost(long)} for the source precedence — this path
+     * {@link CacheSourceResolver} for the source precedence — this path
      * needs no {@code -D} flag, and the one it took is logged there. The pid is
      * the one already parsed out of the agent's pipe name above, so the cache is
      * resolved from the client actually being driven rather than from a list of
      * places a client is usually installed. Local only: with no local cache this
      * is null and the reason is logged, never a network fallback. Null on any
      * open failure, which leaves config-type lookups throwing the same clear
-     * error they did before. Package-private so a test can count what it logs.
+     * error they did before. The source is decided before {@link NXTCache} is touched,
+     * since that loads the DLL: a wrong path is reported whether or not the DLL is
+     * there. Package-private so a test can count what it logs.
      */
     static NXTCache openNxtCacheOrNull(long clientPid) {
+        return openNxtCacheOrNull(new CacheSourceResolver(clientPid).resolve(), NXTCache::openLocalWarm);
+    }
+
+    /** As {@link #openNxtCacheOrNull(long)}; package-private so a test can stand in for the DLL. */
+    static NXTCache openNxtCacheOrNull(CacheSource source, CacheOpening.LocalOpener<NXTCache> opener) {
         try {
-            return NXTCache.openForHost(clientPid);
+            return CacheOpening.open(source, CacheFileCheck.thenOpen(opener));
         } catch (NoLocalCacheException e) {
             CacheOpening.logRefusal(e);
+            return null;
+        } catch (LinkageError e) {
+            CacheOpening.logUnusableLibrary(e);
             return null;
         } catch (Throwable t) {
             log.warn("NXTCache failed to open, config-type lookups will throw: {}", t.getMessage());

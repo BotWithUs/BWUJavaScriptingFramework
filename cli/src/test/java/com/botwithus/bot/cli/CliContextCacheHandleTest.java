@@ -283,6 +283,27 @@ class CliContextCacheHandleTest {
         assertOverrideReported(missing, 2);
     }
 
+    /** The names are read from the same folder, through a handle of their own. */
+    @Test
+    void aDamagedCacheFile_isOneWarningPerConnection() throws Throwable {
+        Path named = Files.createDirectory(tempDir.resolve("named"));
+        Files.createFile(named.resolve("js5-19.jcache"));
+        overridePath(named);
+        names.put(named, namesWith(LIVE_ID));
+        ctx = context(CliContext.cachePerClient(this::recordAndFail),
+                pid -> new CacheSourceResolver(pid).resolve());
+
+        connect(LIVE_PID);
+
+        assertEquals(OptionalInt.of(LIVE_ID), idReadBy(LIVE_PID), "the names were read too");
+        List<String> warnings = logs.list.stream().filter(event -> event.getLevel() == Level.WARN)
+                .map(ILoggingEvent::getFormattedMessage)
+                .filter(message -> message.contains("damaged")).toList();
+        assertEquals(1, warnings.size(), warnings::toString);
+        assertTrue(warnings.getFirst().contains(named + " has damaged files: js5-19.jcache is empty"),
+                warnings::toString);
+    }
+
     /** One ERROR per connection says it all, and no line of any level says it again. */
     private void assertOverrideReported(Path path, int connections) {
         List<String> errors = errors();

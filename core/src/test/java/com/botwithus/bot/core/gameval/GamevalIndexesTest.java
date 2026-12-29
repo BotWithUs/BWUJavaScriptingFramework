@@ -1,5 +1,9 @@
 package com.botwithus.bot.core.gameval;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.botwithus.bot.api.gameval.GamevalIndex;
 import com.botwithus.bot.api.gameval.GamevalType;
 import com.botwithus.bot.core.cache.CacheSource;
@@ -10,6 +14,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.slf4j.LoggerFactory;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -209,6 +214,25 @@ class GamevalIndexesTest {
                 () -> assertEquals(OptionalInt.of(MARKER_A), marker(a)),
                 () -> assertSame(first, again),
                 () -> assertEquals(opensBefore, timesOpened(shipped()), "a reconnect must not open the file again"));
+    }
+
+    @Test
+    void aClientWithNoCache_isToldOnceAtInfoThatItReadsTheShippedIndex() {
+        ListAppender<ILoggingEvent> logs = new ListAppender<>();
+        // rule-exception: {rule:no-casts} - attaching an appender needs logback's own Logger,
+        // which the SLF4J facade cannot express.
+        Logger logger = (Logger) LoggerFactory.getLogger(GamevalIndexes.class);
+        logs.start();
+        logger.addAppender(logs);
+        try {
+            indexes.forClient(NO_CACHE_CLIENT);
+        } finally {
+            logger.detachAppender(logs);
+        }
+
+        assertEquals(List.of(Level.INFO), logs.list.stream().map(ILoggingEvent::getLevel).toList());
+        String line = logs.list.getFirst().getFormattedMessage();
+        assertTrue(line.contains(NO_CACHE_CLIENT + " has no game cache"), line);
     }
 
     @Test

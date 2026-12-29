@@ -107,6 +107,14 @@ class RunningClientCacheTest {
                 "a cfg that names no cache_folder is an ordinary state, not an error");
     }
 
+    /** The one cache listed so far may not be the only one, so it is not taken either. */
+    @Test
+    void aCacheFolderWhoseListingFailsPartWayResolvesNothing(@TempDir Path root) throws IOException {
+        Path folder = FailingFolder.listing(cacheDirectory(root.resolve("RuneScape-OTHER")));
+
+        assertEquals(Optional.empty(), RunningClientCache.soleCacheUnder(folder));
+    }
+
     // ------------------------------------------------ Which leaf is chosen
 
     @Test

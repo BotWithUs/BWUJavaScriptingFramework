@@ -43,10 +43,7 @@ public final class NxtCacheGamevalSource implements GamevalCacheSource {
     }
 
     private static GamevalSourceOpener.Opening open(Supplier<CacheSource> resolve) {
-        String missing = missingBuilder();
-        if (missing != null) {
-            return new GamevalSourceOpener.Opening.Unavailable(missing);
-        }
+        // Decided before the DLL is loaded, so a host with no cache to read never loads it.
         return switch (resolve.get()) {
             // The reason is left to whoever opens the client's cache handle, which reports it.
             case CacheSource.Unavailable unavailable -> new GamevalSourceOpener.Opening.Unavailable(
@@ -69,6 +66,10 @@ public final class NxtCacheGamevalSource implements GamevalCacheSource {
     }
 
     private static GamevalSourceOpener.Opening openLocal(Path directory) {
+        String missing = missingBuilder();
+        if (missing != null) {
+            return new GamevalSourceOpener.Opening.Unavailable(missing);
+        }
         try {
             return new GamevalSourceOpener.Opening.Opened(
                     new NxtCacheGamevalSource(NXTCache.openLocal(directory)));

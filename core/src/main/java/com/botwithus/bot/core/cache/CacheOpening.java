@@ -65,6 +65,19 @@ public final class CacheOpening {
                 + "host never reads the cache over the network.", refusal.getMessage());
     }
 
+    /**
+     * Logs that {@code NXTCache.dll} could not be loaded, with the reason. The error
+     * itself has no message, or names only a class, so the reason is its root cause's.
+     */
+    public static void logUnusableLibrary(LinkageError error) {
+        Throwable root = error;
+        while (root.getCause() != null) {
+            root = root.getCause();
+        }
+        log.warn("NXTCache.dll could not be loaded, config-type lookups will throw until that is fixed "
+                + "and the host restarted: {}", root.getMessage());
+    }
+
     private static <T> T openLocal(CacheSource.LocalDirectory local, LocalOpener<T> opener)
             throws IOException {
         T cache = opener.openLocal(local.directory());
