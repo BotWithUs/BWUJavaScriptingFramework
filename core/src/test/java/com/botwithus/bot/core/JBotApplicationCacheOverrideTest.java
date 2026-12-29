@@ -15,8 +15,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.slf4j.LoggerFactory;
 
-import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.List;
@@ -30,7 +28,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * What the single-client entry point logs about a cache it cannot fully use. No
  * {@code NXTCache.dll} is needed: the home folder is an empty one, so none is found, and
- * a stand-in fails as it would. The CLI's half is {@code CliContextCacheHandleTest}.
+ * a stand-in fails as it would. The CLI's half is {@code CliContextCacheHandleTest}, and
+ * {@link HostWithoutLibraryTest} loads the DLL for real.
  */
 class JBotApplicationCacheOverrideTest {
 
@@ -102,18 +101,6 @@ class JBotApplicationCacheOverrideTest {
         assertEquals(1, warnings.size(), warnings::toString);
         assertTrue(warnings.getFirst().startsWith("NXTCache.dll could not be loaded"), warnings::toString);
         assertTrue(warnings.getFirst().endsWith("not a library"), warnings::toString);
-    }
-
-    @Test
-    void aDamagedCacheFile_isOneWarning() throws IOException {
-        Files.createFile(dir.resolve("js5-19.jcache"));
-
-        openWith(directory -> null);
-
-        List<String> warnings = warnings();
-        assertEquals(1, warnings.size(), warnings::toString);
-        assertTrue(warnings.getFirst().contains(dir + " has damaged files: js5-19.jcache is empty"),
-                warnings::toString);
     }
 
     private NXTCache openWith(CacheOpening.LocalOpener<NXTCache> opener) {

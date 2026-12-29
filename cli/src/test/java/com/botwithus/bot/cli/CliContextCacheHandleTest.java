@@ -11,6 +11,7 @@ import com.botwithus.bot.cli.groups.GroupsFile;
 import com.botwithus.bot.cli.log.LogBuffer;
 import com.botwithus.bot.cli.log.LogCapture;
 import com.botwithus.bot.core.cache.CacheHandles;
+import com.botwithus.bot.core.cache.CacheOpening;
 import com.botwithus.bot.core.cache.CacheSource;
 import com.botwithus.bot.core.cache.CacheSourceResolver;
 import com.botwithus.bot.core.cache.GameCacheCandidates;
@@ -290,7 +291,7 @@ class CliContextCacheHandleTest {
         Files.createFile(named.resolve("js5-19.jcache"));
         overridePath(named);
         names.put(named, namesWith(LIVE_ID));
-        ctx = context(CliContext.cachePerClient(this::recordAndFail),
+        ctx = context(CliContext.cachePerClient(CacheOpening.forHost(this::recordAndFail, cache -> { })),
                 pid -> new CacheSourceResolver(pid).resolve());
 
         connect(LIVE_PID);

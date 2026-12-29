@@ -1,0 +1,84 @@
+package com.botwithus.bot.core.util;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+/** Where native files are looked for when an override is not a valid path. Nothing is loaded. */
+class NativeCacheTest {
+
+    private static final String DLL_PROPERTY = "nxtcache.dll";
+    private static final String GAMEVAL_PROPERTY = "botwithus.gameval";
+    private static final String HOME_PROPERTY = "user.home";
+    /** Not a valid path on any platform; a stray quote is one only on Windows. */
+    private static final String MALFORMED = "native\0file";
+
+    @TempDir
+    Path home;
+
+    private final Map<String, String> previousProperties = new HashMap<>();
+    private Path nativeDir;
+
+    @BeforeEach
+    void setUp() throws IOException {
+        for (String property : List.of(DLL_PROPERTY, GAMEVAL_PROPERTY, HOME_PROPERTY)) {
+            previousProperties.put(property, System.getProperty(property));
+        }
+        System.setProperty(HOME_PROPERTY, home.toString());
+        nativeDir = new NativeCache().ensureExists();
+    }
+
+    @AfterEach
+    void tearDown() {
+        previousProperties.forEach((property, value) -> {
+            if (value == null) {
+                System.clearProperty(property);
+            } else {
+                System.setProperty(property, value);
+            }
+        });
+    }
+
+    @Test
+    void aMalformedDllOverride_isPassedOverLikeOneThatNamesNoFile() throws IOException {
+        System.setProperty(DLL_PROPERTY, MALFORMED);
+        assertEquals(Optional.empty(), NativeCache.locateNxtCacheDll());
+
+        Path deployed = Files.createFile(nativeDir.resolve(NativeCache.NXTCACHE_DLL_NAME));
+
+        assertEquals(Optional.of(deployed), NativeCache.locateNxtCacheDll());
+    }
+
+    @Test
+    void aMalformedGamevalOverride_isPassedOverLikeOneThatNamesNoFile() throws IOException {
+        System.setProperty(GAMEVAL_PROPERTY, MALFORMED);
+        assertEquals(Optional.empty(), NativeCache.locateGamevalDb());
+
+        Path deployed = Files.createFile(nativeDir.resolve(NativeCache.GAMEVAL_DB_NAME));
+
+        assertEquals(Optional.of(deployed), NativeCache.locateGamevalDb());
+    }
+
+    @Test
+    void anOverrideThatNamesAFile_wins() throws IOException {
+        Files.createFile(nativeDir.resolve(NativeCache.NXTCACHE_DLL_NAME));
+        Files.createFile(nativeDir.resolve(NativeCache.GAMEVAL_DB_NAME));
+        Path named = Files.createFile(home.resolve("named"));
+        System.setProperty(DLL_PROPERTY, named.toString());
+        System.setProperty(GAMEVAL_PROPERTY, named.toString());
+
+        assertEquals(Optional.of(named), NativeCache.locateNxtCacheDll());
+        assertEquals(Optional.of(named), NativeCache.locateGamevalDb());
+    }
+}

@@ -13,6 +13,8 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
+import java.nio.charset.MalformedInputException;
+import java.nio.file.AccessDeniedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -63,6 +65,15 @@ class CacheOpeningTest {
 
     private List<Level> levels() {
         return logs.list.stream().map(ILoggingEvent::getLevel).toList();
+    }
+
+    /** The one line logged for {@code error}, after the words that are always there. */
+    private String reasonLoggedFor(LinkageError error) {
+        CacheOpening.logUnusableLibrary(error);
+        String line = logs.list.getLast().getFormattedMessage();
+        String lead = "and the host restarted: ";
+        assertTrue(line.startsWith("NXTCache.dll could not be loaded") && line.contains(lead), line);
+        return line.substring(line.indexOf(lead) + lead.length());
     }
 
     private static CacheSource resolve(List<Path> candidates, Map<String, String> properties,
@@ -120,6 +131,59 @@ class CacheOpeningTest {
 
     private static NoLocalCacheException refusal(CacheSource.Unavailable source) {
         return assertThrows(NoLocalCacheException.class, () -> CacheOpening.open(source, new SpyOpener()));
+    }
+
+    @Test
+    void aHostsCacheIsWarmedOnceItIsOpenAndADamagedFileIsReported(@TempDir Path dir) throws IOException {
+        Files.createFile(dir.resolve("js5-19.jcache"));
+        ListAppender<ILoggingEvent> warnings = new ListAppender<>();
+        // rule-exception: {rule:no-casts} - as for logger above.
+        Logger checkLogger = (Logger) LoggerFactory.getLogger(CacheFileCheck.class);
+        warnings.start();
+        checkLogger.addAppender(warnings);
+        SpyOpener spy = new SpyOpener();
+        List<String> warmed = new ArrayList<>();
+
+        String handle;
+        try {
+            handle = CacheOpening.forHost(spy, warmed::add).openLocal(dir);
+        } finally {
+            checkLogger.detachAppender(warnings);
+        }
+
+        assertEquals("handle:" + dir, handle);
+        assertEquals(List.of(dir), spy.opened);
+        assertEquals(List.of(handle), warmed);
+        assertEquals(1, warnings.list.size(), warnings.list::toString);
+    }
+
+    @Test
+    void aFailureNamesItsCauseWhenThatSaysMore() {
+        IOException unreadable = new MalformedInputException(1);
+        IOException refused = new AccessDeniedException("a.sha256");
+
+        assertEquals("check error for a.dll (java.nio.charset.MalformedInputException: Input length = 1)",
+                reasonLoggedFor(initialiser("check error for a.dll", unreadable)));
+        assertEquals("check error for a.dll (java.nio.file.AccessDeniedException: a.sha256)",
+                reasonLoggedFor(initialiser("check error for a.dll", refused)));
+        assertEquals("check error for a.dll (java.io.IOException)",
+                reasonLoggedFor(initialiser("check error for a.dll", new IOException())));
+    }
+
+    @Test
+    void aFailureIsNotRepeated() {
+        IOException cause = new IOException("the disk is gone");
+
+        assertEquals("no such DLL", reasonLoggedFor(initialiser("no such DLL", null)));
+        assertEquals("java.io.IOException: the disk is gone",
+                reasonLoggedFor(new ExceptionInInitializerError(new IllegalStateException(cause))));
+        assertEquals("java.lang.IllegalStateException", reasonLoggedFor(initialiser(null, null)));
+        assertEquals("missing symbol", reasonLoggedFor(new UnsatisfiedLinkError("missing symbol")));
+    }
+
+    /** What the JVM throws when {@code NXTCache} fails to initialise for the first time. */
+    private static LinkageError initialiser(String message, IOException cause) {
+        return new ExceptionInInitializerError(new IllegalStateException(message, cause));
     }
 
     @Test

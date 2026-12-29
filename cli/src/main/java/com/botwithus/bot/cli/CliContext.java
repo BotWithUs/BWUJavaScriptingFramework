@@ -104,7 +104,6 @@ import com.botwithus.bot.api.isc.MessageBus;
 import com.botwithus.bot.api.isc.SharedState;
 import com.botwithus.bot.api.script.ManagementContext;
 import com.botwithus.bot.api.script.ManagementScript;
-import com.botwithus.bot.core.cache.CacheFileCheck;
 import com.botwithus.bot.core.cache.CacheHandles;
 import com.botwithus.bot.core.cache.CacheOpening;
 import com.botwithus.bot.core.cache.CacheSource;
@@ -280,7 +279,7 @@ public class CliContext {
      *                   as the host events are delivered.
      */
     CliContext(LogBuffer logBuffer, LogCapture logCapture, Path groupsFile, Executor background) {
-        this(logBuffer, logCapture, groupsFile, background, cachePerClient(NXTCache::openLocalWarm),
+        this(logBuffer, logCapture, groupsFile, background, cachePerClient(CacheOpening.forHost()),
                 GamevalIndexes.forHost(CliContext::cacheOfClient));
     }
 
@@ -335,9 +334,11 @@ public class CliContext {
      * new connection. An {@code NXTCache.dll} that does not load is the exception:
      * the JVM tries that once, so it needs a host restart.</p>
      *
+     * <p>Package-private so a test can call it in a host without {@code NXTCache.dll}.</p>
+     *
      * @param clientPid the pid of the client being connected
      */
-    private NXTCache nxtCacheFor(long clientPid) {
+    NXTCache nxtCacheFor(long clientPid) {
         try {
             return nxtCaches.forClient(clientPid);
         } catch (NoLocalCacheException e) {
@@ -351,12 +352,11 @@ public class CliContext {
     }
 
     /**
-     * Handles on the cache each client itself uses, found from its pid, with a warning
-     * when one is opened with damaged files. Package-private so a test can check that
-     * with {@code opener} standing in for {@code NXTCache.dll}.
+     * Handles on the cache each client itself uses, found from its pid. Package-private so
+     * a test can check that with {@code opener} standing in for {@code NXTCache.dll}.
      */
     static CacheHandles<NXTCache> cachePerClient(CacheOpening.LocalOpener<NXTCache> opener) {
-        return new CacheHandles<>(CliContext::cacheOfClient, CacheFileCheck.thenOpen(opener));
+        return new CacheHandles<>(CliContext::cacheOfClient, opener);
     }
 
     private static CacheSource cacheOfClient(long clientPid) {
