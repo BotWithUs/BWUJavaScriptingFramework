@@ -13,6 +13,7 @@ import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.concurrent.CountDownLatch;
@@ -46,6 +47,8 @@ class HostGamevalsTest {
     private static final Executor INLINE = Runnable::run;
     private static final HostGamevals.PeerWait NO_PEER_WAIT =
             new HostGamevals.PeerWait(Duration.ZERO, Duration.ZERO);
+    /** These tests are about the first try; {@link GamevalBuildRetryTest} is about the rest. */
+    private static final List<Duration> NO_RETRIES = List.of();
     private static final long TEST_TIMEOUT_SECONDS = 10;
     private static final Duration PAST_KEEPING = LocalGamevalStore.KEEP_UNUSED.plusDays(1);
     private static final Duration WITHIN_KEEPING = LocalGamevalStore.KEEP_UNUSED.minusDays(1);
@@ -67,7 +70,7 @@ class HostGamevalsTest {
 
     private HostGamevals host(GamevalSourceOpener opener, Executor background, HostGamevals.PeerWait wait) {
         return new HostGamevals(Optional::empty, shipped(), store(), opener, SqliteGamevalIndex::open,
-                background, wait);
+                background, wait, NO_RETRIES);
     }
 
     private HostGamevals host(GamevalSourceOpener opener) {

@@ -389,8 +389,25 @@ Three things to keep straight when extending it:
     about 300 MB.
   - **Installs on one `index_version` share a file.** Equal versions mean equal names
     only for fully downloaded caches: the version belongs to index 67's reference
-    table, and the build does not check the stored archives against it. An older
-    archive left beside a newer table builds without an error, under the new version.
+    table, and only a new enough `NXTCache.dll` checks the stored archives against it.
+    With an earlier one, an older archive left beside a newer table builds without an
+    error, under the new version.
+  - **A build that fails is tried again in the same background task**
+    (`core.gameval.GamevalRefresh`). The builder refuses a cache with an archive missing,
+    or, in a new enough `NXTCache.dll`, at another version than the table lists: the game
+    is part-way through an update. The waits are 1, 2, 5, 10, 20, 30, 60 and 60 minutes;
+    after them this session keeps the index it has. A build lock that stays taken counts as
+    a failed try too. Every retry opens the cache anew, because a handle keeps the table it
+    loaded, and decides again. No cache handle and no lock is held between tries. Closing
+    the index ends the wait. A `LinkageError` or a missing builder is not retried.
+    The log gets two warnings at most: the first failed try, and giving up.
+  - **Only a failed build is retried.** A host whose names are fine keeps them if the game
+    updates while it runs, until it restarts. A cache that cannot be opened or probed at the
+    first look is looked at again by the next connection, not by a retry.
+  - **A lookup overtaken by a swap is asked once more.** The swap closes the old index,
+    which then answers "unknown", so an empty answer is asked again of the new one. A name
+    in both files is never missing because of a swap, which can now come hours into a
+    session. After `close()` nothing is asked again.
   - **A swap does not re-resolve ids already resolved.** A query built in
     `onStart` against the shipped DB keeps its ids until rebuilt. A build takes
     ~2–6 s on a real cache, which is why it runs in the background at all.

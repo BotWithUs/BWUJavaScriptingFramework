@@ -40,8 +40,8 @@ import java.util.regex.Pattern;
  * file is swept only once nobody has opened it for {@link #KEEP_UNUSED}; its
  * modified time says when it was last opened ({@link #markUsed}). Installs on the
  * same version share its file. That is right for fully downloaded caches: the
- * version is the cache's table of contents, and a build does not notice an older
- * archive left beside a newer table.</p>
+ * version is the cache's table of contents, and only a new enough library refuses to
+ * build when an older archive is left beside a newer table.</p>
  *
  * <p>A lock file keeps builds one at a time, whatever their version. It is
  * taken without waiting and only around a build; readers never take it.</p>
