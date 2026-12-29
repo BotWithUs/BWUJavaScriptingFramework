@@ -240,7 +240,8 @@ public final class SharedRegion implements AutoCloseable {
         return aOff < bOff + bLen && bOff < aOff + aLen;
     }
 
-    private static void validateMagicAndVersion(MemorySegment header) {
+    /** Refuses any producer whose magic, version or header size is not this host's. Package-private for its test. */
+    static void validateMagicAndVersion(MemorySegment header) {
         int magic = header.get(ValueLayout.JAVA_INT, Layout.HEADER_MAGIC_OFFSET);
         if (magic != Layout.MAGIC) {
             throw new SharedMemoryException(String.format(

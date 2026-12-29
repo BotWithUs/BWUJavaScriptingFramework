@@ -5,7 +5,8 @@ import java.lang.foreign.ValueLayout;
 
 /**
  * Decodes an entity server index the producer writes as a 16-bit field with {@code -1} meaning "none"
- * (following, target, projectile source and target).
+ * (target, projectile source and target). {@code followingIndex} is not one of them: since v26
+ * it is an i32 the producer writes as the plain index or {@code -1}.
  *
  * <p>Server indices run past {@link Short#MAX_VALUE}, so the field has to be read unsigned: read as a
  * signed short, an NPC at server index 37244 comes back as {@code -28292} and never equals

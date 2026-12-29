@@ -6,6 +6,7 @@ import com.botwithus.bot.api.model.EntityKind;
 import com.botwithus.bot.api.model.GameAction;
 import com.botwithus.bot.api.model.Headbar;
 import com.botwithus.bot.api.model.OverheadText;
+import com.botwithus.bot.api.snapshot.FollowingType;
 import com.botwithus.bot.api.snapshot.Orientation;
 
 import java.util.List;
@@ -51,7 +52,16 @@ public final class Player implements Actor {
     /** True when {@link #name()} is a prefix of a name longer than the wire's 15 bytes. */
     public boolean isNameTruncated() { return raw.isNameTruncated(); }
     public int combatLevel()    { return raw.combatLevel(); }
+    /** Server index of the follow target, or {@code -1}; see {@link #followingType()} for its kind. */
     public int followingIndex() { return raw.followingIndex(); }
+    /** True when this player is following something ({@link #followingIndex()} != -1). */
+    public boolean isFollowing() { return raw.isFollowing(); }
+    /** The kind of entity this player follows (wire v26), or empty when it follows nothing. */
+    public Optional<FollowingType> followingType() { return raw.followingType(); }
+    /** True when this player follows an NPC; {@link #followingIndex()} is then an NPC index. */
+    public boolean isFollowingNpc() { return raw.isFollowingNpc(); }
+    /** True when this player follows a player; {@link #followingIndex()} is then a player index. */
+    public boolean isFollowingPlayer() { return raw.isFollowingPlayer(); }
     public int animationId()    { return raw.animationId(); }
     public int stanceId()       { return raw.stanceId(); }
     public boolean isMoving()   { return raw.isMoving(); }

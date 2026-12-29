@@ -23,8 +23,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class LayoutWireOffsetsTest {
 
     @Test
-    void protocolVersionIsTwentyFive() {
-        assertEquals(25, Layout.PROTOCOL_VERSION,
+    void protocolVersionIsTwentySix() {
+        assertEquals(26, Layout.PROTOCOL_VERSION,
                 "PROTOCOL_VERSION must equal kProtocolVersion in SharedLayout.h");
     }
 
@@ -80,15 +80,56 @@ class LayoutWireOffsetsTest {
     }
 
     /**
-     * v21 appended a {@code u16 orientation} (plus a u16 pad) to NpcEntry and PlayerEntry and
-     * gave LocalPlayer's old u32 pad to it. v24 left those fields where they were and grew the
-     * rows behind them, so they are pinned here beside the new geometry.
+     * v26 swapped {@code orientation} (u16) and {@code followingIndex} (i16 to i32) in all three
+     * rows: orientation took the old 2-byte slot, followingIndex took orientation's slot plus the
+     * pad after it. Pinned on their own so a reader left on the v25 offsets, which would read
+     * half of followingIndex as a facing, fails here.
      */
     @Test
-    void entityRowsKeepOrientationAtTheV21Offsets() {
-        assertEquals(36, Layout.NPC_ORIENTATION_OFFSET, "offsetof(NpcEntry, orientation)");
-        assertEquals(28, Layout.PLAYER_ORIENTATION_OFFSET, "offsetof(PlayerEntry, orientation)");
-        assertEquals(32, Layout.LP_ORIENTATION_OFFSET, "offsetof(LocalPlayer, orientation)");
+    void entityRowsCarryOrientationAtTheV26Offsets() {
+        assertEquals(14, Layout.NPC_ORIENTATION_OFFSET, "offsetof(NpcEntry, orientation)");
+        assertEquals(10, Layout.PLAYER_ORIENTATION_OFFSET, "offsetof(PlayerEntry, orientation)");
+        assertEquals(14, Layout.LP_ORIENTATION_OFFSET, "offsetof(LocalPlayer, orientation)");
+    }
+
+    @Test
+    void entityRowsCarryFollowingIndexAtTheV26Offsets() {
+        assertEquals(36, Layout.NPC_FOLLOWINGINDEX_OFFSET, "offsetof(NpcEntry, followingIndex)");
+        assertEquals(28, Layout.PLAYER_FOLLOWINGINDEX_OFFSET, "offsetof(PlayerEntry, followingIndex)");
+        assertEquals(32, Layout.LP_FOLLOWINGINDEX_OFFSET, "offsetof(LocalPlayer, followingIndex)");
+    }
+
+    /**
+     * The swap must leave every neighbour where it was: each moved field fills exactly the gap up
+     * to the next unmoved one (u16 orientation, then a 4-byte followingIndex), so no row grew and
+     * nothing downstream moved. Row sizes and {@code sizeof(Snapshot)} are pinned elsewhere here.
+     */
+    @Test
+    void theSwapFillsTheOldSlotsExactly() {
+        assertEquals(16, Layout.NPC_ANIMATIONID_OFFSET, "NpcEntry animationId did not move");
+        assertEquals(40, Layout.NPC_ACTIVETYPEID_OFFSET, "NpcEntry activeTypeId did not move");
+        assertEquals(Layout.NPC_ANIMATIONID_OFFSET, Layout.NPC_ORIENTATION_OFFSET + Short.BYTES);
+        assertEquals(Layout.NPC_ACTIVETYPEID_OFFSET, Layout.NPC_FOLLOWINGINDEX_OFFSET + Integer.BYTES);
+        assertEquals(12, Layout.PLAYER_ANIMATIONID_OFFSET, "PlayerEntry animationId did not move");
+        assertEquals(32, Layout.PLAYER_NAME_OFFSET, "PlayerEntry name did not move");
+        assertEquals(Layout.PLAYER_ANIMATIONID_OFFSET, Layout.PLAYER_ORIENTATION_OFFSET + Short.BYTES);
+        assertEquals(Layout.PLAYER_NAME_OFFSET, Layout.PLAYER_FOLLOWINGINDEX_OFFSET + Integer.BYTES);
+        assertEquals(16, Layout.LP_ANIMATIONID_OFFSET, "LocalPlayer animationId did not move");
+        assertEquals(36, Layout.LP_SKILLCOUNT_OFFSET, "LocalPlayer skillCount did not move");
+        assertEquals(Layout.LP_ANIMATIONID_OFFSET, Layout.LP_ORIENTATION_OFFSET + Short.BYTES);
+        assertEquals(Layout.LP_SKILLCOUNT_OFFSET, Layout.LP_FOLLOWINGINDEX_OFFSET + Integer.BYTES);
+        assertEquals(48, Layout.NPC_ENTRY_SIZE, "sizeof(ipc::NpcEntry) unchanged");
+        assertEquals(56, Layout.PLAYER_ENTRY_SIZE, "sizeof(ipc::PlayerEntry) unchanged");
+        assertEquals(568, Layout.LOCAL_PLAYER_SIZE, "sizeof(ipc::LocalPlayer) unchanged");
+    }
+
+    /** v26 follow-target kind bits in the shared flags byte, beside the two older bits. */
+    @Test
+    void followingKindBitsArePinned() {
+        assertEquals(1, Layout.FLAG_MOVING, "kFlagMoving = 1u << 0");
+        assertEquals(2, Layout.FLAG_NAME_TRUNCATED, "kFlagNameTruncated = 1u << 1");
+        assertEquals(4, Layout.FLAG_FOLLOWING_NPC, "kFlagFollowingNpc = 1u << 2");
+        assertEquals(8, Layout.FLAG_FOLLOWING_PLAYER, "kFlagFollowingPlayer = 1u << 3");
     }
 
     /** v24: NpcEntry 40 to 48 with activeTypeId at +40 and combatLevel at +44. */
@@ -136,7 +177,7 @@ class LayoutWireOffsetsTest {
     }
 
     @Test
-    void entityArraysAreAtTheV25Offsets() {
+    void entityArraysAreAtTheV25OffsetsStillInV26() {
         assertEquals(592, Layout.SNAP_NPCCOUNT_OFFSET, "offsetof(Snapshot, npcCount)");
         assertEquals(596, Layout.SNAP_NPCS_OFFSET, "offsetof(Snapshot, npcs)");
         assertEquals(49748, Layout.SNAP_PLAYERCOUNT_OFFSET, "offsetof(Snapshot, playerCount)");

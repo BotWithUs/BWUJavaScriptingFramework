@@ -126,7 +126,7 @@ class GameSnapshotImplTest {
             writeLpShort(seg, Layout.LP_TILEY_OFFSET, (short) 3201);
             writeLpByte(seg, Layout.LP_PLANE_OFFSET, (byte) 0);
             writeLpByte(seg, Layout.LP_FLAGS_OFFSET, (byte) 1);
-            writeLpShort(seg, Layout.LP_FOLLOWINGINDEX_OFFSET, (short) -1);
+            writeLpInt(seg, Layout.LP_FOLLOWINGINDEX_OFFSET, -1);
             writeLpInt(seg, Layout.LP_ANIMATIONID_OFFSET, 100);
             writeLpInt(seg, Layout.LP_STANCEID_OFFSET, 200);
             writeLpShort(seg, Layout.LP_TARGETINDEX_OFFSET, (short) 42);
@@ -955,7 +955,7 @@ class GameSnapshotImplTest {
     private static void writeNpc(MemorySegment seg, int index,
                                  int serverIndex, int typeId,
                                  short tileX, short tileY, byte plane, byte flags,
-                                 short followingIndex, int animationId, int stanceId,
+                                 int followingIndex, int animationId, int stanceId,
                                  int hp, int maxHp) {
         long base = Layout.SNAP_NPCS_OFFSET + (long) index * Layout.NPC_ENTRY_SIZE;
         seg.set(ValueLayout.JAVA_INT,   base + Layout.NPC_SERVERINDEX_OFFSET,    serverIndex);
@@ -964,7 +964,7 @@ class GameSnapshotImplTest {
         seg.set(ValueLayout.JAVA_SHORT, base + Layout.NPC_TILEY_OFFSET,          tileY);
         seg.set(ValueLayout.JAVA_BYTE,  base + Layout.NPC_PLANE_OFFSET,          plane);
         seg.set(ValueLayout.JAVA_BYTE,  base + Layout.NPC_FLAGS_OFFSET,          flags);
-        seg.set(ValueLayout.JAVA_SHORT, base + Layout.NPC_FOLLOWINGINDEX_OFFSET, followingIndex);
+        seg.set(ValueLayout.JAVA_INT,   base + Layout.NPC_FOLLOWINGINDEX_OFFSET, followingIndex);
         seg.set(ValueLayout.JAVA_INT,   base + Layout.NPC_ANIMATIONID_OFFSET,    animationId);
         seg.set(ValueLayout.JAVA_INT,   base + Layout.NPC_STANCEID_OFFSET,       stanceId);
         seg.set(ValueLayout.JAVA_INT,   base + Layout.NPC_HP_OFFSET,             hp);
@@ -974,7 +974,7 @@ class GameSnapshotImplTest {
     private static void writePlayer(MemorySegment seg, int index,
                                     int serverIndex,
                                     short tileX, short tileY, byte plane, byte flags,
-                                    short followingIndex, int animationId, int stanceId,
+                                    int followingIndex, int animationId, int stanceId,
                                     int combatLevel) {
         long base = Layout.SNAP_PLAYERS_OFFSET + (long) index * Layout.PLAYER_ENTRY_SIZE;
         seg.set(ValueLayout.JAVA_INT,   base + Layout.PLAYER_SERVERINDEX_OFFSET,    serverIndex);
@@ -982,7 +982,7 @@ class GameSnapshotImplTest {
         seg.set(ValueLayout.JAVA_SHORT, base + Layout.PLAYER_TILEY_OFFSET,          tileY);
         seg.set(ValueLayout.JAVA_BYTE,  base + Layout.PLAYER_PLANE_OFFSET,          plane);
         seg.set(ValueLayout.JAVA_BYTE,  base + Layout.PLAYER_FLAGS_OFFSET,          flags);
-        seg.set(ValueLayout.JAVA_SHORT, base + Layout.PLAYER_FOLLOWINGINDEX_OFFSET, followingIndex);
+        seg.set(ValueLayout.JAVA_INT,   base + Layout.PLAYER_FOLLOWINGINDEX_OFFSET, followingIndex);
         seg.set(ValueLayout.JAVA_INT,   base + Layout.PLAYER_ANIMATIONID_OFFSET,    animationId);
         seg.set(ValueLayout.JAVA_INT,   base + Layout.PLAYER_STANCEID_OFFSET,       stanceId);
         seg.set(ValueLayout.JAVA_INT,   base + Layout.PLAYER_COMBATLEVEL_OFFSET,    combatLevel);
