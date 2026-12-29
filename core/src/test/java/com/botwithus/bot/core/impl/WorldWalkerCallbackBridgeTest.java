@@ -339,14 +339,15 @@ class WorldWalkerCallbackBridgeTest {
     // the Shilo Village gates and cart (2793), the White Wolf Mountain tunnel
     // (2331, Fishing Contest), the Mort Myre swamp boat (2355, Nature Spirit),
     // the fairy rings CIP (2262, The Fremennik Trials) and CJS (2265, Legends'
-    // Quest) and the Luck of the Dwarves' Miscellania teleport (2236, Throne of
-    // Miscellania). A gate on a varp missing here is denied.
+    // Quest), the Luck of the Dwarves' Miscellania teleport (2236, Throne of
+    // Miscellania) and the ways into the Cosmic altar (2551, Lost City). A gate
+    // on a varp missing here is denied.
     private static final Map<Integer, Integer> DATASET_VARP_GATES = Map.ofEntries(
             Map.entry(2661, 9), Map.entry(2740, 160), Map.entry(2326, 140), Map.entry(2102, 15),
             Map.entry(2671, 200), Map.entry(1297, 33), Map.entry(2618, 15),
             Map.entry(2673, KEY_RING_BRASS_AND_TOP_BIT), Map.entry(2171, 60), Map.entry(2696, 105),
             Map.entry(2793, 15), Map.entry(2331, 5), Map.entry(2355, 110), Map.entry(2262, 10),
-            Map.entry(2265, 75), Map.entry(2236, 100));
+            Map.entry(2265, 75), Map.entry(2236, 100), Map.entry(2551, 6));
 
     // The executor learns varps only from this snapshot, so a varp_at_least gate
     // (Tree Gnome Village's spirit trees) is denied unless the host puts it here.
