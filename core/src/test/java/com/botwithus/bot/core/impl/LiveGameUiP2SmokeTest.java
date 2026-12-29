@@ -78,9 +78,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *       scope.</li>
  * </ul>
  *
- * <p>Needs a logged-in character. Opt in with {@code -Dbotwithus.smoke.live=true};
- * the harness runs it as {@code -HostTests "*LiveGameUiP2*"}. Draws on screen for a
- * few seconds and clicks nothing.</p>
+ * <p>Needs a logged-in character. Run it with
+ * {@code :core:harnessTest -PharnessTests=*LiveGameUiP2SmokeTest*}, which sets
+ * {@code botwithus.smoke.live}; the harness runs it as {@code -HostTests "*LiveGameUiP2*"}.
+ * Draws on screen for a few seconds and clicks nothing.</p>
  */
 class LiveGameUiP2SmokeTest {
 

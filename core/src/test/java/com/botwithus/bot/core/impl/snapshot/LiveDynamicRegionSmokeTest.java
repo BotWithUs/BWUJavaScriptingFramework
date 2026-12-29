@@ -31,7 +31,8 @@ import static org.junit.jupiter.api.Assertions.fail;
  * player-owned house is the easiest) exercises the populated path and the log
  * line reports the grid so it can be eyeballed against the RE capture.</p>
  *
- * <p>Disabled by default — opt in with {@code -Dbotwithus.smoke.live=true}.
+ * <p>Disabled by default — run it with {@code :core:liveSmokeTest}, which sets
+ * {@code botwithus.smoke.live}.
  * Requires the NXTLibrary DLL injected into a running client; the pid is
  * chosen by {@link LiveAgent}.</p>
  */

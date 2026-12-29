@@ -45,8 +45,9 @@ import static org.junit.jupiter.api.Assertions.fail;
  * {@link #otherPlayersHaveNames} skips on a quiet world, but only once the read has proved itself
  * by returning the local player's own row ({@link OtherPlayersInView}).</p>
  *
- * <p>Opt in with {@code -Dbotwithus.smoke.live=true} ({@code :core:harnessTest} sets it); pin the
- * client with {@code -Dbotwithus.harness.pid=<pid>}, and point at the cache with
+ * <p>Run it with {@code :core:harnessTest -PharnessTests=*LiveV24FieldsSmokeTest*}, which sets
+ * {@code botwithus.smoke.live}; pin the client with
+ * {@code -Dbotwithus.harness.pid=<pid>}, and point at the cache with
  * {@code -Dnxtcache.dll=} / {@code -Dnxtcache.path=}.</p>
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)

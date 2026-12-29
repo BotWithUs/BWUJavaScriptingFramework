@@ -29,7 +29,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * {@code take_screenshot} now answers a PNG; the two stream methods are
  * still stubs.</p>
  *
- * <p>Disabled by default — opt in with {@code -Dbotwithus.smoke.live=true}.
+ * <p>Disabled by default — run it with {@code :core:liveSmokeTest}, which sets
+ * {@code botwithus.smoke.live}.
  * Requires the rebuilt NXTLibrary DLL injected into a running game client.</p>
  */
 class LiveStaleRpcSmokeTest {

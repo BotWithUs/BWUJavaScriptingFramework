@@ -38,7 +38,8 @@ $maySkip = @{
 }
 
 # One top-level type per file, so the class named after the file is all there is to check.
-$topLevelType = '^(?:(?:public|final|abstract|sealed|non-sealed|strictfp)\s+)*(?:class|record|enum|interface|@interface)\s+\w+'
+# Annotations may stand on the same line, before the modifiers.
+$topLevelType = '^(?:@(?!interface\b)[\w.]+(?:\(.*\))?\s+)*(?:(?:public|final|abstract|sealed|non-sealed|strictfp)\s+)*(?:class|record|enum|interface|@interface)\s+\w+'
 
 function New-Test($class, $module, $task, $types) {
     [pscustomobject]@{ Class = $class; Module = $module; Task = $task; TopLevelTypes = $types }

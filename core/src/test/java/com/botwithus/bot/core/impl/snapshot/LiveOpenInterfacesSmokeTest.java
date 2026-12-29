@@ -36,7 +36,9 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  * listed interface is open with that open type, e.g. {@code 517:0} for the bank as a modal.
  * Every open interface is logged as {@code id(type,cs2)} either way.</p>
  *
- * <p>Disabled by default; opt in with {@code -Dbotwithus.smoke.live=true}.
+ * <p>Disabled by default; run it with {@code :core:liveSmokeTest}, or with
+ * {@code :core:harnessTest -PharnessTests=*LiveOpenInterfacesSmokeTest*} to pass either
+ * property above. Both tasks set {@code botwithus.smoke.live}.
  * The client is chosen by {@link LiveAgent}: {@code -Dbotwithus.harness.pid=<pid>} pins
  * it, and without that only a lone visible agent is used.</p>
  */

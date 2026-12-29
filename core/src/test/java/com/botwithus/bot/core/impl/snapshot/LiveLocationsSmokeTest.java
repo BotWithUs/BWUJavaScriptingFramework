@@ -24,8 +24,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * shared-memory mapping and asserts that {@code snapshot.locations()} and
  * {@code snapshot.sceneVersion()} return sane values from real game memory.
  *
- * <p>Disabled by default — opt in with
- * {@code -Dbotwithus.smoke.live=true}. Requires the NXTLibrary DLL to be
+ * <p>Disabled by default — run it with {@code :core:liveSmokeTest}, which sets
+ * {@code botwithus.smoke.live}. Requires the NXTLibrary DLL to be
  * injected into a running game client, chosen by {@link LiveAgent}.</p>
  */
 class LiveLocationsSmokeTest {

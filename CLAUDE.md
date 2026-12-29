@@ -113,7 +113,11 @@ no pipe, `:cli:run` keeps auto-connect off). Only an absent property is unpinned
 - **Live tests** choose with `core/src/test/.../test/LiveAgent` (`attachOrFail()`),
   a JUnit layer over `AgentPin`. A requested live run with no client, or a refusal, fails.
   An opt-in property (`botwithus.smoke.*`, `botwithus.live.*`) on a test task that would
-  drop it stops the build and names the task to use.
+  drop it stops the build and names the task to use. So does one that is blank, or an on/off
+  one that is not exactly `true` or `false`: a new property that carries a value goes in
+  `valueOptIns` in the root `build.gradle.kts`. A path option (`-Dnxtcache.dll`,
+  `-Dbotwithus.gameval`, `-Dworldwalker.*`) that a test task takes must exist, since the
+  host would fall back to the installed file.
   `core/build.gradle.kts` forwards the pid to every `Test` task; `liveAgentPinTest`
   (part of `check`) reruns `LiveAgentTest` with an impossible pid so the forwarding and
   the refusal path are exercised on every build.

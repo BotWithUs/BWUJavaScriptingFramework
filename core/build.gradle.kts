@@ -81,6 +81,9 @@ tasks.named<Test>("test") {
     // Only the DLL is forwarded, not the cache source, so discovery still runs:
     //   ./gradlew :core:test -Dnxtcache.dll=<path to NXTCache.dll>
     System.getProperty("nxtcache.dll")?.let { systemProperty("nxtcache.dll", it) }
+    // Gradle sees the path, not the file: one rebuilt in place must be tested again.
+    val namesAFile = listOf("botwithus.gameval", "nxtcache.dll").any { it in systemProperties }
+    outputs.upToDateWhen { !namesAFile }
     // sqlite-jdbc System.load()s its native lib when the gameval tests open an
     // index; without this the JVM prints a restricted-method warning per fork.
     jvmArgs("--enable-native-access=ALL-UNNAMED")
@@ -227,12 +230,21 @@ tasks.register<Test>("worldwalkerE2ETest") {
     description = "End-to-end Panama upcall test against a real worldwalker.dll + artifact"
     group = "verification"
     useJUnitPlatform()
-    // Forward the WW locators to the test JVM. The two @EnabledIfSystemProperty
-    // gates on WorldWalkerExecutorE2ETest cause the case to skip cleanly when
-    // either prop is missing, so this task is safe to run unconditionally.
+    // Forward the WW locators to the test JVM. Each class is off without the DLL and
+    // its own artifact, so a run without the DLL, or with no artifact, would skip
+    // everything and pass. One artifact is enough: it asks for its own class only.
     jvmArgs("--enable-native-access=ALL-UNNAMED")
-    listOf("worldwalker.dll", "worldwalker.testArtifact", "worldwalker.f2pArtifact").forEach { key ->
+    val dll = "worldwalker.dll"
+    val artifacts = listOf("worldwalker.testArtifact", "worldwalker.f2pArtifact")
+    (artifacts + dll).forEach { key ->
         System.getProperty(key)?.let { systemProperty(key, it) }
+    }
+    val canTest = dll in systemProperties && artifacts.any { it in systemProperties }
+    doFirst {
+        if (!canTest) {
+            throw GradleException("worldwalkerE2ETest would skip every test: it needs -D$dll=<path> and " +
+                    artifacts.joinToString(" or ") { "-D$it=<path>" } + ".")
+        }
     }
     testLogging {
         events("passed", "failed", "skipped", "standard_out", "standard_error")
@@ -244,6 +256,8 @@ tasks.register<Test>("worldwalkerE2ETest") {
         includeTestsMatching("com.botwithus.bot.core.worldwalker.WorldWalkerExecutorE2ETest")
         includeTestsMatching("com.botwithus.bot.core.worldwalker.WorldWalkerFreeToPlayE2ETest")
     }
+    // The verdict depends on the DLL and artifact on disk; Gradle sees only their paths.
+    outputs.upToDateWhen { false }
 }
 
 tasks.register<Test>("liveDialogSelectTest") {
@@ -377,7 +391,7 @@ tasks.register<Test>("harnessTest") {
     // botwithus.live.expectOpenIfaces names the
     // interfaces the caller opened first, for LiveOpenInterfacesSmokeTest, and
     // botwithus.live.expectOpenIfaceTypes the open type each must have (<id>:<type>).
-    listOf("nxtcache.dll", "nxtcache.path", "nxtcache.live",
+    listOf("nxtcache.dll", "nxtcache.path", "nxtcache.live", "botwithus.gameval",
            "worldwalker.dll", "worldwalker.artifact", "worldwalker.teleports", "botwithus.live.walks",
            "botwithus.live.groundItems", "botwithus.live.groundItemId",
            "botwithus.live.expectOpenIfaces",
@@ -455,8 +469,7 @@ val PRODUCER_HEADER_DRIFT_TEST = "com.botwithus.bot.core.shm.ProducerHeaderDrift
 // to (ProducerHeaderDriftTest.BOUND_PRODUCER_SHA), or at -Pbotwithus.producer.rev.
 // Needs a producer checkout:
 //   ./gradlew :core:producerHeaderDriftTest -Pbotwithus.producer.repo=<path> [-Pbotwithus.producer.rev=<sha>]
-// It defaults to the sibling ../NXTLibrary and reports skipped (not run) when
-// there is none.
+// It defaults to the sibling ../NXTLibrary and fails when there is none.
 tasks.register<Test>("producerHeaderDriftTest") {
     description = "Compare Layout with the producer's SharedLayout.h at the bound revision"
     group = "verification"
@@ -489,8 +502,7 @@ val DEV_SCOPE_PROPERTY = "botwithus.dev.serviceScope"
 // The vendored fixtures (src/test/resources/launcher-protocol) against the
 // launcher repository at the sha VENDOR.md names. Needs a launcher checkout:
 //   ./gradlew :core:launcherFixtureDriftTest [-Pbotwithus.launcher.repo=<path>]
-// It defaults to the sibling ../BotWithUs-Launcher and reports skipped (not
-// run) when there is none.
+// It defaults to the sibling ../BotWithUs-Launcher and fails when there is none.
 tasks.register<Test>("launcherFixtureDriftTest") {
     description = "Compare the vendored launcher protocol fixtures with the launcher repo"
     group = "verification"
@@ -506,6 +518,8 @@ tasks.register<Test>("launcherFixtureDriftTest") {
     filter {
         includeTestsMatching(LAUNCHER_DRIFT_TEST)
     }
+    // The verdict depends on another repository, not on inputs Gradle can see.
+    outputs.upToDateWhen { false }
 }
 
 // The service scope read through Panama, against whoami and tasklist and any

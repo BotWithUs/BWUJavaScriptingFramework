@@ -61,8 +61,9 @@ import static org.junit.jupiter.api.Assertions.fail;
  * counted (unless {@value #KEEP_CONTROL_ENV} is set) and its contents are never
  * printed.</p>
  *
- * <p>Opt in with {@code -Dbotwithus.smoke.live=true}; {@code -Dbotwithus.harness.pid}
- * pins the client. Files land under {@code build/live-runlogs/}.</p>
+ * <p>Run it with {@code :core:harnessTest -PharnessTests=*LiveScriptRunLogSmokeTest*},
+ * which sets {@code botwithus.smoke.live}; {@code -Dbotwithus.harness.pid} pins the client.
+ * Files land under {@code build/live-runlogs/}.</p>
  */
 class LiveScriptRunLogSmokeTest {
 

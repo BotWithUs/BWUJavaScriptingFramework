@@ -29,7 +29,8 @@ import static org.junit.jupiter.api.Assertions.fail;
  * sentinel that answers {@code {}} is indistinguishable from a working walker
  * at the call site, which is exactly the failure mode the removal closed.</p>
  *
- * <p>Disabled by default — opt in with {@code -Dbotwithus.smoke.live=true}.
+ * <p>Disabled by default — run it with {@code :core:liveSmokeTest}, which sets
+ * {@code botwithus.smoke.live}.
  * Requires the rebuilt agent injected into a running game client.</p>
  */
 class LiveRetiredWalkerRpcTest {

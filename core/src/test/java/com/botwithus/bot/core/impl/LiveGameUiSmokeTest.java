@@ -67,9 +67,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * </ul>
  *
  * <p>Needs a logged-in character: {@code TOPLEVEL_V2__GAME_AREA} exists only in
- * the world. Opt in with {@code -Dbotwithus.smoke.live=true}; the harness runs it
- * as {@code -HostTests "*LiveGameUi*"}. Draws on screen for a few seconds and
- * clicks nothing.</p>
+ * the world. Run it with {@code :core:harnessTest -PharnessTests=*LiveGameUiSmokeTest*},
+ * which sets {@code botwithus.smoke.live}; the harness runs it as
+ * {@code -HostTests "*LiveGameUi*"}. Draws on screen for a few seconds and clicks nothing.</p>
  */
 class LiveGameUiSmokeTest {
 
