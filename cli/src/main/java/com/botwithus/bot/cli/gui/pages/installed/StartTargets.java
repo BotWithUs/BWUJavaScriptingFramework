@@ -43,6 +43,7 @@ public final class StartTargets {
                                                  RunnerState state) {
         return switch (state) {
             case RUNNING, STALLED -> target(client, Eligibility.ALREADY_RUNNING, "already running");
+            case START_WAITING -> target(client, Eligibility.ALREADY_RUNNING, "already starting");
             case CUT_OFF -> target(client, Eligibility.SHUTTING_DOWN, "still shutting down");
             case CRASHED -> target(client, Eligibility.AVAILABLE, "crashed here");
             case STOPPED -> target(client, Eligibility.AVAILABLE, "stopped here");

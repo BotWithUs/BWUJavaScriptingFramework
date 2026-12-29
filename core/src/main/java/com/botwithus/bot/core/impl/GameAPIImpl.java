@@ -105,6 +105,7 @@ import com.botwithus.bot.api.snapshot.GameSnapshot;
 import com.botwithus.bot.api.snapshot.LocalPlayer;
 import com.botwithus.bot.api.snapshot.Skill;
 import com.botwithus.bot.core.cache.NXTCache;
+import com.botwithus.bot.core.cache.NxtCacheLibrary;
 import com.botwithus.bot.core.cache.VarpCacheInfo;
 import com.botwithus.bot.core.util.NativeCache;
 import com.botwithus.bot.core.rpc.RpcClient;
@@ -163,6 +164,12 @@ public class GameAPIImpl implements GameAPI {
      */
     private static final String HOST_OWNER = "<host>";
 
+    /** What a config-type lookup says when {@code NXTCache.dll} works and there is still no cache. */
+    private static final String NO_GAME_CACHE = "NXTCache.dll itself works; the game cache is what is missing or "
+            + "did not open. The NXTCache line in the startup log gives the reason. The host never downloads "
+            + "the cache: start the game once on this PC so that it does, then connect again. "
+            + "-Dnxtcache.path=<cache dir> names a different folder.";
+
     /**
      * Rows per {@code debug_draw_list} request. The producer defaults to and caps
      * at this, so asking for more is not an error but buys nothing; {@link #drawList()}
@@ -200,6 +207,7 @@ public class GameAPIImpl implements GameAPI {
 
     private final RpcClient rpc;
     private final KeyboardBinding keyboard;
+    private final KeyHoldBinding keyHolds;
     private final NXTCache cache;
 
     /**
@@ -323,7 +331,7 @@ public class GameAPIImpl implements GameAPI {
 
     /**
      * The process-wide tag of management-script threads, read for plugin-UI
-     * ownership only; see {@link #setManagementCallerTag}.
+     * and held-key ownership only; see {@link #setManagementCallerTag}.
      */
     private volatile ManagementCallerTag managementCallerTag;
 
@@ -458,8 +466,9 @@ public class GameAPIImpl implements GameAPI {
         this.stubGuard = stubGuard;
         this.eventPublisher = eventPublisher;
         this.gamevals = gamevals;
-        this.gameUiBinding = new GameUiBinding(rpc, () -> scriptGate, () -> managementCallerTag, HOST_OWNER,
-                UiEventDispatcher.DEFAULT_CAPACITY);
+        OwnerTags ownerTags = new OwnerTags(() -> scriptGate, () -> managementCallerTag, HOST_OWNER);
+        this.keyHolds = new KeyHoldBinding(rpc, ownerTags, System::nanoTime);
+        this.gameUiBinding = new GameUiBinding(rpc, ownerTags, UiEventDispatcher.DEFAULT_CAPACITY);
         this.gameUiFacade = new GameUi(this, gamevals);
     }
 
@@ -656,22 +665,21 @@ public class GameAPIImpl implements GameAPI {
 
     /**
      * The host resolves its own cache source, so reaching this throw means the
-     * open itself failed rather than that nobody passed a flag — most often a
-     * missing {@code NXTCache.dll}, or no local game cache (the host never reads
-     * the cache over the network). The message names those, because naming
-     * {@code -Dnxtcache.path} sent the last reader looking for a flag that has
-     * not been required since {@code NXTCache.openForHost()} landed.
+     * open itself failed rather than that nobody passed a flag: either
+     * {@code NXTCache.dll} cannot be used, or there is no local game cache (the host
+     * never reads the cache over the network). The message says which.
      */
     private NXTCache requireCache() {
         if (cache == null) {
-            throw new IllegalStateException(
-                    "Config-type lookup requires NXTCache, and this host failed to open one. "
-                            + "Check the startup log for the NXTCache line: the usual causes are "
-                            + "a missing NXTCache.dll in ~/.botwithus/native/ and no local game "
-                            + "cache (it is never fetched over the network). "
-                            + "-Dnxtcache.path=<cache dir> overrides the discovered source.");
+            throw new IllegalStateException(noCacheMessage(NxtCacheLibrary.unusableReason()));
         }
         return cache;
+    }
+
+    /** What a lookup says without a cache: the DLL's fault when there is one, else that the cache is missing. */
+    static String noCacheMessage(Optional<String> libraryFault) {
+        return "Config-type lookup requires NXTCache, and this host failed to open one. "
+                + libraryFault.orElse(NO_GAME_CACHE);
     }
 
     // ---------------------------------------------------------------- System
@@ -1200,6 +1208,16 @@ public class GameAPIImpl implements GameAPI {
     @Override
     public KeyResult sendKey(int virtualKey, int holdMs) {
         return keyboard.sendKey(virtualKey, holdMs);
+    }
+
+    @Override
+    public KeyResult holdKey(int virtualKey, int maxHoldMs) {
+        return keyHolds.holdKey(virtualKey, maxHoldMs);
+    }
+
+    @Override
+    public boolean releaseKey() {
+        return keyHolds.releaseKey();
     }
 
     @Override
@@ -2416,33 +2434,37 @@ public class GameAPIImpl implements GameAPI {
 
     /**
      * Destroys every plugin-UI handle {@code scriptName} made on this connection,
-     * one {@code ui.destroy} each, and drops its {@code ui.event} listeners. Wired
+     * one {@code ui.destroy} each, and drops its {@code ui.event} listeners. First
+     * releases the key it still holds with {@code holdKey}, if any. Wired
      * to the script runtime's stop, crash, unload and revoke paths, so a script's
      * UI never outlives it while the scripts sharing its pipe keep theirs.
      *
      * @return how many handles the agent removed
      */
     public int releaseGameUi(String scriptName) {
+        keyHolds.releaseOwner(scriptName);
         return gameUiBinding.releaseOwner(scriptName);
     }
 
     /**
-     * Makes {@code run} the owner's current plugin-UI run and lets it create again
-     * after an earlier run was released. Called at the start of every run, before any
+     * Makes {@code run} the owner's current run and lets it create plugin UI and hold
+     * keys again after an earlier run was released. Called at the start of every run, before any
      * script code.
      */
     public void openGameUi(String owner, long run) {
+        keyHolds.openOwner(owner, run);
         gameUiBinding.openOwner(owner, run);
     }
 
     /**
      * Releases one run of {@code owner}, as {@link #releaseGameUi(String)}, unless a
      * newer run of it has opened since: then it does nothing, so a quarantined run's
-     * late cleanup cannot destroy its replacement's components.
+     * late cleanup cannot destroy its replacement's components or release its key.
      *
      * @return how many handles the agent removed
      */
     public int releaseGameUi(String owner, long run) {
+        keyHolds.releaseOwner(owner, run);
         return gameUiBinding.releaseOwner(owner, run);
     }
 

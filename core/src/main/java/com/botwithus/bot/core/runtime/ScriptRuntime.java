@@ -69,7 +69,8 @@ public class ScriptRuntime {
     private volatile Consumer<String> onStopAsked = name -> { };
     private volatile Supplier<PipeLink> pipeLink = () -> PipeLink.UNWIRED;
     private Function<String, ScriptContextPublisher> publisherFactory;
-    private ScriptGate scriptGate;
+    /** Read by every script callback, on whatever thread it arrives. */
+    private volatile ScriptGate scriptGate;
     /** Written under {@link #registrationLock}. */
     private RunnerListener runnerListener = RunnerListener.NONE;
     /**
@@ -404,10 +405,11 @@ public class ScriptRuntime {
                 runner.setEventUnsubscriber(scoped.bus()::unsubscribeAll);
             }
             if (scoped.messages() != null) {
-                runner.setMessageUnsubscriber(scoped.messages()::unsubscribeAll);
+                runner.setMessageScope(scoped.messages()::openForRun);
             }
             if (scoped.voice() != null) {
                 runner.setVoiceReleaser(scoped.voice()::closeAll);
+                runner.setVoiceOpener(scoped.voice()::openForRun);
             }
             runner.setUiLifecycle(new ScriptUiLifecycle(
                     () -> gameUiLifecycle.runIds().getAsLong(),
@@ -460,9 +462,10 @@ public class ScriptRuntime {
         // Always scope both buses, publisher factory or not: they are what let
         // cleanup take back the script's subscriptions, and a script whose
         // listeners or ISC handlers outlive it keeps acting on the game after Stop.
-        ScopedEventBus bus = new ScopedEventBus(impl.getEventBus());
-        ScopedMessageBus messages = new ScopedMessageBus(impl.getMessageBus());
         String name = resolveScriptName(script);
+        ScriptCaller caller = new ScriptCaller(() -> scriptGate, name);
+        ScopedEventBus bus = new ScopedEventBus(impl.getEventBus(), caller);
+        ScopedMessageBus messages = new ScopedMessageBus(impl.getMessageBus(), caller);
         ScriptVoice voice = voiceGate.forScript(impl.getVoiceInput(), ScriptIdentity.of(script.getClass(), name));
         // Bound straight to the runner's own liveness state, which is created
         // here and handed to the runner below. isStopRequested() is documented
@@ -482,7 +485,7 @@ public class ScriptRuntime {
                 .withStopSignal(liveness::isStopRequested)
                 .withStopCallback(() -> stopOwnRun(name, liveness))
                 .withControls(liveness.pauseGate(), settings)
-                .withVoiceInput(voice);
+                .withVoiceInput(new CallerVoiceInput(voice, caller));
         Function<String, ScriptContextPublisher> factory = this.publisherFactory;
         if (factory == null) {
             return new ScopedContext(scoped, bus, messages, voice);
@@ -606,7 +609,8 @@ public class ScriptRuntime {
     /**
      * Stops a running script because someone asked for it.
      *
-     * @return whether it was running. One the broken pipe had already ended was not, but
+     * @return whether it was running or about to: a start that waits for the previous run
+     *         to end is taken back. One the broken pipe had already ended was not, but
      *         the callbacks are still told, since it is now not wanted either
      */
     public boolean stopScript(String name) {
@@ -614,7 +618,11 @@ public class ScriptRuntime {
         if (runner == null) {
             return false;
         }
-        boolean isStopped = stopRunner(runner);
+        boolean isStopped = runner.cancelWaitingStart();
+        if (isStopped) {
+            log.info("Took back the waiting start of {}", runner.getScriptName());
+        }
+        isStopped |= stopRunner(runner);
         if (isStopped || runner.isCutOff()) {
             tell(onStopAsked, runner.getScriptName());
             fireStateChange();
@@ -647,12 +655,15 @@ public class ScriptRuntime {
                 + "belongs to a different runner", name);
     }
 
-    /** Stops a runner that is actually running, and reports whether it did. Tells no callback. */
+    /**
+     * Stops a runner that is actually running, and reports whether it did. Tells no callback,
+     * and leaves a waiting start alone: a run may stop itself after someone restarted it.
+     */
     private static boolean stopRunner(ScriptRunner runner) {
         if (!runner.isRunning()) {
             return false;
         }
-        runner.stop();
+        runner.stopRun();
         log.info("Stopped script: {}", runner.getScriptName());
         return true;
     }
@@ -660,11 +671,16 @@ public class ScriptRuntime {
     /**
      * Removes a stopped runner. Refuses while the script's thread is still
      * alive — a quarantined zombie must stay in the list, or it becomes
-     * invisible again while it is still running.
+     * invisible again while it is still running. A start waiting for that thread is
+     * taken back either way.
      */
     public boolean removeScript(String name) {
         ScriptRunner runner = findRunner(name);
-        if (runner == null || runner.isRunning() || runner.isThreadAlive()) {
+        if (runner == null) {
+            return false;
+        }
+        runner.cancelWaitingStart();
+        if (runner.isRunning() || runner.isThreadAlive()) {
             return false;
         }
         runner.dispose();

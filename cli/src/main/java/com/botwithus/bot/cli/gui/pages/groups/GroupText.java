@@ -2,6 +2,7 @@ package com.botwithus.bot.cli.gui.pages.groups;
 
 import com.botwithus.bot.cli.events.ClientKey;
 
+import com.botwithus.bot.cli.gui.runners.RunnerStatus;
 import java.time.Duration;
 import java.util.List;
 import java.util.Locale;
@@ -78,6 +79,7 @@ public final class GroupText {
             case CUT_OFF -> "Cut off";
             case STALLED -> "Stalled";
             case RUNNING -> "Running";
+            case START_WAITING -> RunnerStatus.START_WAITING_TEXT;
             case STOPPED -> "Stopped";
             case QUEUED -> "Queued";
         };

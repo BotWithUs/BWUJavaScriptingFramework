@@ -5,6 +5,8 @@ import com.botwithus.bot.api.ScriptContext;
 import com.botwithus.bot.api.ScriptManifest;
 import com.botwithus.bot.api.script.ScriptManager;
 import com.botwithus.bot.api.script.ScriptScheduler;
+import com.botwithus.bot.core.runtime.ConnectionContext;
+import com.botwithus.bot.core.runtime.ScriptGate;
 import com.botwithus.bot.core.runtime.ScriptRuntime;
 import com.botwithus.bot.core.runtime.ScriptWaits;
 import org.junit.jupiter.api.AfterEach;
@@ -16,6 +18,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
@@ -80,6 +83,22 @@ class ScriptSchedulerImplTest {
         observed.runAfter(HOLD, Duration.ZERO);
         assertTrue(held.await(ScriptWaits.LIMIT_MS, TimeUnit.MILLISECONDS), "the scheduler never ran");
         return release;
+    }
+
+    @Test
+    void schedulerThread_isTheHosts_whicheverScriptSchedulesFirst() throws Exception {
+        ScriptGate gate = new ScriptGate();
+        CompletableFuture<String> startedAs = new CompletableFuture<>();
+        doAnswer(call -> startedAs.complete(gate.current() + " on " + ConnectionContext.get()))
+                .when(calls).start(MARKER);
+        ConnectionContext.set("BotWithUs_1");
+        try {
+            gate.runAs("Alpha", () -> observed.runAfter(MARKER, Duration.ZERO));
+        } finally {
+            ConnectionContext.clear();
+        }
+
+        assertEquals("null on BotWithUs_1", startedAs.get(ScriptWaits.LIMIT_MS, TimeUnit.MILLISECONDS));
     }
 
     /** Waits until the observed scheduler has run everything due up to {@code delay} from now. */

@@ -74,8 +74,17 @@ public final class ClientLauncherImpl implements HostClientLauncher, AutoCloseab
         PendingLaunch launch = new PendingLaunch(clientId);
         pending.put(clientId, launch);
         launch.outcome.whenComplete((outcome, failure) -> pending.remove(clientId, launch));
-        Thread.ofVirtual().name("launcher-launch-sync").start(() -> reconcile(launch));
+        startSync(launch);
         return launch;
+    }
+
+    /**
+     * Follows the launch up on a thread that inherits nothing. A management script may be
+     * calling, and everything the attach starts for the new client would inherit in turn.
+     */
+    private void startSync(PendingLaunch launch) {
+        Thread.ofVirtual().name("launcher-launch-sync").inheritInheritableThreadLocals(false)
+                .start(() -> reconcile(launch));
     }
 
     @Override
@@ -121,8 +130,7 @@ public final class ClientLauncherImpl implements HostClientLauncher, AutoCloseab
             case LauncherEvent.ClientStarted started -> onStarted(started.client());
             case LauncherEvent.ClientStateChanged changed -> onStateChanged(changed);
             case LauncherEvent.ClientExited exited -> onExited(exited);
-            case LauncherEvent.ServiceRestored _ -> pending.values().forEach(p ->
-                    Thread.ofVirtual().name("launcher-launch-sync").start(() -> reconcile(p)));
+            case LauncherEvent.ServiceRestored _ -> pending.values().forEach(this::startSync);
             default -> {
                 // Not about a launch this host is waiting on.
             }
@@ -144,7 +152,7 @@ public final class ClientLauncherImpl implements HostClientLauncher, AutoCloseab
         }
         switch (changed.state()) {
             // The event carries no pid; client.status does.
-            case INJECTED -> Thread.ofVirtual().name("launcher-launch-sync").start(() -> reconcile(launch));
+            case INJECTED -> startSync(launch);
             case FAILED -> launch.complete(new LaunchOutcome.Failed(changed.code().orElse("launch_failed"),
                     changed.message().orElse("the launch failed")));
             default -> {

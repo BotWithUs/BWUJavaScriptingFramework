@@ -127,7 +127,8 @@ public final class LiveInspectorSource implements InspectorSource {
     private InspectorTarget targetFor(ClientScript subject, Connection conn, ScriptRunner runner) {
         String name = runner.getScriptName();
         List<ConfigField> fields = ScriptCode.fields(runner::getConfigFields, name);
-        ScriptUI ui = ScriptCode.ui(() -> runner.getScript().getUI(), name);
+        ScriptUI ui = OwnedScriptUi.of(ScriptCode.ui(() -> runner.getScript().getUI(), name),
+                runner::runAsScript);
         return new InspectorTarget(subject, "on " + account(conn) + " · " + conn.getName(),
                 ScriptInfo.of(runner.getManifest(), name, fields.size(), ui != null), fields,
                 runner::getCurrentConfig, runner::applyConfig, ui, itemNamesOf(conn)::of, runner::isDisposed,
@@ -142,7 +143,8 @@ public final class LiveInspectorSource implements InspectorSource {
     private InspectorTarget targetFor(ManagementScript subject, ManagementScriptRunner runner) {
         String name = runner.getScriptName();
         List<ConfigField> fields = ScriptCode.fields(runner::getConfigFields, name);
-        ScriptUI ui = ScriptCode.ui(() -> runner.getScript().getUI(), name);
+        ScriptUI ui = OwnedScriptUi.of(ScriptCode.ui(() -> runner.getScript().getUI(), name),
+                runner::runAsScript);
         ScriptInfo info = ScriptInfo.of(runner.getManifest(), name, fields.size(), ui != null);
         List<Target> pickable = pickableTargets(name);
         Optional<Target> picked = subject.settingsFor().filter(pickable::contains);

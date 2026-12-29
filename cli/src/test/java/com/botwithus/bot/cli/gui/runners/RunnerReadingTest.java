@@ -22,7 +22,10 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-/** The one rule every page uses: cut off, then stalled, then running, then a crash of this run, then stopped. */
+/**
+ * The one rule every page uses: cut off, then a waiting start, then stalled, then running,
+ * then a crash of this run, then stopped.
+ */
 class RunnerReadingTest {
 
     private static final Instant STARTED = Instant.parse("2026-09-26T10:00:00Z");
@@ -30,7 +33,7 @@ class RunnerReadingTest {
 
     private static RunnerReading reading(boolean isRunning, Liveness liveness, Instant startedAt,
                                          Optional<LastCrash> crash) {
-        return new RunnerReading(isRunning, liveness, Optional.ofNullable(startedAt), crash);
+        return new RunnerReading(isRunning, liveness, Optional.ofNullable(startedAt), crash, false);
     }
 
     private static Optional<LastCrash> crashAt(Instant when) {
@@ -52,6 +55,22 @@ class RunnerReadingTest {
                 () -> assertEquals(RunnerStatus.STALLED, reading(true, Liveness.STALLED, STARTED, NO_CRASH).status()),
                 () -> assertEquals(RunnerStatus.STALLED,
                         reading(false, Liveness.STALLED, STARTED, crashAt(STARTED.plusSeconds(1))).status()));
+    }
+
+    @Test
+    void aWaitingStart_winsOverHowTheLastRunEnds_butNotOverACutOff() {
+        Optional<Instant> started = Optional.of(STARTED);
+        Optional<LastCrash> crash = crashAt(STARTED.plusSeconds(1));
+
+        assertAll(
+                () -> assertEquals(RunnerStatus.START_WAITING,
+                        new RunnerReading(false, Liveness.LIVE, started, crash, true).status()),
+                () -> assertEquals(RunnerStatus.START_WAITING,
+                        new RunnerReading(false, Liveness.STALLED, started, crash, true).status()),
+                () -> assertEquals(RunnerStatus.CUT_OFF,
+                        new RunnerReading(false, Liveness.REVOKED, started, crash, true).status()),
+                () -> assertEquals(RunnerStatus.RUNNING,
+                        new RunnerReading(true, Liveness.LIVE, started, crash, true).status(), "it began meanwhile"));
     }
 
     @Test
@@ -104,6 +123,8 @@ class RunnerReadingTest {
                 () -> assertEquals(RunnerStatus.CRASHED, RunnerReading.of(stopped).status()),
                 () -> assertEquals(RunnerStatus.RUNNING, RunnerReading.of(running).status()));
         verify(running, never()).health();
+        when(stopped.isStartWaiting()).thenReturn(true);
+        assertEquals(RunnerStatus.START_WAITING, RunnerReading.of(stopped).status());
     }
 
     @Test
@@ -113,6 +134,7 @@ class RunnerReadingTest {
                 () -> assertTrue(RunnerStatus.CRASHED.isProblem() && !RunnerStatus.CRASHED.isActive()),
                 () -> assertTrue(RunnerStatus.CUT_OFF.isProblem() && !RunnerStatus.CUT_OFF.isActive()),
                 () -> assertTrue(!RunnerStatus.RUNNING.isProblem() && RunnerStatus.RUNNING.isActive()),
+                () -> assertTrue(!RunnerStatus.START_WAITING.isProblem() && RunnerStatus.START_WAITING.isActive()),
                 () -> assertTrue(!RunnerStatus.STOPPED.isProblem() && !RunnerStatus.STOPPED.isActive()));
     }
 }

@@ -335,9 +335,9 @@ public class Connection {
         return pipe.isOpen();
     }
 
-    /** Returns true if any scripts are currently running on this connection. */
+    /** Returns true if any scripts are running on this connection, or about to. */
     public boolean hasRunningScripts() {
-        return runtime.getRunners().stream().anyMatch(ScriptRunner::isRunning);
+        return runtime.getRunners().stream().anyMatch(runner -> runner.isStartWaiting() || runner.isRunning());
     }
 
     /** Stop all scripts AND close the connection. */

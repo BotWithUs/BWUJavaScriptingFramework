@@ -184,10 +184,10 @@ public class ManagementScriptRuntime {
         return null;
     }
 
-    /** Stops a running management script by name. */
+    /** Stops a management script that runs, or whose start waits for its previous run, by name. */
     public boolean stopScript(String name) {
         ManagementScriptRunner runner = findRunner(name);
-        if (runner != null && runner.isRunning()) {
+        if (runner != null && (runner.isStartWaiting() || runner.isRunning())) {
             runner.stop();
             log.info("Stopped: {}", runner.getScriptName());
             fireStateChange();

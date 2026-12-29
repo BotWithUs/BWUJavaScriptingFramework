@@ -62,12 +62,19 @@ public final class RunnerLiveness {
      * without it the watchdog would see a stop from long ago and quarantine the
      * freshly-started thread, and {@link #isStopRequested()} would be true on
      * the new run's first loop.
+     *
+     * @return {@code false}, with nothing cleared, if the previous run was cut off: such a
+     *         runner never starts again
      */
-    public void resetForRestart() {
+    public synchronized boolean resetForRestart() {
+        if (state.get().isTerminal()) {
+            return false;
+        }
         stopRequestedNanos.set(UNSET_NANOS);
         loopStartNanos = UNSET_NANOS;
         state.set(Liveness.LIVE);
         pause.resume();
+        return true;
     }
 
     /** The runner's pause switch; the same object its script's context pauses. */
@@ -139,5 +146,18 @@ public final class RunnerLiveness {
      */
     public boolean markAbandoned() {
         return state.getAndSet(Liveness.ABANDONED) != Liveness.ABANDONED;
+    }
+
+    /**
+     * {@link #markRevoked} for the run whose stop ran out of time: does nothing if that run
+     * has ended after all and the runner has been reset for the next one.
+     */
+    synchronized boolean revokeStopped() {
+        return isStopRequested() && markRevoked();
+    }
+
+    /** As {@link #revokeStopped}, for {@link #markAbandoned}. */
+    synchronized boolean abandonStopped() {
+        return isStopRequested() && markAbandoned();
     }
 }

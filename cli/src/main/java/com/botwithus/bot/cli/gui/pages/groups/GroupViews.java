@@ -96,7 +96,7 @@ public final class GroupViews {
             case CRASHED -> RowAction.RESTART;
             case STOPPED -> RowAction.RUN;
             case QUEUED -> RowAction.CANCEL_QUEUED;
-            case CUT_OFF, STALLED, RUNNING -> RowAction.NONE;
+            case CUT_OFF, STALLED, RUNNING, START_WAITING -> RowAction.NONE;
         }).orElse(RowAction.NONE);
     }
 

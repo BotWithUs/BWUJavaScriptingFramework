@@ -13,7 +13,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * authority, and no one gate could revoke it. That made them indistinguishable from
  * host code, which is wrong for plugin UI: their components would never be
  * released, and they could list and destroy every other script's components. This
- * tag is consulted <em>only</em> for plugin-UI ownership, so walks and revocation
+ * tag is consulted <em>only</em> for plugin-UI and held-key ownership, so walks and revocation
  * keep their existing semantics.</p>
  *
  * <p>One instance per process, created at the composition root and handed to both
@@ -76,6 +76,24 @@ public final class ManagementCallerTag {
     /** Tags the calling thread, and any thread it later spawns, as {@code owner}. */
     public void enter(String owner) {
         current.set(owner);
+    }
+
+    /**
+     * Runs {@code action} with the calling thread tagged as {@code owner}, and puts its
+     * previous tag, or none, back afterwards.
+     */
+    public void runAs(String owner, Runnable action) {
+        String previous = current.get();
+        current.set(owner);
+        try {
+            action.run();
+        } finally {
+            if (previous != null) {
+                current.set(previous);
+            } else {
+                current.remove();
+            }
+        }
     }
 
     /** Clears the calling thread's tag. */

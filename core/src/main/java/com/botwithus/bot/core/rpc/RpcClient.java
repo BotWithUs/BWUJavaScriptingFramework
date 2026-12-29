@@ -65,12 +65,10 @@ public class RpcClient implements AutoCloseable {
     private static final int ID_RECONNECT_STRIDE = 1_000_000;
     private final ReentrantLock pipeLock = new ReentrantLock();
     private final Condition dataAvailable = pipeLock.newCondition();
-    private final ScheduledExecutorService watchdog =
-            Executors.newSingleThreadScheduledExecutor(r -> {
-                Thread t = new Thread(r, "rpc-watchdog");
-                t.setDaemon(true);
-                return t;
-            });
+    /** Its thread is created by the first call, often a script's, and inherits nothing from it. */
+    private final ScheduledExecutorService watchdog = Executors.newSingleThreadScheduledExecutor(
+            r -> Thread.ofPlatform().name("rpc-watchdog").daemon(true).inheritInheritableThreadLocals(false)
+                    .unstarted(r));
 
     private Consumer<Throwable> disconnectHandler;
     private volatile boolean running;
@@ -120,6 +118,9 @@ public class RpcClient implements AutoCloseable {
 
     /** Default per-call deadline before doCall gives up and throws RpcException. */
     public static final long DEFAULT_TIMEOUT_MS = 10_000L;
+
+    /** For calls the agent answers right away: the configured timeout alone is the deadline. */
+    private static final long NO_EXTRA_REPLY_MS = 0L;
 
     /**
      * Reader idle re-poll interval. Bounds worst-case latency for unsolicited
@@ -324,27 +325,56 @@ public class RpcClient implements AutoCloseable {
             return;
         }
         running = true;
-        String connName = this.connectionName;
         // Platform, not virtual: this is the thread every RPC response arrives
         // on, so it must never be starved by whatever else is running. A
         // virtual reader shares its carrier pool with script threads, and a
         // CPU-bound script (which is never preempted off a carrier) would
         // otherwise stall RPC for every connected client. See ScriptRunner's
         // rule-exception note and CLAUDE.md "Java rules exceptions".
-        Thread.ofPlatform().name("rpc-reader").daemon(true).start(() -> {
-            if (connName != null) {
-                ConnectionContext.set(connName);
+        Thread.ofPlatform().name("rpc-reader").daemon(true).inheritInheritableThreadLocals(false)
+                .start(forThisConnection(this::readerLoop));
+    }
+
+    /**
+     * {@code action} with its thread's output attributed to this connection. For threads
+     * that inherit nothing from whoever started them, which would be the script whose
+     * call did.
+     */
+    private Runnable forThisConnection(Runnable action) {
+        String name = this.connectionName;
+        return () -> {
+            if (name != null) {
+                ConnectionContext.set(name);
             }
-            readerLoop();
-        });
+            action.run();
+        };
     }
 
     /**
      * Synchronous RPC call. Returns the {@code "result"} field as a Map.
      */
-    @SuppressWarnings("unchecked")
     public Map<String, Object> callSync(String method, Map<String, Object> params) {
-        Map<String, Object> response = doCallWithRetry(method, params);
+        return callSync(method, params, NO_EXTRA_REPLY_MS);
+    }
+
+    /**
+     * {@link #callSync(String, Map)} for a method the agent answers only after
+     * doing something that takes a known time, such as holding a key down. This
+     * call's deadline is the configured timeout plus {@code extraReplyMs};
+     * every other call keeps the configured one.
+     *
+     * <p>The pipe lock is held until the reply arrives, so every other call on
+     * this client waits that long too.</p>
+     *
+     * @param extraReplyMs time to allow on top of {@link #getTimeout()}, in milliseconds
+     * @throws IllegalArgumentException if {@code extraReplyMs} is negative
+     */
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> callSync(String method, Map<String, Object> params, long extraReplyMs) {
+        if (extraReplyMs < 0) {
+            throw new IllegalArgumentException("extraReplyMs must not be negative, was " + extraReplyMs);
+        }
+        Map<String, Object> response = doCallWithRetry(method, params, extraReplyMs);
 
         if (response.containsKey("error") && response.get("error") != null) {
             throw new RpcRemoteException(method, String.valueOf(response.get("error")));
@@ -364,7 +394,7 @@ public class RpcClient implements AutoCloseable {
      * Synchronous call that returns the raw result value (may be Map, List, or primitive).
      */
     public Object callSyncRaw(String method, Map<String, Object> params) {
-        Map<String, Object> response = doCallWithRetry(method, params);
+        Map<String, Object> response = doCallWithRetry(method, params, NO_EXTRA_REPLY_MS);
 
         if (response.containsKey("error") && response.get("error") != null) {
             throw new RpcRemoteException(method, String.valueOf(response.get("error")));
@@ -535,16 +565,24 @@ public class RpcClient implements AutoCloseable {
         }
     }
 
+    /**
+     * Tells the disconnect handler on a thread of its own, which runs the recovery. That is
+     * the host's work, but the thread is started by whichever call found the pipe broken.
+     * If it inherited that caller's script, a recovery that outlives the script's access
+     * would be refused, and every topic lost for all scripts.
+     */
     private void notifyDisconnect(Throwable disconnectCause) {
         Consumer<Throwable> cb = this.disconnectHandler;
         if (cb == null) {
             return;
         }
-        Thread.startVirtualThread(() -> {
-            try { cb.accept(disconnectCause); } catch (RuntimeException ex) {
+        Thread.ofVirtual().inheritInheritableThreadLocals(false).start(forThisConnection(() -> {
+            try {
+                cb.accept(disconnectCause);
+            } catch (RuntimeException ex) {
                 log.warn("disconnectHandler threw: {}", ex.getMessage());
             }
-        });
+        }));
     }
 
     /**
@@ -556,8 +594,11 @@ public class RpcClient implements AutoCloseable {
      * blocking {@code ReadFile} with an IOException, which is then translated
      * to {@link RpcTimeoutException}. Without the watchdog, a server that
      * simply stops responding would hang {@code readMessage()} forever.</p>
+     *
+     * <p>The deadline is the configured timeout plus {@code extraReplyMs}, fixed
+     * once per attempt so the watchdog and the exception agree on it.</p>
      */
-    private Map<String, Object> doCall(String method, Map<String, Object> params) {
+    private Map<String, Object> doCall(String method, Map<String, Object> params, long extraReplyMs) {
         int id = idCounter.getAndIncrement();
         Map<String, Object> request = encodeRequest(method, id, params);
 
@@ -570,8 +611,9 @@ public class RpcClient implements AutoCloseable {
         ScheduledFuture<?> watchdogTask = null;
         try {
             pipe.send(MessagePackCodec.encode(request));
-            watchdogTask = scheduleWatchdog(settled);
-            return awaitMatchingResponse(method, id, settled);
+            long deadlineMs = timeoutMs + extraReplyMs;
+            watchdogTask = scheduleWatchdog(settled, deadlineMs);
+            return awaitMatchingResponse(method, id, settled, deadlineMs);
         } catch (PipeException e) {
             // The transport itself failed — most often a write rejected with
             // ERROR_NO_DATA because the agent already closed its handle. The
@@ -605,7 +647,7 @@ public class RpcClient implements AutoCloseable {
         return request;
     }
 
-    private ScheduledFuture<?> scheduleWatchdog(AtomicBoolean settled) {
+    private ScheduledFuture<?> scheduleWatchdog(AtomicBoolean settled, long deadlineMs) {
         return watchdog.schedule(() -> {
             if (settled.compareAndSet(false, true)) {
                 try {
@@ -614,7 +656,7 @@ public class RpcClient implements AutoCloseable {
                     log.debug("watchdog pipe.close threw", e);
                 }
             }
-        }, timeoutMs, TimeUnit.MILLISECONDS);
+        }, deadlineMs, TimeUnit.MILLISECONDS);
     }
 
     /**
@@ -622,14 +664,15 @@ public class RpcClient implements AutoCloseable {
      * {@link PipeException} after the watchdog has already CAS'd settled is
      * translated to {@link RpcTimeoutException}; otherwise it propagates.
      */
-    private Map<String, Object> awaitMatchingResponse(String method, int id, AtomicBoolean settled) throws PipeException {
+    private Map<String, Object> awaitMatchingResponse(String method, int id, AtomicBoolean settled,
+                                                      long deadlineMs) throws PipeException {
         while (true) {
             byte[] responseBytes;
             try {
                 responseBytes = pipe.readMessage();
             } catch (PipeException e) {
                 if (!settled.compareAndSet(false, true)) {
-                    throw new RpcTimeoutException(method, timeoutMs);
+                    throw new RpcTimeoutException(method, deadlineMs);
                 }
                 throw e;
             }
@@ -644,7 +687,7 @@ public class RpcClient implements AutoCloseable {
         }
     }
 
-    private Map<String, Object> doCallWithRetry(String method, Map<String, Object> params) {
+    private Map<String, Object> doCallWithRetry(String method, Map<String, Object> params, long extraReplyMs) {
         // Single gate for the whole game-facing surface: all three callSync*
         // methods funnel through here. Checked before the retry loop and before
         // pipeLock, so a revoked script neither retries (it can never succeed)
@@ -664,7 +707,7 @@ public class RpcClient implements AutoCloseable {
             long startNanos = System.nanoTime();
             boolean error = false;
             try {
-                Map<String, Object> result = doCall(method, params);
+                Map<String, Object> result = doCall(method, params, extraReplyMs);
                 return result;
             } catch (RpcTimeoutException e) {
                 error = true;

@@ -170,7 +170,8 @@ public final class JBotApplication {
             CacheOpening.logUnusableLibrary(e);
             return null;
         } catch (Throwable t) {
-            log.warn("NXTCache failed to open, config-type lookups will throw: {}", t.getMessage());
+            log.warn("NXTCache failed to open, config-type lookups will throw: {}",
+                    CacheOpening.describe(t));
             return null;
         }
     }

@@ -680,7 +680,7 @@ class GameAPIImplGameUiP2Test {
         @Test
         @DisplayName("L2: a reset drops every hook record, whatever reuses the numbers later")
         void reset_clearsHookRecords() {
-            GameUiBinding binding = new GameUiBinding(rpc, () -> gate, () -> null, "host", 1);
+            GameUiBinding binding = new GameUiBinding(rpc, new OwnerTags(() -> gate, () -> null, "host"), 1);
             gate.enter(ALPHA);
             long parent = binding.getComponent(IFACE, COMP, -1).handle();
             long made = binding.create(parent, UiType.SLIDER, null, new SliderProps()).handle();

@@ -67,13 +67,9 @@ class CacheOpeningTest {
         return logs.list.stream().map(ILoggingEvent::getLevel).toList();
     }
 
-    /** The one line logged for {@code error}, after the words that are always there. */
-    private String reasonLoggedFor(LinkageError error) {
-        CacheOpening.logUnusableLibrary(error);
-        String line = logs.list.getLast().getFormattedMessage();
-        String lead = "and the host restarted: ";
-        assertTrue(line.startsWith("NXTCache.dll could not be loaded") && line.contains(lead), line);
-        return line.substring(line.indexOf(lead) + lead.length());
+    /** The reason given for {@code error} when the library itself has none, whatever DLL this PC has. */
+    private static String reasonFor(LinkageError error) {
+        return CacheOpening.reasonFor(Optional.empty(), error);
     }
 
     private static CacheSource resolve(List<Path> candidates, Map<String, String> properties,
@@ -164,22 +160,29 @@ class CacheOpeningTest {
         IOException refused = new AccessDeniedException("a.sha256");
 
         assertEquals("check error for a.dll (java.nio.charset.MalformedInputException: Input length = 1)",
-                reasonLoggedFor(initialiser("check error for a.dll", unreadable)));
+                reasonFor(initialiser("check error for a.dll", unreadable)));
         assertEquals("check error for a.dll (java.nio.file.AccessDeniedException: a.sha256)",
-                reasonLoggedFor(initialiser("check error for a.dll", refused)));
+                reasonFor(initialiser("check error for a.dll", refused)));
         assertEquals("check error for a.dll (java.io.IOException)",
-                reasonLoggedFor(initialiser("check error for a.dll", new IOException())));
+                reasonFor(initialiser("check error for a.dll", new IOException())));
     }
 
     @Test
     void aFailureIsNotRepeated() {
         IOException cause = new IOException("the disk is gone");
 
-        assertEquals("no such DLL", reasonLoggedFor(initialiser("no such DLL", null)));
+        assertEquals("no such DLL", reasonFor(initialiser("no such DLL", null)));
         assertEquals("java.io.IOException: the disk is gone",
-                reasonLoggedFor(new ExceptionInInitializerError(new IllegalStateException(cause))));
-        assertEquals("java.lang.IllegalStateException", reasonLoggedFor(initialiser(null, null)));
-        assertEquals("missing symbol", reasonLoggedFor(new UnsatisfiedLinkError("missing symbol")));
+                reasonFor(new ExceptionInInitializerError(new IllegalStateException(cause))));
+        assertEquals("java.lang.IllegalStateException", reasonFor(initialiser(null, null)));
+        assertEquals("missing symbol", reasonFor(new UnsatisfiedLinkError("missing symbol")));
+    }
+
+    /** From the second use on the JVM adds words of its own, so the library's reason is the one to give. */
+    @Test
+    void theLibrarysOwnReasonIsGivenBeforeTheJvms() {
+        assertEquals("the file is empty", CacheOpening.reasonFor(Optional.of("the file is empty"),
+                new NoClassDefFoundError("Could not initialize class NXTCache")));
     }
 
     /** What the JVM throws when {@code NXTCache} fails to initialise for the first time. */

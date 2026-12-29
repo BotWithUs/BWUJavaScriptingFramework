@@ -32,8 +32,6 @@ import org.slf4j.MDC;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
@@ -88,8 +86,7 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
     private final AtomicReference<ScriptHealth> healthRef =
             new AtomicReference<>(ScriptHealth.HEALTHY);
     private final RunnerLiveness livenessState;
-    private volatile CountDownLatch stopLatch;
-    private volatile Thread thread;
+    private final RunTurns turns;
     private volatile Instant lastStartedAt;
     private volatile Runnable startHook = () -> { };
     private volatile Supplier<PipeLink> pipeLink = () -> PipeLink.UNWIRED;
@@ -110,11 +107,12 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
     private final ScriptProfiler profiler = new ScriptProfiler();
     private volatile ScriptGate scriptGate;
     private volatile Runnable eventUnsubscriber;
-    private volatile Runnable messageUnsubscriber;
+    private volatile Supplier<Runnable> messageScope = () -> () -> { };
     private volatile Runnable voiceReleaser;
     private volatile ScriptUiLifecycle uiLifecycle = ScriptUiLifecycle.NONE;
     /** The plugin-UI run id of the current or last run; its release names this run only. */
     private volatile long uiRunId;
+    private volatile Runnable voiceOpener;
     private volatile Runnable watchdogArmer;
     private volatile RunnerListener runnerListener = RunnerListener.NONE;
     private volatile Supplier<RunLogging> runLogging = RunLogging::fileLess;
@@ -179,12 +177,14 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
     }
 
     /**
-     * Installs the hook that drops this script's ISC subscriptions when it stops.
-     * Set by {@link ScriptRuntime#registerScript} to the per-script
-     * {@link ScopedMessageBus}; null in test seams.
+     * Installs what opens this script's ISC scope at the start of each run and supplies
+     * the hook that drops the run's subscriptions and closes the scope when it stops. A
+     * hook per run, because a run can end after the next one began. Set by
+     * {@link ScriptRuntime#registerScript} to the per-script {@link ScopedMessageBus};
+     * does nothing in test seams.
      */
-    public void setMessageUnsubscriber(Runnable messageUnsubscriber) {
-        this.messageUnsubscriber = messageUnsubscriber;
+    public void setMessageScope(Supplier<Runnable> messageScope) {
+        this.messageScope = messageScope;
     }
 
     /**
@@ -194,6 +194,15 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
      */
     public void setVoiceReleaser(Runnable voiceReleaser) {
         this.voiceReleaser = voiceReleaser;
+    }
+
+    /**
+     * Installs the hook that opens this script's voice input again at the start of each
+     * run, on the script thread before {@code onStart}: the runner is reused across
+     * restarts and the hook above closes it. Null in test seams.
+     */
+    public void setVoiceOpener(Runnable voiceOpener) {
+        this.voiceOpener = voiceOpener;
     }
 
     /**
@@ -248,8 +257,7 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
     /** {@code true} while the script thread exists and has not yet terminated. */
     @Override
     public boolean isThreadAlive() {
-        Thread t = this.thread;
-        return t != null && t.isAlive();
+        return turns.isThreadAlive();
     }
 
     /** Cuts this script off from the game; every later RPC from it throws. */
@@ -288,6 +296,9 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
      */
     @Override
     public void onLivenessChanged(Liveness to) {
+        if (to.isTerminal()) {
+            turns.onCutOff();
+        }
         switch (to) {
             case STALLED   -> {
                 publishState(STATE_STALLED, "unresponsive inside onLoop()");
@@ -304,7 +315,7 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
      * runner to the user. Empty when the thread has terminated or never ran.
      */
     public StackTraceElement[] threadStackTrace() {
-        Thread t = this.thread;
+        Thread t = turns.thread();
         return t != null ? t.getStackTrace() : new StackTraceElement[0];
     }
 
@@ -342,6 +353,8 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
         this.scriptCtxPublisher = scriptCtxPublisher != null
                 ? scriptCtxPublisher : ScriptContextPublisher.NOOP;
         this.livenessState = livenessState != null ? livenessState : new RunnerLiveness();
+        this.turns = new RunTurns(this::getScriptName, this, running, this.livenessState,
+                new RunTurns.Starter(this::prepareRun, () -> startHook.run(), this::armWatchdog));
         this.settings.setPersister(this::persistConfig);
     }
 
@@ -421,71 +434,81 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
     }
 
     /**
-     * Does what {@link #start()} does.
+     * Does what {@link #start()} does: starts a run, unless one is going. While the thread
+     * of the previous run is still finishing, the start waits and the new run begins by
+     * itself once that thread has ended; until then {@link #isStartWaiting} is true and
+     * {@link #isRunning} is not. {@link #stop()} takes a waiting start back, and it is
+     * dropped if the previous run is cut off. A runner that was cut off refuses to start.
      *
-     * @return whether this call started a run, even one that is already over
+     * @return whether this call started a run, even one that is already over; {@code false}
+     *         for a start that waits, also if its run has begun since
      */
     public boolean tryStart() {
-        Liveness current = livenessState.get();
-        if (current.isTerminal()) {
-            // The previous run's thread is still alive and can't be killed.
-            // Starting a second one would put two copies of the script on the
-            // same client. Guarded here rather than at each call site so every
-            // start path (auto-start, CLI, GUI, restart) is covered.
-            log.warn("Refusing to start {}: previous run is {} and its thread has not exited",
-                    getScriptName(), current);
-            return false;
-        }
-        if (running.compareAndSet(false, true)) {
-            // Reset the stop bookkeeping before the thread exists. A runner is
-            // reused across restarts, so leaving the previous run's stop
-            // timestamp in place would make the watchdog see a stop that
-            // happened minutes ago, revoke the freshly-started script and
-            // quarantine it — and would make isStopRequested() true on its very
-            // first loop. Safe to force LIVE here: terminal states returned above.
-            livenessState.resetForRestart();
-            lastStartedAt = Instant.now();
-            cutOff = false;
-            linkAtLoopStart = pipeLink.get();
-            startHook.run();
-            stopLatch = new CountDownLatch(1);
-            String name = getScriptName();
-            // rule-exception: {rule:prefer-virtual-threads} — see CLAUDE.md
-            // "Java rules exceptions". Virtual threads are never preempted: a
-            // script that spins in onLoop() without blocking pins its carrier
-            // forever, and availableProcessors() such scripts starve every
-            // other virtual thread in the JVM — including rpc-reader, which
-            // wedges RPC for every connected client. Script runners are few,
-            // long-lived, CPU-active each loop and run untrusted third-party
-            // code, so they are the anti-pattern for virtual threads. On a
-            // platform thread the OS preempts a runaway script and it costs
-            // CPU share and nothing else.
-            this.thread = Thread.ofPlatform()
-                    .name("script-" + name)
-                    .daemon(true)
-                    .priority(SCRIPT_THREAD_PRIORITY)
-                    .uncaughtExceptionHandler(this::onUncaught)
-                    .start(this);
-            // Arm the watchdog here, not at the runtime's startScript(): the
-            // CLI and GUI both start scripts by resolving a runner and calling
-            // this method directly, so arming further up would leave the
-            // watchdog unstarted for every user-initiated start.
-            Runnable armer = this.watchdogArmer;
-            if (armer != null) {
-                armer.run();
-            }
-            return true;
-        }
-        return false;
+        return turns.start();
     }
 
-    public void stop() {
-        running.set(false);
-        livenessState.requestStop();
-        Thread t = this.thread;
-        if (t != null) {
-            t.interrupt();
+    /**
+     * Resets what belongs to one run and makes its thread. Everything here belongs to the
+     * actual start, not to the request: until the previous run has ended these still
+     * describe that run.
+     */
+    private Thread prepareRun(Runnable body) {
+        lastStartedAt = Instant.now();
+        cutOff = false;
+        linkAtLoopStart = pipeLink.get();
+        // rule-exception: {rule:prefer-virtual-threads} — see CLAUDE.md
+        // "Java rules exceptions". Virtual threads are never preempted: a
+        // script that spins in onLoop() without blocking pins its carrier
+        // forever, and availableProcessors() such scripts starve every
+        // other virtual thread in the JVM — including rpc-reader, which
+        // wedges RPC for every connected client. Script runners are few,
+        // long-lived, CPU-active each loop and run untrusted third-party
+        // code, so they are the anti-pattern for virtual threads. On a
+        // platform thread the OS preempts a runaway script and it costs
+        // CPU share and nothing else.
+        return Thread.ofPlatform()
+                .name("script-" + getScriptName())
+                .daemon(true)
+                .priority(SCRIPT_THREAD_PRIORITY)
+                .uncaughtExceptionHandler(this::onUncaught)
+                .unstarted(body);
+    }
+
+    /**
+     * Armed at every start, not at the runtime's startScript(): the CLI and GUI both start
+     * scripts by resolving a runner and calling {@link #start()} directly, so arming further
+     * up would leave the watchdog unstarted for every user-initiated start.
+     */
+    private void armWatchdog() {
+        Runnable armer = this.watchdogArmer;
+        if (armer != null) {
+            armer.run();
         }
+    }
+
+    /** Stops the current run and takes back a start that waits for it to end. */
+    public void stop() {
+        turns.cancelWaiting();
+        turns.stopRun();
+    }
+
+    /** As {@link #stop()}, but a waiting start stays: for a run that ends itself. */
+    void stopRun() {
+        turns.stopRun();
+    }
+
+    /**
+     * Whether a start waits for the previous run to end; see {@link #tryStart()}. To ask
+     * whether the script runs or is about to, ask this before {@link #isRunning}: the other
+     * way round, a run that begins in between is missed.
+     */
+    public boolean isStartWaiting() {
+        return turns.isWaiting();
+    }
+
+    /** Takes back a waiting start. @return whether there was one */
+    public boolean cancelWaitingStart() {
+        return turns.cancelWaiting();
     }
 
     /**
@@ -508,43 +531,7 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
      * @return {@code true} if the script stopped within the timeout
      */
     public boolean awaitStop(long timeoutMs) {
-        long startNanos = System.nanoTime();
-        // Both reads up front, so the latch and the thread belong to the same run
-        // even if a restart lands mid-call: start() assigns the latch and then the
-        // thread, and pairing a stale latch with a fresh thread would join the
-        // wrong run for the whole budget.
-        CountDownLatch latch = this.stopLatch;
-        Thread t = this.thread;
-        try {
-            if (latch != null && !latch.await(timeoutMs, TimeUnit.MILLISECONDS)) {
-                return false;
-            }
-            return awaitThreadDeath(t, timeoutMs - elapsedMillis(startNanos));
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return false;
-        }
-    }
-
-    /**
-     * Waits out the gap between the stop latch and the thread actually dying.
-     * The latch counts down from inside the script thread's own {@code finally},
-     * so it is still alive for the instructions between there and termination —
-     * yet callers read a {@code true} from {@link #awaitStop} as "finished", and
-     * the watchdog spares only a runner whose thread is already gone. Without
-     * this a script that stopped exactly as asked can still be quarantined.
-     */
-    private boolean awaitThreadDeath(Thread t, long remainingMs) throws InterruptedException {
-        if (t == null || t == Thread.currentThread()) {
-            return true;
-        }
-        // join(0) waits forever, so never let the remaining budget reach zero.
-        t.join(Math.max(1L, remainingMs));
-        return !t.isAlive();
-    }
-
-    private static long elapsedMillis(long sinceNanos) {
-        return TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - sinceNanos);
+        return turns.awaitEnd(timeoutMs);
     }
 
     public boolean isRunning() {
@@ -625,18 +612,28 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
     /**
      * Applies a new configuration from the UI thread. Its values are laid over the current
      * ones, so keys the script stored itself survive a UI apply; the result is persisted and
-     * handed to the script.
+     * handed to the script, which hears of it as itself: what {@code onConfigUpdate} does is
+     * the script's, not the host's.
      */
     public void applyConfig(ScriptConfig applied) {
         ScriptConfig config = settings.merge(applied);
         String name = getScriptName();
         Thread.startVirtualThread(() -> persistConfig(config));
         try {
-            script.onConfigUpdate(config);
+            runAsScript(() -> script.onConfigUpdate(config));
         } catch (Throwable e) {
             log.error("Error in onConfigUpdate for {}", name, e);
             notifyError(Phase.ON_CONFIG_UPDATE, e);
         }
+    }
+
+    /**
+     * Runs {@code callback}, a piece of this script's code such as its UI, on the calling
+     * host thread as the script: a key it holds or plugin UI it makes is the script's and
+     * is released when the script stops.
+     */
+    public void runAsScript(Runnable callback) {
+        new ScriptCaller(() -> scriptGate, getScriptName()).runShared(callback);
     }
 
     /**
@@ -677,6 +674,7 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
         RunLogging logging = runLogging.get();
         ScriptRun run = openRun(logging);
         enterScriptThread(name, logging.logs(), run);
+        Runnable messageCloser = messageScope.get();
         boolean started = false;
         try {
             started = runOnStart(name);
@@ -692,9 +690,8 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
             run.crash(CrashPhase.OTHER, profiler.getLoopCount(), e);
         } finally {
             // Also after a failed onStart: the script may already have
-            // subscribed or started a walk, and awaitStop() waits on the latch
-            // this releases.
-            cleanup(name, started);
+            // subscribed or started a walk.
+            cleanup(name, started, messageCloser);
             closeRun(logging.logs(), run);
         }
     }
@@ -747,6 +744,7 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
         long uiRun = lifecycle.runIds().getAsLong();
         this.uiRunId = uiRun;
         release(() -> lifecycle.opened().accept(name, uiRun), "Plugin UI open", name);
+        release(this.voiceOpener, "Voice open", name);
         MDC.put("script.name", name);
         if (connectionName != null) {
             MDC.put("connection.name", connectionName);
@@ -859,9 +857,9 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
      * {@code started} is handed {@code onStop} and reported stopped: one whose
      * {@code onStart} threw has already been reported as a crash, and a
      * started/stopped pair on top of that would tell the host it ran. The
-     * host-side teardown and the stop latch are owed either way.
+     * host-side teardown is owed either way.
      */
-    private void cleanup(String name, boolean started) {
+    private void cleanup(String name, boolean started, Runnable messageCloser) {
         noteIfCutOff();
         running.set(false);
         // Clear the interrupt for the duration of teardown, then restore it.
@@ -871,23 +869,19 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
         // immediately, skipping the very quiescing this method exists to do.
         boolean wasInterrupted = Thread.interrupted();
         try {
-            cleanupPhases(name, started);
+            cleanupPhases(name, started, messageCloser);
         } finally {
             if (wasInterrupted) {
                 Thread.currentThread().interrupt();
             }
-            CountDownLatch latch = this.stopLatch;
-            if (latch != null) {
-                latch.countDown();
-            }
         }
     }
 
-    private void cleanupPhases(String name, boolean started) {
+    private void cleanupPhases(String name, boolean started, Runnable messageCloser) {
         if (started) {
             runOnStop(name);
         }
-        releaseSubscriptions(name);
+        releaseSubscriptions(name, messageCloser);
         // Cancels *and joins* the walk executor this script started (owner-
         // scoped, so a sibling's walk is left alone). Without the join, stop
         // returns while ww-executor is still queueing actions.
@@ -929,9 +923,9 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
      * dispatches inline on the event-pump thread, {@code MessageBusImpl} on a
      * virtual thread of its own, and the voice input on its callback thread.
      */
-    private void releaseSubscriptions(String name) {
+    private void releaseSubscriptions(String name, Runnable messageCloser) {
         release(this.eventUnsubscriber, "Event", name);
-        release(this.messageUnsubscriber, "ISC", name);
+        release(messageCloser, "ISC", name);
         release(this.voiceReleaser, "Voice", name);
         ScriptUiLifecycle lifecycle = this.uiLifecycle;
         long run = this.uiRunId;

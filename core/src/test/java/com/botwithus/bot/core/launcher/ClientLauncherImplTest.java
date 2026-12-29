@@ -7,6 +7,7 @@ import com.botwithus.bot.api.script.LauncherEvent;
 import com.botwithus.bot.api.script.LauncherException;
 import com.botwithus.bot.api.script.StopMode;
 import com.botwithus.bot.core.runtime.ConnectionContext;
+import com.botwithus.bot.core.runtime.ManagementCallerTag;
 import com.botwithus.msgpack.MsgMap;
 import com.botwithus.msgpack.MsgValue;
 import org.junit.jupiter.api.AfterEach;
@@ -75,6 +76,24 @@ class ClientLauncherImplTest {
                 () -> assertEquals(new LaunchOutcome.Attached("BotWithUs_" + PID), outcome),
                 () -> assertEquals(List.of(PID), attachedPids),
                 () -> assertEquals(Optional.of(ACCOUNT), launcher.accountOf("c7")));
+    }
+
+    @Test
+    void attach_doesNotRunAsTheManagementScriptThatLaunched() throws Exception {
+        ManagementCallerTag tag = new ManagementCallerTag();
+        AtomicReference<String> attachedAs = new AtomicReference<>();
+        start(pid -> {
+            attachedAs.set(String.valueOf(tag.current()));
+            return attached(pid);
+        });
+        clientState.set("injected");
+        AtomicReference<LaunchHandle> handle = new AtomicReference<>();
+        tag.runAs(ManagementCallerTag.ownerOf("Manager"),
+                () -> handle.set(launcher.launch(ACCOUNT, LaunchOptions.defaults())));
+
+        outcomeOf(handle.get());
+
+        assertEquals("null", attachedAs.get(), "all the attach starts for the client would inherit it");
     }
 
     @Test

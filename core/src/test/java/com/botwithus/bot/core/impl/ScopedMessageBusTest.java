@@ -2,6 +2,9 @@ package com.botwithus.bot.core.impl;
 
 import com.botwithus.bot.api.isc.MessageBus;
 import com.botwithus.bot.api.isc.ScriptMessage;
+import com.botwithus.bot.api.runtime.ScriptRevokedException;
+import com.botwithus.bot.core.runtime.ScriptCaller;
+import com.botwithus.bot.core.runtime.ScriptGate;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -15,11 +18,14 @@ import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ScopedMessageBusTest {
 
     private static final long DELIVERY_TIMEOUT_SECONDS = 5L;
+    /** Well under the gate's wait for a revoked caller, and well over a refusal without one. */
+    private static final long MIN_WAIT_MS = 100L;
 
     /**
      * Records what the scope registers with the shared bus, so a test can invoke a
@@ -76,6 +82,53 @@ class ScopedMessageBusTest {
 
         assertTrue(delivered.await(DELIVERY_TIMEOUT_SECONDS, TimeUnit.SECONDS),
                 "a running script must receive messages published on the shared bus");
+    }
+
+    @Test
+    @DisplayName("a handler runs as the script that subscribed it, not as the one that published")
+    void handler_runsAsItsOwnScript() throws Exception {
+        MessageBusImpl shared = new MessageBusImpl();
+        ScriptGate gate = new ScriptGate();
+        ScopedMessageBus scoped = new ScopedMessageBus(shared, new ScriptCaller(() -> gate, "Receiver"));
+        CompletableFuture<String> tag = new CompletableFuture<>();
+        scoped.subscribe("ch", message -> tag.complete(String.valueOf(gate.current())));
+
+        gate.runAs("Sender", () -> shared.publish("ch", "Sender", "payload"));
+
+        assertEquals("Receiver", tag.get(DELIVERY_TIMEOUT_SECONDS, TimeUnit.SECONDS));
+    }
+
+    @Test
+    @DisplayName("a revoked script's handler is not called any more")
+    void handler_ofARevokedScript_isSkipped() {
+        RecordingBus shared = new RecordingBus();
+        ScriptGate gate = new ScriptGate();
+        ScopedMessageBus scoped = new ScopedMessageBus(shared, new ScriptCaller(() -> gate, "Receiver"));
+        AtomicInteger seen = new AtomicInteger();
+        scoped.subscribe("ch", message -> seen.incrementAndGet());
+        gate.revoke("Receiver");
+
+        shared.registered.getFirst().accept(anyMessage());
+
+        assertEquals(0, seen.get());
+    }
+
+    @Test
+    @DisplayName("a handler has a thread of its own, so its refused calls wait")
+    void handler_refusedCallsWait() {
+        RecordingBus shared = new RecordingBus();
+        ScriptGate gate = new ScriptGate();
+        ScopedMessageBus scoped = new ScopedMessageBus(shared, new ScriptCaller(() -> gate, "Receiver"));
+        scoped.subscribe("ch", message -> {
+            gate.revoke("Receiver");
+            assertThrows(ScriptRevokedException.class, gate::checkCaller);
+        });
+
+        long startNanos = System.nanoTime();
+        shared.registered.getFirst().accept(anyMessage());
+        long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
+
+        assertTrue(elapsedMs >= MIN_WAIT_MS, "refused after " + elapsedMs + " ms");
     }
 
     @Test
@@ -237,5 +290,52 @@ class ScopedMessageBusTest {
         scoped.unsubscribeAll();
 
         assertEquals(0, shared.registered.size());
+    }
+
+    @Test
+    @DisplayName("a delivery already in flight is dropped once the script unsubscribed its handler")
+    void inFlightDelivery_afterUnsubscribeAndRelease_isDropped() {
+        RecordingBus shared = new RecordingBus();
+        ScopedMessageBus scoped = new ScopedMessageBus(shared);
+        AtomicInteger seen = new AtomicInteger();
+        Consumer<ScriptMessage> handler = message -> seen.incrementAndGet();
+        scoped.subscribe("ch", handler);
+        Consumer<ScriptMessage> inFlight = shared.registered.getFirst();
+
+        scoped.unsubscribe("ch", handler);
+        scoped.unsubscribeAll();
+        inFlight.accept(anyMessage());
+
+        assertEquals(0, seen.get());
+    }
+
+    @Test
+    @DisplayName("opening for a run releases what an earlier run that has not ended still had")
+    void openForRun_releasesTheEarlierRun() {
+        RecordingBus shared = new RecordingBus();
+        ScopedMessageBus scoped = new ScopedMessageBus(shared);
+        scoped.openForRun();
+        scoped.subscribe("ch", message -> { });
+
+        scoped.openForRun();
+
+        assertEquals(List.of(), shared.registered);
+    }
+
+    @Test
+    @DisplayName("closing a run twice, or after a later one opened, changes nothing")
+    void closeOfAnEarlierRun_isIgnored() {
+        RecordingBus shared = new RecordingBus();
+        ScopedMessageBus scoped = new ScopedMessageBus(shared);
+        Runnable first = scoped.openForRun();
+        first.run();
+        scoped.openForRun();
+        scoped.subscribe("ch", message -> { });
+
+        first.run();
+        scoped.publish("ch", "me", "payload");
+
+        assertEquals(1, shared.registered.size());
+        assertEquals(List.of("ch"), shared.outbound);
     }
 }

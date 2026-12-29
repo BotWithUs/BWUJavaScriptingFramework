@@ -6,6 +6,7 @@ import com.botwithus.bot.core.cache.CacheOpening;
 import com.botwithus.bot.core.cache.CacheSource;
 import com.botwithus.bot.core.cache.NoLocalCacheException;
 import com.botwithus.bot.core.util.NativeCache;
+import com.botwithus.bot.core.util.NativeFolders;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -66,8 +67,8 @@ public final class GamevalIndexes implements AutoCloseable {
         return new GamevalIndexes(HostGamevals::configuredOverride, sourceOfClient,
                 directory -> own(HostGamevals.reading(NxtCacheGamevalSource.forResolver(
                         () -> new CacheSource.LocalDirectory(directory, false)))),
-                () -> HostGamevals.openShipped(new NativeCache().resolve(NativeCache.GAMEVAL_DB_NAME),
-                        SqliteGamevalIndex::open));
+                () -> HostGamevals.openShipped(NativeFolders.current().locateOrHome(
+                        NativeCache.GAMEVAL_DB_NAME), SqliteGamevalIndex::open));
     }
 
     /** The index {@code host} opens for its cache, for use as an {@code ownOpener}. */

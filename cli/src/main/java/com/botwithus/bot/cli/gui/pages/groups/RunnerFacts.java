@@ -42,6 +42,7 @@ final class RunnerFacts {
             case RUNNING -> new ScriptFact(name, ScriptState.RUNNING, avgLoopMs(runner), "");
             case CRASHED -> new ScriptFact(name, ScriptState.CRASHED, OptionalDouble.empty(),
                     reading.currentCrash().map(CrashText::summary).orElse(""));
+            case START_WAITING -> ScriptFact.of(name, ScriptState.START_WAITING);
             case STOPPED -> ScriptFact.of(name, ScriptState.STOPPED);
         });
     }

@@ -208,6 +208,7 @@ final class InstalledWidgets {
             case RUNNING -> ImGuiTheme.COL_ACCENT;
             case STALLED -> ImGuiTheme.COL_WARN;
             case CRASHED, CUT_OFF -> ImGuiTheme.COL_DANGER;
+            case START_WAITING -> ImGuiTheme.COL_INFO;
             case STOPPED, OFFLINE -> ImGuiTheme.COL_FG3;
         };
     }

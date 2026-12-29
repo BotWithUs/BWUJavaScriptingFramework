@@ -3,6 +3,7 @@ package com.botwithus.bot.cli.gui.pages.management;
 import com.botwithus.bot.cli.gui.Controls;
 import com.botwithus.bot.cli.gui.ImGuiTheme;
 import com.botwithus.bot.cli.gui.Icons;
+import com.botwithus.bot.cli.gui.runners.RunnerStatus;
 import com.botwithus.bot.cli.management.Target;
 
 import imgui.ImDrawList;
@@ -109,6 +110,9 @@ final class ManagementRowPainter {
         paintName(draw, row, c, y, h);
         paintAppliesTo(draw, row, state, c, y, h);
         w.state(draw, c.state(), y, h, run);
+        if (run.isStartWaiting()) {
+            w.tooltipOver(c.state(), y, w.stateWidth(run), h, RunnerStatus.START_WAITING_TEXT);
+        }
         if (c.hasLoop()) {
             paintLoop(draw, row, c, y, h);
         }
@@ -249,7 +253,7 @@ final class ManagementRowPainter {
             state.model().openSettings(name, Optional.empty());
         }
         ImGui.setCursorScreenPos(x + step, by);
-        if (!isRunning) {
+        if (!row.health().state().canStop()) {
             if (w.iconButton("##start:" + name, Icons.PLAY, ImGuiTheme.COL_ACCENT, ImGuiTheme.COL_ACCENT_SOFT,
                     "Start " + name, true)) {
                 state.model().start(name);
@@ -259,6 +263,9 @@ final class ManagementRowPainter {
         if (w.iconButton("##stop:" + name, Icons.STOP, ImGuiTheme.COL_DANGER, ImGuiTheme.COL_DANGER_SOFT,
                 "Stop " + name, true)) {
             state.model().stop(name);
+        }
+        if (!isRunning) {
+            return;
         }
         ImGui.setCursorScreenPos(x + step * 2f, by);
         if (w.iconButton("##restart:" + name, Icons.REDO, ImGuiTheme.COL_FG2, ImGuiTheme.COL_ELEVATED,

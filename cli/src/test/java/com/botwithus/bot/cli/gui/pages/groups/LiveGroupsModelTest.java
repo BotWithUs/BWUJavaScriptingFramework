@@ -4,6 +4,7 @@ import com.botwithus.bot.api.BotScript;
 import com.botwithus.bot.api.ScriptContext;
 import com.botwithus.bot.api.ScriptManifest;
 import com.botwithus.bot.cli.CliContext;
+import com.botwithus.bot.cli.HeldScript;
 import com.botwithus.bot.cli.TestContexts;
 import com.botwithus.bot.cli.events.ClientKey;
 import com.botwithus.bot.cli.groups.ClientGroup;
@@ -11,6 +12,7 @@ import com.botwithus.bot.cli.groups.GroupId;
 import com.botwithus.bot.cli.groups.GroupsFile;
 import com.botwithus.bot.cli.groups.ManagerSlot;
 import com.botwithus.bot.cli.groups.MemberChange;
+import com.botwithus.bot.core.runtime.ScriptRunner;
 import com.botwithus.bot.core.runtime.ScriptRuntime;
 
 import org.junit.jupiter.api.AfterEach;
@@ -115,6 +117,43 @@ class LiveGroupsModelTest {
                 () -> assertFalse(isRunning(runtime, WOODCUTTER)),
                 () -> assertEquals(List.of(), ctx.getStartWhenBackQueue().all(), "the queued start is cancelled"),
                 () -> assertEquals(Optional.of(new ManagerSlot(MANAGER, false)), group(ctx, id).manager()));
+    }
+
+    @Test
+    void stoppingAMember_takesBackAStartThatWaitsForTheLastRun() throws InterruptedException {
+        HeldScript script = new HeldScript();
+        CliContext ctx = context();
+        ScriptRuntime runtime = runtime(PIPE_A);
+        connectIdentified(ctx, PIPE_A, UUID_A, "Alpha", runtime);
+        try {
+            ScriptRunner held = script.restartedOn(runtime);
+
+            model(ctx).stopMembers(List.of(UUID_A));
+
+            assertFalse(held.isStartWaiting());
+        } finally {
+            script.letGo();
+        }
+    }
+
+    @Test
+    void switchingAMemberToAnotherScript_takesBackAStartThatWaitsForTheLastRun() throws InterruptedException {
+        HeldScript script = new HeldScript();
+        CliContext ctx = context();
+        ScriptRuntime runtime = runtime(PIPE_A);
+        connectIdentified(ctx, PIPE_A, UUID_A, "Alpha", runtime);
+        GroupId id = TestContexts.createGroup(ctx, "Woodcutters");
+        TestContexts.addMember(ctx, "Woodcutters", UUID_A);
+        try {
+            ScriptRunner held = script.restartedOn(runtime);
+
+            model(ctx).startScript(id, WOODCUTTER, BusyChoice.SWITCH);
+
+            assertFalse(held.isStartWaiting());
+            assertTrue(isRunning(runtime, WOODCUTTER));
+        } finally {
+            script.letGo();
+        }
     }
 
     @Test

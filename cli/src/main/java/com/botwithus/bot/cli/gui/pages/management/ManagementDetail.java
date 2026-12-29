@@ -107,13 +107,14 @@ final class ManagementDetail {
         return ruleY + m.hairline();
     }
 
-    /** Stop and Restart while it runs; Start otherwise. */
+    /** Stop and Restart while it runs; only Stop while a start waits; Start otherwise. */
     private void footer(ManagementRow row, ManagementState state, float x, float y, float width) {
         ImGuiTheme.Metrics m = w.m();
         ImGui.getWindowDrawList().addLine(x, y, x + width, y, ImGuiTheme.COL_BORDER, m.hairline());
         ImGui.setCursorScreenPos(x + m.u(4), y + m.u(3));
         String name = row.name();
-        if (!row.health().state().isRunning()) {
+        RunState run = row.health().state();
+        if (!run.canStop()) {
             if (w.ui().button("##mgmt-detail-start", Icons.PLAY, "Start", Tone.SOFT, true)) {
                 state.model().start(name);
             }
@@ -121,6 +122,9 @@ final class ManagementDetail {
         }
         if (w.ui().button("##mgmt-detail-stop", Icons.STOP, "Stop", Tone.STOP, true)) {
             state.model().stop(name);
+        }
+        if (!run.isRunning()) {
+            return;
         }
         ImGui.sameLine(0f, m.u(2));
         if (w.ui().button("##mgmt-detail-restart", Icons.REDO, "Restart", Tone.GHOST, true)) {

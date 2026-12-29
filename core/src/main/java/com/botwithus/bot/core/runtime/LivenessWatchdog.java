@@ -102,6 +102,9 @@ final class LivenessWatchdog implements AutoCloseable {
      * {@code startScript()}: the CLI and GUI start a script by resolving its
      * runner and calling {@code start()} directly, so arming any higher would
      * leave the watchdog dead for every user-initiated start.</p>
+     *
+     * <p>A script can start another one, so the thread inherits nothing: it watches every
+     * script and belongs to none.</p>
      */
     void arm() {
         synchronized (lock) {
@@ -109,11 +112,8 @@ final class LivenessWatchdog implements AutoCloseable {
                 return;
             }
             String name = threadName.get();
-            executor = Executors.newSingleThreadScheduledExecutor(r -> {
-                Thread t = new Thread(r, name);
-                t.setDaemon(true);
-                return t;
-            });
+            executor = Executors.newSingleThreadScheduledExecutor(r -> Thread.ofPlatform()
+                    .name(name).daemon(true).inheritInheritableThreadLocals(false).unstarted(r));
             executor.scheduleWithFixedDelay(this::sweepNow,
                     SWEEP_INTERVAL_MS, SWEEP_INTERVAL_MS, TimeUnit.MILLISECONDS);
         }
@@ -192,7 +192,7 @@ final class LivenessWatchdog implements AutoCloseable {
     }
 
     private void revoke(Subject subject, RunnerLiveness liveness) {
-        if (liveness.markRevoked()) {
+        if (liveness.revokeStopped()) {
             subject.revokeAccess();
             subject.onLivenessChanged(Liveness.REVOKED);
             log.warn("Script {} ignored stop; revoking its access to the game",
@@ -201,7 +201,7 @@ final class LivenessWatchdog implements AutoCloseable {
     }
 
     private void abandon(Subject subject, RunnerLiveness liveness) {
-        if (liveness.markAbandoned()) {
+        if (liveness.abandonStopped()) {
             // The thread is unkillable, so its classes must stay loaded for as
             // long as it runs. Pinning leaks the loader deliberately; closing it
             // would give the live thread NoClassDefFoundError and, on Windows,

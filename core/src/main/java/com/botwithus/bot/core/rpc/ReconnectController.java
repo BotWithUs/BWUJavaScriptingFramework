@@ -6,6 +6,7 @@ import com.botwithus.bot.api.event.ReconnectStateChangedEvent;
 import com.botwithus.bot.api.runtime.ReconnectState;
 import com.botwithus.bot.core.pipe.PipeClient;
 import com.botwithus.bot.core.pipe.PipeException;
+import com.botwithus.bot.core.runtime.ConnectionContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -374,10 +375,15 @@ public final class ReconnectController implements AutoCloseable {
         return RetryOutcome.RESTARTED;
     }
 
+    /** Inherits nothing from the caller: the recovery is the host's, whoever asked for it. */
     private void startRecoveryThread(Next first) {
         this.recoveryThread = Thread.ofVirtual()
                 .name("reconnect-" + connectionName)
-                .start(() -> runRecoveries(first));
+                .inheritInheritableThreadLocals(false)
+                .start(() -> {
+                    ConnectionContext.set(connectionName);
+                    runRecoveries(first);
+                });
     }
 
     /** The recovery thread's body: one recovery, then any that was asked for while it ended. */
