@@ -12,9 +12,12 @@ final class HostWithoutLibrary {
     private HostWithoutLibrary() {
     }
 
+    /** Each argument is the pid of a client to connect to, in turn. */
     public static void main(String[] args) {
-        long clientPid = Long.parseLong(args[0]);
-        HostGamevals.openForHost(clientPid).close();
-        JBotApplication.openNxtCacheOrNull(clientPid);
+        for (String arg : args) {
+            long clientPid = Long.parseLong(arg);
+            HostGamevals.openForHost(clientPid).close();
+            JBotApplication.openNxtCacheOrNull(clientPid);
+        }
     }
 }

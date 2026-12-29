@@ -34,6 +34,7 @@ class HostWithoutLibraryTest {
 
     private static final long TIMEOUT_SECONDS = 60;
     private static final long POLL_MILLIS = 50;
+    private static final String NAMES = "gameval: reading the shipped index; NXTCache.dll could not be loaded (";
     private static final String UNUSABLE = "NXTCache.dll could not be loaded, config-type lookups will throw";
 
     /** How a load that was tried and failed is reported. */
@@ -104,10 +105,10 @@ class HostWithoutLibraryTest {
 
         List<String> log = runHost("-Dnxtcache.dll=" + notALibrary);
 
-        assertOneLine(log, "gameval: reading the shipped index; NXTCache.dll could not be loaded (");
+        // The real path is logged; a temporary folder can be named by its short Windows form.
+        assertOneLine(log, NAMES + LOAD_FAILED + ": " + notALibrary.toRealPath());
         assertTheDamageIsReported(log);
         String unusable = assertOneLine(log, UNUSABLE);
-        // The real path is logged; a temporary folder can be named by its short Windows form.
         assertTrue(unusable.contains(notALibrary.toRealPath().toString()), unusable);
         assertTrue(unusable.contains(LOAD_FAILED), unusable);
     }
@@ -123,9 +124,26 @@ class HostWithoutLibraryTest {
 
         List<String> log = isInstalled ? runHost(strict) : runHost(strict, "-Dnxtcache.dll=" + dll);
 
+        assertOneLine(log, NAMES + "no integrity digest " + dll.toRealPath());
         String unusable = assertOneLine(log, UNUSABLE);
         assertTrue(unusable.contains("no integrity digest " + dll.toRealPath()), unusable);
         assertFalse(String.join("\n", log).contains(LOAD_FAILED), "it was loaded");
+    }
+
+    /** By the second client the class has failed, and the JVM reports that in another way than the first time. */
+    @Test
+    void withASecondClient_bothLinesStillGiveTheReason() throws Exception {
+        Path dll = Files.writeString(dir.resolve("text.dll"), "not a library");
+
+        List<String> log = runHost(List.of(client.pid(), client.pid()),
+                "-Dbotwithus.native.verify=enforce", "-Dnxtcache.dll=" + dll);
+
+        String reason = "no integrity digest " + dll.toRealPath();
+        for (String lead : List.of(NAMES, UNUSABLE)) {
+            List<String> lines = log.stream().filter(line -> line.contains(lead)).toList();
+            assertEquals(2, lines.size(), () -> String.join("\n", log));
+            assertTrue(lines.stream().allMatch(line -> line.contains(reason)), () -> String.join("\n", lines));
+        }
     }
 
     private void assertTheDamageIsReported(List<String> log) {
@@ -138,8 +156,12 @@ class HostWithoutLibraryTest {
         return found.getFirst();
     }
 
-    /** What the host logs; it must end normally. Its home folder has only the DLL a test puts there. */
     private List<String> runHost(String... options) throws IOException, InterruptedException {
+        return runHost(List.of(client.pid()), options);
+    }
+
+    /** What the host logs; it must end normally. Its home folder has only the DLL a test puts there. */
+    private List<String> runHost(List<Long> pids, String... options) throws IOException, InterruptedException {
         Path output = dir.resolve("host.log");
         List<String> command = new ArrayList<>();
         command.add(Path.of(System.getProperty("java.home"), "bin", "java").toString());
@@ -149,7 +171,8 @@ class HostWithoutLibraryTest {
                 "-Duser.home=" + Files.createDirectories(dir.resolve("home")),
                 "-Dstdout.encoding=UTF-8",
                 "-cp", System.getProperty("java.class.path"),
-                HostWithoutLibrary.class.getName(), Long.toString(client.pid())));
+                HostWithoutLibrary.class.getName()));
+        pids.forEach(pid -> command.add(Long.toString(pid)));
         ProcessBuilder builder = new ProcessBuilder(command);
         builder.environment().remove("BOTWITHUS_GAMEVAL");
         Process host = builder.redirectErrorStream(true).redirectOutput(output.toFile()).start();
