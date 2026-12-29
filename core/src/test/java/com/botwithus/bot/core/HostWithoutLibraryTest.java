@@ -1,15 +1,19 @@
 package com.botwithus.bot.core;
 
 import com.botwithus.bot.core.cache.GameCacheCandidates;
+import com.botwithus.bot.core.util.NativeCache;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 
@@ -31,6 +35,9 @@ class HostWithoutLibraryTest {
     private static final long TIMEOUT_SECONDS = 60;
     private static final long POLL_MILLIS = 50;
     private static final String UNUSABLE = "NXTCache.dll could not be loaded, config-type lookups will throw";
+
+    /** How a load that was tried and failed is reported. */
+    private static final String LOAD_FAILED = "Cannot open library";
 
     @TempDir
     Path dir;
@@ -81,7 +88,7 @@ class HostWithoutLibraryTest {
 
     @Test
     void withNoDll_theHostCarriesOnAndSaysHowToSupplyIt() throws Exception {
-        List<String> log = runHost(dir.resolve("absent.dll"));
+        List<String> log = runHost("-Dnxtcache.dll=" + dir.resolve("absent.dll"));
 
         assertOneLine(log, "gameval: reading the shipped index; no NXTCache.dll is deployed");
         assertTheDamageIsReported(log);
@@ -95,13 +102,30 @@ class HostWithoutLibraryTest {
     void withADllThatDoesNotLoad_theHostCarriesOnAndNamesIt() throws Exception {
         Path notALibrary = Files.writeString(dir.resolve("text.dll"), "not a library");
 
-        List<String> log = runHost(notALibrary);
+        List<String> log = runHost("-Dnxtcache.dll=" + notALibrary);
 
         assertOneLine(log, "gameval: reading the shipped index; NXTCache.dll could not be loaded (");
         assertTheDamageIsReported(log);
         String unusable = assertOneLine(log, UNUSABLE);
         // The real path is logged; a temporary folder can be named by its short Windows form.
         assertTrue(unusable.contains(notALibrary.toRealPath().toString()), unusable);
+        assertTrue(unusable.contains(LOAD_FAILED), unusable);
+    }
+
+    /** The file has no digest and is no library either, so trying to load it would fail in another way. */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void withStrictChecking_aDllWithNoDigestIsRefusedBeforeItIsLoaded(boolean isInstalled) throws Exception {
+        Path nativeDir = Files.createDirectories(dir.resolve("home/.botwithus/native"));
+        Path dll = isInstalled ? nativeDir.resolve(NativeCache.NXTCACHE_DLL_NAME) : dir.resolve("text.dll");
+        Files.writeString(dll, "not a library");
+        String strict = "-Dbotwithus.native.verify=enforce";
+
+        List<String> log = isInstalled ? runHost(strict) : runHost(strict, "-Dnxtcache.dll=" + dll);
+
+        String unusable = assertOneLine(log, UNUSABLE);
+        assertTrue(unusable.contains("no integrity digest " + dll.toRealPath()), unusable);
+        assertFalse(String.join("\n", log).contains(LOAD_FAILED), "it was loaded");
     }
 
     private void assertTheDamageIsReported(List<String> log) {
@@ -114,17 +138,19 @@ class HostWithoutLibraryTest {
         return found.getFirst();
     }
 
-    /** What the host logs; it must end normally. Its home folder is empty, so {@code dll} is the only one. */
-    private List<String> runHost(Path dll) throws IOException, InterruptedException {
+    /** What the host logs; it must end normally. Its home folder has only the DLL a test puts there. */
+    private List<String> runHost(String... options) throws IOException, InterruptedException {
         Path output = dir.resolve("host.log");
-        ProcessBuilder builder = new ProcessBuilder(
-                Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+        List<String> command = new ArrayList<>();
+        command.add(Path.of(System.getProperty("java.home"), "bin", "java").toString());
+        command.addAll(List.of(options));
+        command.addAll(List.of(
                 "--enable-native-access=ALL-UNNAMED",
                 "-Duser.home=" + Files.createDirectories(dir.resolve("home")),
-                "-Dnxtcache.dll=" + dll,
                 "-Dstdout.encoding=UTF-8",
                 "-cp", System.getProperty("java.class.path"),
-                HostWithoutLibrary.class.getName(), Long.toString(client.pid()));
+                HostWithoutLibrary.class.getName(), Long.toString(client.pid())));
+        ProcessBuilder builder = new ProcessBuilder(command);
         builder.environment().remove("BOTWITHUS_GAMEVAL");
         Process host = builder.redirectErrorStream(true).redirectOutput(output.toFile()).start();
         boolean isDone = host.waitFor(TIMEOUT_SECONDS, TimeUnit.SECONDS);

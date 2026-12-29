@@ -71,8 +71,7 @@ public final class WorldWalker implements AutoCloseable {
         Path resolved = NativeCache.locateWorldWalkerDll().orElseThrow(() -> new IllegalStateException(
                 "WorldWalker binary not located. Set -Dworldwalker.dll=<path> or place "
                         + NativeCache.WORLDWALKER_DLL_NAME + " under "
-                        + "~/.botwithus/native/ (no System.loadLibrary fallback — see "
-                        + "java-rules §Banned 2)."));
+                        + "~/.botwithus/native/."));
         resolved = NativeCache.verifyIntegrity(resolved);
         log.debug("Loading {} from {}", NativeCache.WORLDWALKER_DLL_NAME, resolved);
         Arena scope = Arena.ofShared();
