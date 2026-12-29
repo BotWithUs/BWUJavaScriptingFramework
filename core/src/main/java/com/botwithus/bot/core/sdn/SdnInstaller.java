@@ -26,6 +26,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalInt;
+import java.util.OptionalLong;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.BooleanSupplier;
@@ -285,7 +286,7 @@ public final class SdnInstaller {
         if (delivery.isEmpty()) {
             return new SdnInstallResult.Failed("the delivered scripts could not be loaded");
         }
-        return installDelivery(inJarOrder, delivery, refusalsOf(entries, fetched.failed()));
+        return installDelivery(inJarOrder, delivery, refusalsOf(entries, fetched.failed()), fetched.builds());
     }
 
     private SdnInstallResult loadDelivered(List<SdnCatalogueEntry> entries) {
@@ -304,16 +305,17 @@ public final class SdnInstaller {
                     + "registered", entries.size(), delivery.jarCount());
             return new SdnInstallResult.Failed(SdnReasonText.MISMATCH_TEXT);
         }
-        return installDelivery(entries, delivery, List.of());
+        return installDelivery(entries, delivery, List.of(), Map.of());
     }
 
     private SdnInstallResult installDelivery(List<SdnCatalogueEntry> entries, SdnDelivery delivery,
-                                             List<SdnInstallResult.ScriptRefusal> refused) {
+                                             List<SdnInstallResult.ScriptRefusal> refused,
+                                             Map<String, Long> builds) {
         Map<String, List<BotScript>> byEntryId = pair(entries, delivery);
         log.info("SDN: paired {} of {} delivered script(s) with the jar delivered for it", byEntryId.size(),
                 entries.size());
         recordInstalls(entries, byEntryId);
-        shelve(entries, delivery, !byEntryId.isEmpty());
+        shelve(entries, delivery, !byEntryId.isEmpty(), builds);
         return new SdnInstallResult.Installed(delivery.scripts(), byEntryId, refused);
     }
 
@@ -397,10 +399,12 @@ public final class SdnInstaller {
      * with. An unpaired delivery is still shelved, under no entry: its scripts were
      * delivered and are registered, so they should survive a reload too.
      */
-    private void shelve(List<SdnCatalogueEntry> entries, SdnDelivery delivery, boolean isPaired) {
+    private void shelve(List<SdnCatalogueEntry> entries, SdnDelivery delivery, boolean isPaired,
+                        Map<String, Long> builds) {
         for (SdnDelivery.Jar jar : delivery.jars()) {
             Optional<String> id = isPaired ? Optional.of(entries.get(jar.position()).id()) : Optional.empty();
-            shelf.stock(id, jar);
+            OptionalLong build = id.map(builds::get).map(OptionalLong::of).orElseGet(OptionalLong::empty);
+            shelf.stock(id, jar, build);
         }
     }
 

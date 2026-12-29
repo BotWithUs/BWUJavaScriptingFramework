@@ -2,9 +2,12 @@ package com.botwithus.bot.core.launcher;
 
 import com.botwithus.msgpack.MsgValue;
 
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.Set;
 
 /**
@@ -24,6 +27,8 @@ final class SdnWire {
     private static final String CF_RAY = "cfRay";
     private static final String FAILED = "failed";
     private static final String DELIVERED = "delivered";
+    private static final String BUILDS = "builds";
+    private static final String BUILD = "build";
 
     private SdnWire() {
     }
@@ -43,6 +48,23 @@ final class SdnWire {
                 .map(ids -> ids.values().stream()
                         .map(id -> id.stringValue().orElse(""))
                         .toList());
+    }
+
+    /**
+     * @return the build number each delivered jar was served as, by catalogue id;
+     *         empty from an older launcher. An entry without an id, or whose build
+     *         is not a positive integer, says nothing and is left out.
+     */
+    static Map<String, Long> builds(MsgValue offer) {
+        Map<String, Long> builds = new HashMap<>();
+        for (MsgValue entry : WireValues.array(offer, BUILDS)) {
+            Optional<String> id = WireValues.string(entry, SCRIPT_ID);
+            OptionalLong build = WireValues.integer(entry, BUILD);
+            if (id.isPresent() && build.isPresent() && build.getAsLong() > 0) {
+                builds.put(id.get(), build.getAsLong());
+            }
+        }
+        return builds;
     }
 
     /** @return the {@code failed} list in {@code map}, an offer or an error's detail; empty when absent */

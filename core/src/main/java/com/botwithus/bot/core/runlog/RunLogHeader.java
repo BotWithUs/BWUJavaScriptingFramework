@@ -3,12 +3,17 @@ package com.botwithus.bot.core.runlog;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.OptionalLong;
 import java.util.Set;
 
 /**
  * The block every run log opens with (spec §1.1). One component per key, so a
  * key cannot be left out without the compiler noticing; a value the host could
  * not obtain is {@link #UNKNOWN}, never omitted and never guessed.
+ *
+ * <p>{@code runningBuild} is the Store's number for the build of the script this run
+ * loaded, which may be older than the one the Store serves now. A report about the
+ * run carries it, so it is written only when it is known for certain.</p>
  */
 public record RunLogHeader(
         String runId,
@@ -21,6 +26,7 @@ public record RunLogHeader(
         String scriptAuthor,
         String scriptSource,
         String scriptSha256,
+        OptionalLong runningBuild,
         String os,
         String runtime,
         Instant startedAt,
@@ -36,11 +42,13 @@ public record RunLogHeader(
     public static final String MAGIC = "# bwu-run-log v1";
     /** Line that closes the header. */
     public static final String END = "---";
+    /** The key of {@code runningBuild}. */
+    public static final String RUNNING_BUILD_KEY = "running_build";
     /** Header keys in the order the spec lists them. */
     public static final List<String> KEYS = List.of(
             "run_id", "host", "host_version", "protocol_version", "agent_build",
             "game_revision", "script_name", "script_version", "script_author",
-            "script_source", "script_sha256", "os", "runtime", "started_at", "slot");
+            "script_source", "script_sha256", RUNNING_BUILD_KEY, "os", "runtime", "started_at", "slot");
     /** Keys whose values R5 must leave alone (spec §3 exceptions). */
     public static final Set<String> HASH_KEYS = Set.of("run_id", "script_sha256", "agent_build");
 
@@ -65,7 +73,8 @@ public record RunLogHeader(
     public List<Field> fields() {
         List<String> values = List.of(runId, HOST, hostVersion, Integer.toString(protocolVersion),
                 agentBuild, gameRevision, scriptName, scriptVersion, scriptAuthor, scriptSource,
-                scriptSha256, os, runtime, RunLogClock.format(startedAt), Integer.toString(slot));
+                scriptSha256, runningBuild.isPresent() ? Long.toString(runningBuild.getAsLong()) : UNKNOWN,
+                os, runtime, RunLogClock.format(startedAt), Integer.toString(slot));
         List<Field> fields = new ArrayList<>(KEYS.size());
         for (int i = 0; i < KEYS.size(); i++) {
             fields.add(new Field(KEYS.get(i), values.get(i)));

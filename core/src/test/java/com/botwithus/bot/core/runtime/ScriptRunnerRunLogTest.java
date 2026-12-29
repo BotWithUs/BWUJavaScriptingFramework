@@ -27,6 +27,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.util.List;
+import java.util.OptionalLong;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
@@ -133,6 +134,18 @@ class ScriptRunnerRunLogTest {
         assertTrue(runner.awaitStop(ScriptWaits.LIMIT_MS), "runner did not stop");
         Path file = logs.currentOrLastLog(CONNECTION, scriptName).orElseThrow();
         return Files.readString(file, StandardCharsets.UTF_8);
+    }
+
+    /** The runner asks for the build of the class it runs, so the header is right whatever was installed since. */
+    @Test
+    void theHeader_namesTheStoreBuildOfTheClassThatRan() throws Exception {
+        ScriptRunner runner = runner(new NpeOnLoop(), mock(ScriptContext.class));
+        runner.setRunLogging(() -> new RunLogging(logs, () -> NAMES, 4, null,
+                type -> type == NpeOnLoop.class ? OptionalLong.of(38) : OptionalLong.empty()));
+        assertTrue(runToEnd(runner, logs, "Npe Script").contains("\nrunning_build: 38\n"));
+
+        String unknown = runToEnd(runner(new ErrorOnStart(), mock(ScriptContext.class)), logs, "Assert Script");
+        assertTrue(unknown.contains("\nrunning_build: unknown\n"), unknown);
     }
 
     @Test

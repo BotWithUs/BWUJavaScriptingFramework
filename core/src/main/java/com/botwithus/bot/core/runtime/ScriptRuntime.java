@@ -19,6 +19,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
+import java.util.OptionalLong;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
@@ -87,6 +88,8 @@ public class ScriptRuntime {
     private BooleanSupplier loopTimingGate = () -> true;
     // Run-log wiring, read by each runner at the start of each run.
     private volatile RunLogs runLogs;
+    /** The Store build each script class was delivered as; see {@link #setStoreBuilds}. */
+    private volatile Function<Class<?>, OptionalLong> storeBuilds = type -> OptionalLong.empty();
     private volatile Supplier<KnownNames> runNames = () -> KnownNames.NONE;
     private volatile int slot = RunLogging.NO_SLOT;
     private volatile Supplier<AgentIdentity> agentIdentity = () -> AgentIdentity.UNKNOWN;
@@ -357,13 +360,21 @@ public class ScriptRuntime {
         this.agentIdentity = agentIdentity != null ? agentIdentity : () -> AgentIdentity.UNKNOWN;
     }
 
+    /**
+     * Where a run log's header learns which Store build a script class was delivered
+     * as. Until set, every header says it is unknown. Asked at the start of each run.
+     */
+    public void setStoreBuilds(Function<Class<?>, OptionalLong> storeBuilds) {
+        this.storeBuilds = storeBuilds != null ? storeBuilds : type -> OptionalLong.empty();
+    }
+
     /** What a runner of this runtime opens its next run log with. */
     private RunLogging runLogging() {
         RunLogs logs = this.runLogs;
         if (logs == null) {
             return RunLogging.fileLess();
         }
-        return new RunLogging(logs, runNames, slot, agentIdentity);
+        return new RunLogging(logs, runNames, slot, agentIdentity, storeBuilds);
     }
 
     /** Test seam; see {@link #beforeRunnerPublished}. {@code null} restores the no-op. */

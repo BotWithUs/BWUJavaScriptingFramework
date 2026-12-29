@@ -27,6 +27,7 @@ import java.util.OptionalLong;
  * @param scriptSlug    the slug its run logs live under
  * @param scriptId      the website's id for a Store script; empty for a local build
  * @param scriptVersion the manifest version, if known
+ * @param runningBuild  the Store build the reported run had loaded; empty unless known for certain
  * @param hostVersion   this host's build version
  * @param runId         the run the report is about: the crashed one, else the latest
  * @param runLogDir     the directory holding the script's run logs
@@ -37,9 +38,9 @@ import java.util.OptionalLong;
  * @param userNote      what the user was doing; at least {@value #MIN_NOTE_CHARS} characters once trimmed
  */
 public record ReportRequest(String scriptName, String scriptSlug, OptionalLong scriptId,
-                            Optional<String> scriptVersion, String hostVersion, Optional<String> runId,
-                            Optional<Path> runLogDir, OptionalLong gamePid, KnownNames knownNames,
-                            Optional<CrashPayload> crash, ProblemKind problem,
+                            Optional<String> scriptVersion, OptionalLong runningBuild, String hostVersion,
+                            Optional<String> runId, Optional<Path> runLogDir, OptionalLong gamePid,
+                            KnownNames knownNames, Optional<CrashPayload> crash, ProblemKind problem,
                             String userNote) {
 
     /** The request format this host writes. */
@@ -56,6 +57,7 @@ public record ReportRequest(String scriptName, String scriptSlug, OptionalLong s
         Objects.requireNonNull(scriptSlug, "scriptSlug");
         Objects.requireNonNull(scriptId, "scriptId");
         Objects.requireNonNull(scriptVersion, "scriptVersion");
+        Objects.requireNonNull(runningBuild, "runningBuild");
         Objects.requireNonNull(hostVersion, "hostVersion");
         Objects.requireNonNull(runId, "runId");
         Objects.requireNonNull(runLogDir, "runLogDir");
@@ -92,6 +94,7 @@ public record ReportRequest(String scriptName, String scriptSlug, OptionalLong s
         o.addProperty("script_slug", scriptSlug);
         scriptId.ifPresent(id -> o.addProperty("script_id", id));
         scriptVersion.ifPresent(v -> o.addProperty("script_version", v));
+        runningBuild.ifPresent(build -> o.addProperty("running_build", build));
         o.addProperty("host", HOST);
         o.addProperty("host_version", hostVersion);
         runId.ifPresent(id -> o.addProperty("run_id", id));

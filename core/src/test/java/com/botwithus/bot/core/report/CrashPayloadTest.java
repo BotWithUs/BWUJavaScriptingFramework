@@ -108,8 +108,9 @@ class CrashPayloadTest {
 
     @Test
     void request_withoutCrash_writesExplicitNull_andOmitsUnknowns() {
-        ReportRequest r = new ReportRequest("Agility", "agility", OptionalLong.empty(), Optional.empty(), "2.0",
-                Optional.empty(), Optional.empty(), OptionalLong.empty(), KnownNames.NONE, Optional.empty(),
+        ReportRequest r = new ReportRequest("Agility", "agility", OptionalLong.empty(), Optional.empty(),
+                OptionalLong.empty(), "2.0", Optional.empty(), Optional.empty(),
+                OptionalLong.empty(), KnownNames.NONE, Optional.empty(),
                 ProblemKind.WRONG_ACTION, "  it chopped the wrong tree  ");
         JsonObject o = JsonParser.parseString(r.toJson()).getAsJsonObject();
         assertAll(
@@ -127,8 +128,9 @@ class CrashPayloadTest {
     @Test
     void request_withCrash_writesTheTrimmedObject() {
         CrashPayload p = CrashPayload.of(crash("  at a", List.of("rpc x")));
-        ReportRequest r = new ReportRequest("Agility", "agility", OptionalLong.of(7), Optional.of("1"), "2.0",
-                Optional.of("run"), Optional.empty(), OptionalLong.of(5), KnownNames.NONE, Optional.of(p),
+        ReportRequest r = new ReportRequest("Agility", "agility", OptionalLong.of(7), Optional.of("1"),
+                OptionalLong.empty(), "2.0", Optional.of("run"), Optional.empty(),
+                OptionalLong.of(5), KnownNames.NONE, Optional.of(p),
                 ProblemKind.CRASHED, "n".repeat(ReportRequest.MAX_NOTE_CHARS + 10));
         JsonObject o = JsonParser.parseString(r.toJson()).getAsJsonObject();
         JsonObject c = o.getAsJsonObject("crash");

@@ -158,6 +158,59 @@ class ScriptReportsTest {
                 () -> assertEquals("it fell off the log", o.get("user_note").getAsString()));
     }
 
+    private ScriptRun openRunOfBuild(OptionalLong build) {
+        return logs.open(new RunLogs.RunRequest(new ScriptIdentity(SCRIPT, "1.4.2", "", "sdn", null)
+                .withBuild(build), PIPE, 1, null, () -> NAMES, null));
+    }
+
+    /** The Store has moved on (the ledger says 41) but the run that is reported loaded 38. */
+    @Test
+    void request_whileAnOlderBuildRuns_carriesTheOlderNumber() {
+        connectRunner();
+        ledger = Map.of(AgilityScript.class.getName(), new InstalledSdnScript("123", 41, Instant.EPOCH));
+        openRunOfBuild(OptionalLong.of(38));
+
+        JsonObject o = json(reports().request(new ReportSubject(PIPE, SCRIPT), ProblemKind.STUCK, NOTE));
+
+        assertEquals(38, o.get("running_build").getAsLong());
+    }
+
+    /** The crashed run is the one reported, so its build is sent, not the later run's. */
+    @Test
+    void request_afterACrashAndAnUpdate_carriesTheCrashedRunsBuild() {
+        ScriptRun crashed = openRunOfBuild(OptionalLong.of(38));
+        crashed.crash(CrashPhase.ON_LOOP, 7, new IllegalStateException("npc vanished"));
+        crashed.close();
+        openRunOfBuild(OptionalLong.of(41));
+
+        JsonObject o = json(reports().request(new ReportSubject(PIPE, SCRIPT), ProblemKind.CRASHED, NOTE));
+
+        assertAll(
+                () -> assertEquals(crashed.runId(), o.get("run_id").getAsString()),
+                () -> assertEquals(38, o.get("running_build").getAsLong()));
+    }
+
+    /** Not taken from the ledger: that is the catalogue's number at install time. */
+    @Test
+    void request_unknownBuild_isLeftOut() {
+        connectRunner();
+        ledger = Map.of(AgilityScript.class.getName(), new InstalledSdnScript("123", 41, Instant.EPOCH));
+        openRunOfBuild(OptionalLong.empty());
+
+        JsonObject o = json(reports().request(new ReportSubject(PIPE, SCRIPT), ProblemKind.STUCK, NOTE));
+
+        assertFalse(o.has("running_build"), o.toString());
+    }
+
+    @Test
+    void runningBuild_ofSomeOtherRunsLog_isNotBorrowed() {
+        ScriptRun run = openRunOfBuild(OptionalLong.of(38));
+        Path log = run.logFile().orElseThrow();
+        assertAll(
+                () -> assertEquals(OptionalLong.of(38), RunLogHeaders.runningBuild(log, run.runId())),
+                () -> assertEquals(OptionalLong.empty(), RunLogHeaders.runningBuild(log, "d".repeat(32))));
+    }
+
     @Test
     void request_noCrash_closedRun_readsTheRunIdBackFromTheLogHeader() {
         ScriptRun run = openRun();

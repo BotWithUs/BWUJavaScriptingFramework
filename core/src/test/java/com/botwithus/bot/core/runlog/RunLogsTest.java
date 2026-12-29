@@ -3,6 +3,7 @@ package com.botwithus.bot.core.runlog;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -12,6 +13,7 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
@@ -60,6 +62,24 @@ class RunLogsTest {
                 () -> assertTrue(lines.contains("agent_build: unknown")),
                 () -> assertTrue(lines.contains("slot: 2")),
                 () -> assertTrue(lines.contains("---")));
+    }
+
+    /** Each run's header names the build that run loaded, so an update between two runs changes only the later one. */
+    @Test
+    void open_writesTheBuildEachRunLoaded_andUnknownWhenItIsNotKnown() throws Exception {
+        RunLogs logs = logs();
+        assertAll(
+                () -> assertTrue(headerOf(logs, OptionalLong.of(38)).contains("running_build: 38")),
+                () -> assertTrue(headerOf(logs, OptionalLong.of(41)).contains("running_build: 41")),
+                () -> assertTrue(headerOf(logs, OptionalLong.empty()).contains("running_build: unknown")));
+    }
+
+    private static List<String> headerOf(RunLogs logs, OptionalLong build) throws IOException {
+        ScriptRun run = logs.open(new RunLogs.RunRequest(
+                new ScriptIdentity("S", "1.2", "", "sdn", null).withBuild(build), "Main Acc", 2, null, null, null));
+        run.close();
+        List<String> lines = Files.readAllLines(run.logFile().orElseThrow(), StandardCharsets.UTF_8);
+        return lines.subList(0, lines.indexOf(RunLogHeader.END));
     }
 
     @Test

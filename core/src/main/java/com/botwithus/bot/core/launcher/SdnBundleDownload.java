@@ -102,7 +102,7 @@ public final class SdnBundleDownload {
             return refused("the bundle did not match its SHA-256");
         }
         log.info("SDN: received a {}-byte bundle from the launcher in {} chunk(s)", bundle.length, count);
-        return new SdnBundleFetch.Fetched(bundle, offer.delivered(), offer.failed());
+        return new SdnBundleFetch.Fetched(bundle, offer.delivered(), offer.failed(), offer.builds());
     }
 
     /** Logs the reason and the support reference, never the launcher's own text. */

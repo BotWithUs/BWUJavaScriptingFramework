@@ -149,7 +149,10 @@ public final class ScriptReports implements ReportSender {
         Optional<String> runId = crash.map(CrashSummary::runId)
                 .or(() -> logs.openRun(conn, script).map(ScriptRun::runId))
                 .or(() -> logFile.flatMap(RunLogHeaders::runId));
-        return new ReportRequest(script, ScriptSlug.of(script), storeId(runner), version(runner),
+        // From the reported run's own log, not the runner: the script may have been updated since.
+        OptionalLong runningBuild = logFile.flatMap(log -> runId.map(id -> RunLogHeaders.runningBuild(log, id)))
+                .orElseGet(OptionalLong::empty);
+        return new ReportRequest(script, ScriptSlug.of(script), storeId(runner), version(runner), runningBuild,
                 deps.host().hostVersion(), runId, logFile.map(Path::getParent), SharedRegion.parsePid(conn),
                 connection(conn).map(Connection::knownNames).orElse(KnownNames.NONE),
                 crash.map(CrashPayload::of), problem, note);
@@ -219,16 +222,7 @@ public final class ScriptReports implements ReportSender {
         return runner.map(r -> r.getScript().getClass().getName())
                 .flatMap(deps.sdnInstalls())
                 .map(InstalledSdnScript::catalogueId)
-                .map(ScriptReports::positiveLong)
+                .map(PositiveNumbers::parse)
                 .orElse(OptionalLong.empty());
-    }
-
-    private static OptionalLong positiveLong(String text) {
-        try {
-            long value = Long.parseLong(text.strip());
-            return value > 0 ? OptionalLong.of(value) : OptionalLong.empty();
-        } catch (NumberFormatException e) {
-            return OptionalLong.empty();
-        }
     }
 }

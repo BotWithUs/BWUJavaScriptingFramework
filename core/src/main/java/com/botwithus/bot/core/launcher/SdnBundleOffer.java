@@ -1,6 +1,7 @@
 package com.botwithus.bot.core.launcher;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 
@@ -19,19 +20,24 @@ import java.util.Optional;
  * @param delivered  the catalogue id of each jar in the bundle, in jar order; empty
  *                   when the launcher predates partial delivery and sent no list
  * @param failed     the requested scripts the launcher could not deliver
+ * @param builds     the build number each jar was served as, by catalogue id; a script
+ *                   whose build the launcher did not name has no entry, and an older
+ *                   launcher names none
  */
 public record SdnBundleOffer(long deliveryId, long size, byte[] sha256, long chunkSize,
-                             Optional<List<String>> delivered, List<SdnScriptFailure> failed) {
+                             Optional<List<String>> delivered, List<SdnScriptFailure> failed,
+                             Map<String, Long> builds) {
 
     public SdnBundleOffer {
         sha256 = Objects.requireNonNull(sha256, "sha256").clone();
         delivered = Objects.requireNonNull(delivered, "delivered").map(List::copyOf);
         failed = List.copyOf(failed);
+        builds = Map.copyOf(builds);
     }
 
     /** An offer from a launcher that predates partial delivery: it says nothing of which jar is which. */
     public SdnBundleOffer(long deliveryId, long size, byte[] sha256, long chunkSize) {
-        this(deliveryId, size, sha256, chunkSize, Optional.empty(), List.of());
+        this(deliveryId, size, sha256, chunkSize, Optional.empty(), List.of(), Map.of());
     }
 
     /** @return a copy of the digest */
