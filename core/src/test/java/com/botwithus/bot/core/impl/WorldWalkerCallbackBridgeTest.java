@@ -10,6 +10,7 @@ import com.botwithus.bot.api.component.ComponentQuery;
 import com.botwithus.bot.api.component.ComponentType;
 import com.botwithus.bot.api.component.Components;
 import com.botwithus.bot.api.dialog.Dialog;
+import com.botwithus.bot.api.gameval.GamevalIndex;
 import com.botwithus.bot.api.inventory.ActionTypes;
 import com.botwithus.bot.api.inventory.Backpack;
 import com.botwithus.bot.api.inventory.Equipment;
@@ -133,6 +134,7 @@ class WorldWalkerCallbackBridgeTest {
     void setUp() {
         api = mock(GameAPI.class);
         when(api.sessionPacing()).thenReturn(SessionPacing.INACTIVE);
+        when(api.gamevals()).thenReturn(GamevalIndex.empty());
         snapshot = mock(GameSnapshot.class);
         locationsTable = mock(GameSnapshot.Locations.class);
         when(snapshot.locations()).thenReturn(locationsTable);

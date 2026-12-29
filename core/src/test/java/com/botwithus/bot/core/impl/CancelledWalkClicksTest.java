@@ -6,6 +6,7 @@ import com.botwithus.bot.api.component.ComponentQuery;
 import com.botwithus.bot.api.component.ComponentType;
 import com.botwithus.bot.api.component.Components;
 import com.botwithus.bot.api.dialog.Dialog;
+import com.botwithus.bot.api.gameval.GamevalIndex;
 import com.botwithus.bot.api.inventory.ActionTypes;
 import com.botwithus.bot.api.model.Component;
 import com.botwithus.bot.api.model.ComponentTreeNode;
@@ -95,6 +96,7 @@ class CancelledWalkClicksTest {
     @BeforeEach
     void setUp() {
         when(api.sessionPacing()).thenReturn(SessionPacing.INACTIVE);
+        when(api.gamevals()).thenReturn(GamevalIndex.empty());
         when(snapshot.self()).thenReturn(new LocalPlayer(0, 0, HERE.x(), HERE.y(), HERE.plane(), 0,
                 -1, -1, 0, -1, 0, false, -1, LocalPlayer.HEALTH_UNKNOWN, LocalPlayer.HEALTH_UNKNOWN,
                 List.<Skill>of()));

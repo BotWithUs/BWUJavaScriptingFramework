@@ -24,7 +24,8 @@ import java.util.function.Function;
  * opens the network (op "Lodestone Network"), or repeats the last lodestone teleport through
  * its second op, which the game names after that lodestone ("Teleport Burthorpe", or
  * "Teleport Lumbridge" before any teleport; read live on 951-4). A destination button on
- * the network map teleports. No camera or desktop input is involved.</p>
+ * the network map teleports. No camera or desktop input is involved. A tutorial hint that is
+ * showing is closed before the button is clicked: see {@link TutorialHint}.</p>
  *
  * <p>Arrival is judged from the snapshot: the local player has to end up at least
  * {@value #ARRIVAL_DISTANCE} tiles from where it started, which a lodestone teleport always
@@ -48,7 +49,7 @@ public final class LodestoneNetwork {
     /** The repeat option's name starts with this; the rest is the last lodestone's name. */
     static final String PREVIOUS_OPTION_PREFIX = "Teleport ";
 
-    private static final GamevalRef HOME_BUTTON = new GamevalRef(GamevalType.COMPONENT,
+    static final GamevalRef HOME_BUTTON = new GamevalRef(GamevalType.COMPONENT,
             "TOPLEVEL_V2_MINIMAP__HOME_TELEPORT", Interfaces.componentHash(Interfaces.MINIMAP, 34));
     private static final GamevalRef NETWORK_WINDOW = new GamevalRef(GamevalType.INTERFACE,
             "THAS_LODESTONE_MAP", Lodestone.NETWORK_INTERFACE);
@@ -61,7 +62,12 @@ public final class LodestoneNetwork {
         ARRIVED,
         /** The lodestone is not unlocked; nothing was clicked. */
         LOCKED,
-        /** The network window did not open, or its button could not be found. */
+        /**
+         * The network window did not open, or its button could not be found. One known cause is
+         * a tutorial hint on screen, which can make the game ignore the button. A hint that
+         * could not be closed is logged as a warning. Also the answer when the script was
+         * stopped while a hint was being closed.
+         */
         NETWORK_UNAVAILABLE,
         /** The click was queued but the player had not moved far enough when time ran out. */
         TIMED_OUT,
@@ -70,9 +76,16 @@ public final class LodestoneNetwork {
     }
 
     private final GameAPI api;
+    private final TutorialHint tutorialHint;
 
     public LodestoneNetwork(GameAPI api) {
+        this(api, new TutorialHint(api));
+    }
+
+    /** Package-private so {@code TutorialHintTest} can bring a hint whose wait does not sleep. */
+    LodestoneNetwork(GameAPI api, TutorialHint tutorialHint) {
         this.api = api;
+        this.tutorialHint = tutorialHint;
     }
 
     /** True when {@code lodestone} is unlocked. */
@@ -90,7 +103,11 @@ public final class LodestoneNetwork {
         return api.isInterfaceOpen(NETWORK_WINDOW.resolve(api.gamevals()));
     }
 
-    /** Clicks "Lodestone Network" on the home-teleport button. Returns whether it was queued. */
+    /**
+     * Clicks "Lodestone Network" on the home-teleport button. Returns whether it was queued.
+     * Blocks for up to {@value TutorialHint#CLOSE_TIMEOUT_MS} ms when a tutorial hint has to be
+     * closed first.
+     */
     public boolean open() {
         return pressHomeOption(ops -> ops.opNamed(OPEN_OPTION));
     }
@@ -187,7 +204,11 @@ public final class LodestoneNetwork {
         if (op.isEmpty()) {
             return false;
         }
-        api.queueAction(new GameAction(ActionTypes.COMPONENT, op.getAsInt(), NO_SUB_INDEX, hash));
+        GameAction click = new GameAction(ActionTypes.COMPONENT, op.getAsInt(), NO_SUB_INDEX, hash);
+        if (!tutorialHint.closeBefore(click)) {
+            return false;
+        }
+        api.queueAction(click);
         return true;
     }
 
