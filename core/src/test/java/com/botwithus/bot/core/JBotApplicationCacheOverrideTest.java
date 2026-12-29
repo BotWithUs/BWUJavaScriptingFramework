@@ -15,6 +15,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.slf4j.LoggerFactory;
 
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.List;
@@ -26,10 +27,12 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * What the single-client entry point logs about a cache it cannot fully use. No
- * {@code NXTCache.dll} is needed: the home folder is an empty one, so none is found, and
- * a stand-in fails as it would. The CLI's half is {@code CliContextCacheHandleTest}, and
- * {@link HostWithoutLibraryTest} loads the DLL for real.
+ * What the single-client entry point logs about a cache it cannot fully use. The CLI's
+ * half is {@code CliContextCacheHandleTest}.
+ *
+ * <p>Nothing here may make the host look for {@code NXTCache.dll}. It does that once in a
+ * JVM, and the home folder here is an empty one, so every later test in this JVM would be
+ * without the DLL. {@link HostWithoutLibraryTest} covers a DLL that does not load.</p>
  */
 class JBotApplicationCacheOverrideTest {
 
@@ -91,16 +94,16 @@ class JBotApplicationCacheOverrideTest {
     }
 
     @Test
-    void aDllThatDoesNotLoad_isNamedWithItsReason() {
+    void aCacheThatDoesNotOpen_isReportedEvenWhenTheFailureHasNoMessage() {
         NXTCache cache = openWith(directory -> {
-            throw new ExceptionInInitializerError(new IllegalStateException("not a library"));
+            throw new IOException();
         });
 
         assertNull(cache);
         List<String> warnings = warnings();
         assertEquals(1, warnings.size(), warnings::toString);
-        assertTrue(warnings.getFirst().startsWith("NXTCache.dll could not be loaded"), warnings::toString);
-        assertTrue(warnings.getFirst().endsWith("not a library"), warnings::toString);
+        assertTrue(warnings.getFirst().startsWith("NXTCache failed to open"), warnings::toString);
+        assertTrue(warnings.getFirst().endsWith("java.io.IOException"), warnings::toString);
     }
 
     private NXTCache openWith(CacheOpening.LocalOpener<NXTCache> opener) {

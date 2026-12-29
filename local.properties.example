@@ -85,3 +85,9 @@
 # line without replacing it fails the build with a message naming the problem,
 # which is the outcome you want from a half-finished edit to a guard.
 # sdn.marker=REPLACE_WITH_64_LOWERCASE_HEX_CHARACTERS
+
+# The x64 msvcp140_atomic_wait.dll to put in the linked runtime image, which
+# NXTCache.dll needs. When unset, the newest one of an installed Visual Studio 2022
+# is used; with neither, a build that sets sdn.jdk fails and any other warns. Also
+# settable via the VCRUNTIME_DLL env var.
+# vcruntime.dll=C:/path/to/x64/Microsoft.VC143.CRT/msvcp140_atomic_wait.dll

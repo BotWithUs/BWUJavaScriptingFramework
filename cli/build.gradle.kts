@@ -641,8 +641,45 @@ val fontNotices by tasks.registering(Copy::class) {
 tasks.named("jlink") { finalizedBy(fontNotices) }
 tasks.named("jpackageImage") { dependsOn(fontNotices) }
 
+// NXTCache.dll needs msvcp140_atomic_wait.dll, a part of the Visual C++ runtime that the
+// JDK does not carry, although it does bring msvcp140.dll and vcruntime140*.dll. Without
+// it the DLL loads only on a PC where something else installed the Visual C++
+// Redistributable. Windows searches the folder of java.exe before its own, so a copy in
+// the image's bin is found on every PC. The app image and the MSI take the runtime from here.
+//
+// As in verifySdnRuntime, a build that configured sdn.jdk is producing a shippable image
+// and fails without the file; any other build warns and stays green.
+val vcRuntimeDll by tasks.registering {
+    description = "Copies the Visual C++ runtime library NXTCache.dll needs into the image's bin folder"
+    dependsOn(tasks.named("jlink"))
+    val configured = project.localProperty("vcruntime.dll", "VCRUNTIME_DLL")?.takeIf { it.isNotBlank() }
+    val programFiles = System.getenv("ProgramFiles")
+    val isShippable = sdnJdkPath != null
+    val imageBin = layout.buildDirectory.dir("image/bin")
+    outputs.upToDateWhen { false }
+    doLast {
+        val source = findVcRuntimeDll(configured, programFiles)
+        val problem = vcRuntimeProblem(source)
+        if (problem != null) {
+            val message = "vcRuntimeDll: $problem, so the image does not carry $VC_RUNTIME_DLL and " +
+                    "NXTCache.dll will not load on a PC without the Visual C++ Redistributable. Install " +
+                    "Visual Studio 2022 with C++, or set vcruntime.dll in local.properties (or the " +
+                    "VCRUNTIME_DLL env var) to the x64 file."
+            if (isShippable) {
+                throw GradleException("$message sdn.jdk is set, so this image is intended for shipping.")
+            }
+            logger.warn(message)
+        } else {
+            source!!.copyTo(imageBin.get().file(VC_RUNTIME_DLL).asFile, overwrite = true)
+            logger.lifecycle("vcRuntimeDll: the image carries $VC_RUNTIME_DLL")
+        }
+    }
+}
+tasks.named("jlink") { finalizedBy(vcRuntimeDll) }
+tasks.named("jpackageImage") { dependsOn(vcRuntimeDll) }
+
 val packageJre by tasks.registering(Zip::class) {
-    dependsOn(tasks.named("jlink"), verifySdnRuntime, fontNotices)
+    dependsOn(tasks.named("jlink"), verifySdnRuntime, fontNotices, vcRuntimeDll)
     archiveFileName.set("jre.zip")
     destinationDirectory.set(layout.buildDirectory.dir("distributions"))
     from(layout.buildDirectory.dir("image"))

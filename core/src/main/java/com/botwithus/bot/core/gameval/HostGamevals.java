@@ -2,6 +2,7 @@ package com.botwithus.bot.core.gameval;
 
 import com.botwithus.bot.api.gameval.GamevalIndex;
 import com.botwithus.bot.core.util.NativeCache;
+import com.botwithus.bot.core.util.NativeFolders;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -116,7 +117,7 @@ public final class HostGamevals {
         LocalGamevalStore store = new LocalGamevalStore(nativeCache.resolve(LocalGamevalStore.DIR_NAME),
                 ProcessHandle.current().pid(), pid -> ProcessHandle.of(pid).isPresent());
         return new HostGamevals(HostGamevals::configuredOverride,
-                nativeCache.resolve(NativeCache.GAMEVAL_DB_NAME), store,
+                NativeFolders.current().locateOrHome(NativeCache.GAMEVAL_DB_NAME), store,
                 opener, SqliteGamevalIndex::open,
                 command -> Thread.ofVirtual().name(BUILD_THREAD_NAME).start(command),
                 new PeerWait(DEFAULT_PEER_WAIT, DEFAULT_PEER_POLL));

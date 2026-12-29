@@ -98,8 +98,9 @@ class HostWithoutLibraryTest {
         assertOneLine(log, "gameval: reading the shipped index; no NXTCache.dll is deployed");
         assertTheDamageIsReported(log);
         String unusable = assertOneLine(log, UNUSABLE);
-        assertTrue(unusable.contains("Set -Dnxtcache.dll=<path>, or let the loader populate "
-                + "~/.botwithus/native/NXTCache.dll."), unusable);
+        Path expected = dir.resolve("home/.botwithus/native").resolve(NativeCache.NXTCACHE_DLL_NAME);
+        assertTrue(unusable.contains("NXTCache.dll was not found. Looked for " + expected + "."), unusable);
+        assertTrue(unusable.contains("Start the BotWithUs launcher and let it finish downloading"), unusable);
         assertFalse(unusable.contains("java-rules"), unusable);
     }
 

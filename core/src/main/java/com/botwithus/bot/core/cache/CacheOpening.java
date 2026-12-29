@@ -7,6 +7,7 @@ import org.slf4j.event.Level;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.function.Consumer;
 
 /**
@@ -94,13 +95,25 @@ public final class CacheOpening {
     }
 
     /**
-     * Why {@code NXTCache.dll} could not be loaded: what failed, then what caused that. An
-     * error that has a cause says nothing itself: its message is missing, or names only a class.
-     * A cause is given with its type, because its message can be missing, a bare file name, or
-     * as little as "Input length = 1".
+     * Why {@code NXTCache.dll} could not be loaded. That is what {@link NxtCacheLibrary} says
+     * when the DLL is at fault: it says the same every time, and the JVM does not. Otherwise
+     * it is what the error says.
      */
     public static String reasonFor(LinkageError error) {
-        Throwable failure = error.getCause() == null ? error : error.getCause();
+        return reasonFor(NxtCacheLibrary.unusableReason(), error);
+    }
+
+    /** As {@link #reasonFor(LinkageError)}, over a given {@code libraryFault}, so a test needs no DLL. */
+    static String reasonFor(Optional<String> libraryFault, LinkageError error) {
+        // An error that has a cause says nothing itself: its message is missing, or names only a class.
+        return libraryFault.orElseGet(() -> describe(error.getCause() == null ? error : error.getCause()));
+    }
+
+    /**
+     * What failed, then what caused that. A cause is given with its type, because its message
+     * can be missing, a bare file name, or as little as "Input length = 1".
+     */
+    public static String describe(Throwable failure) {
         String reason = failure.getMessage() == null ? failure.toString() : failure.getMessage();
         for (Throwable cause = failure.getCause(); cause != null; cause = cause.getCause()) {
             if (!reason.contains(cause.toString())) {
