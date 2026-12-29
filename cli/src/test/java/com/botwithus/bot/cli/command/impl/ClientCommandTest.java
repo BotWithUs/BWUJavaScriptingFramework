@@ -7,6 +7,7 @@ import com.botwithus.bot.cli.command.CommandParser;
 import com.botwithus.bot.cli.command.ParsedCommand;
 import com.botwithus.bot.core.runtime.ScriptRunner;
 import com.botwithus.bot.core.runtime.ScriptRuntime;
+import com.botwithus.bot.core.runtime.StartOutcome;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -63,6 +64,7 @@ class ClientCommandTest {
 
     private ScriptRunner mockRunner(String scriptName, boolean running) {
         ScriptRunner runner = mock(ScriptRunner.class);
+        when(runner.requestStart()).thenReturn(new StartOutcome.Started());
         when(runner.getScriptName()).thenReturn(scriptName);
         when(runner.isRunning()).thenReturn(running);
         when(runner.getManifest()).thenReturn(null);
@@ -364,7 +366,7 @@ class ClientCommandTest {
             when(c1.getRuntime().findRunner("Woodcutter")).thenReturn(runner);
 
             command.execute(parse("client start Woodcutter --on=Bot1"), ctx);
-            verify(runner).start();
+            verify(runner).requestStart();
             String out = output();
             assertTrue(out.contains("Bot1"));
             assertTrue(out.contains("started"));
@@ -383,7 +385,7 @@ class ClientCommandTest {
             when(c1.getRuntime().findRunner("Woodcutter")).thenReturn(runner);
 
             command.execute(parse("client start Woodcutter --group=skillers"), ctx);
-            verify(runner).start();
+            verify(runner).requestStart();
             assertTrue(output().contains("started"));
         }
 
@@ -399,8 +401,8 @@ class ClientCommandTest {
             when(c2.getRuntime().findRunner("Woodcutter")).thenReturn(r2);
 
             command.execute(parse("client start Woodcutter --all"), ctx);
-            verify(r1).start();
-            verify(r2).start();
+            verify(r1).requestStart();
+            verify(r2).requestStart();
         }
 
         @Test
@@ -423,7 +425,7 @@ class ClientCommandTest {
 
             command.execute(parse("client restart Woodcutter --on=Bot1"), ctx);
             verify(runner).stop();
-            verify(runner).start();
+            verify(runner).requestStart();
             assertTrue(output().contains("restarted"));
         }
 

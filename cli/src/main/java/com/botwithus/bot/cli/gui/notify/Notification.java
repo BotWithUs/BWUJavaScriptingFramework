@@ -89,6 +89,7 @@ public record Notification(UUID id, Kind kind, String title, String message, Opt
         RECONNECTED(Severity.INFO, NotificationKind.CLIENT_BACK, Action.NONE),
         CLIENT_RESUMED(Severity.INFO, NotificationKind.CLIENT_BACK, Action.NONE),
         SCRIPT_STALLED(Severity.WARN, NotificationKind.SCRIPT_CRASH, Action.VIEW_LOG),
+        START_REFUSED(Severity.WARN, NotificationKind.SCRIPT_CRASH, Action.NONE),
         SCRIPT_CRASHED(Severity.ERROR, NotificationKind.SCRIPT_CRASH, Action.VIEW_LOG),
         LOAD_FAILED(Severity.ERROR, NotificationKind.LOAD_FAILED, Action.DETAILS);
 

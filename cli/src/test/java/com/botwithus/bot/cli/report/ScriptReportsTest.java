@@ -18,6 +18,7 @@ import com.botwithus.bot.core.runlog.KnownNames;
 import com.botwithus.bot.core.runlog.RunLogs;
 import com.botwithus.bot.core.runlog.ScriptIdentity;
 import com.botwithus.bot.core.runlog.ScriptRun;
+import com.botwithus.bot.core.runtime.ClientLoss;
 import com.botwithus.bot.core.runtime.ScriptRunner;
 import com.botwithus.bot.core.runtime.ScriptRuntime;
 import com.botwithus.bot.core.sdn.InstalledSdnScript;
@@ -102,7 +103,7 @@ class ScriptReportsTest {
                 null, () -> NAMES, null));
     }
 
-    void connectRunner() {
+    ScriptRunner connectRunner() {
         ScriptRunner runner = mock(ScriptRunner.class);
         when(runner.getScriptName()).thenReturn(SCRIPT);
         when(runner.getScript()).thenReturn(new AgilityScript());
@@ -114,6 +115,7 @@ class ScriptReportsTest {
         when(conn.getRuntime()).thenReturn(runtime);
         when(conn.knownNames()).thenReturn(NAMES);
         connections.add(conn);
+        return runner;
     }
 
     private static JsonObject json(ReportRequest request) {
@@ -345,6 +347,30 @@ class ScriptReportsTest {
                 () -> assertEquals(ReportReply.Failed.logsMissing(), noLogs),
                 () -> assertEquals(ReportReply.Failed.noteTooShort(), shortNote),
                 () -> assertEquals(List.of(), list(dir)));
+    }
+
+    @Test
+    void preview_afterARunThatLostItsClient_saysItWasNoCrash_andTheReportCarriesNone() {
+        when(connectRunner().clientLoss()).thenReturn(Optional.of(ClientLoss.CLIENT_CLOSED));
+        openRun().close();
+        ReportSubject subject = new ReportSubject(PIPE, SCRIPT);
+
+        String note = reports().previewNow(subject).clientLossNote().orElseThrow();
+
+        assertAll(
+                () -> assertTrue(note.startsWith("Stopped: the game client closed. The script did not crash."), note),
+                () -> assertTrue(json(reports().request(subject, ProblemKind.STUCK, NOTE)).get("crash")
+                        .isJsonNull()));
+    }
+
+    @Test
+    void preview_afterACrashOfTheRunThatThenLostItsClient_saysNothingOfTheClient() {
+        when(connectRunner().clientLoss()).thenReturn(Optional.of(ClientLoss.CLIENT_CLOSED));
+        ScriptRun run = openRun();
+        run.crash(CrashPhase.ON_LOOP, 0, new NullPointerException("npc"));
+        run.close();
+
+        assertEquals(Optional.empty(), reports().previewNow(new ReportSubject(PIPE, SCRIPT)).clientLossNote());
     }
 
     @Test

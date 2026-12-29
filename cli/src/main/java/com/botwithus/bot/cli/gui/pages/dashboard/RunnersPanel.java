@@ -187,17 +187,25 @@ final class RunnersPanel {
         switch (row.status()) {
             case RUNNING -> chrome.status(draw, cell.x(), cell.y(), cell.h(), "Running", ImGuiTheme.COL_ACCENT);
             case STOPPED -> chrome.status(draw, cell.x(), cell.y(), cell.h(), "Stopped", ImGuiTheme.COL_FG2);
+            case CLIENT_LOST -> {
+                chrome.status(draw, cell.x(), cell.y(), cell.h(), "Client lost", ImGuiTheme.COL_INFO);
+                tooltipOver(cell, RunnerStatus.CLIENT_LOST_TEXT);
+            }
             case START_WAITING -> {
                 chrome.status(draw, cell.x(), cell.y(), cell.h(), "Waiting", ImGuiTheme.COL_INFO);
-                if (ImGui.isMouseHoveringRect(cell.x(), cell.y(), cell.x() + cell.w(), cell.y() + cell.h())) {
-                    ImGui.setTooltip(RunnerStatus.START_WAITING_TEXT);
-                }
+                tooltipOver(cell, RunnerStatus.START_WAITING_TEXT);
             }
             case STALLED -> chrome.status(draw, cell.x(), cell.y(), cell.h(), stalledLabel(row, now),
                     ImGuiTheme.COL_WARN);
             case CRASHED -> chrome.status(draw, cell.x(), cell.y(), cell.h(), "Crashed ×" + row.crashes(),
                     ImGuiTheme.COL_DANGER);
             case CUT_OFF -> chrome.status(draw, cell.x(), cell.y(), cell.h(), "Cut off", ImGuiTheme.COL_DANGER);
+        }
+    }
+
+    private static void tooltipOver(DashTable.Cell cell, String text) {
+        if (ImGui.isMouseHoveringRect(cell.x(), cell.y(), cell.x() + cell.w(), cell.y() + cell.h())) {
+            ImGui.setTooltip(text);
         }
     }
 
@@ -265,7 +273,7 @@ final class RunnersPanel {
                 }
             }
             default -> {
-                boolean canRun = row.status() == RunnerStatus.STOPPED;
+                boolean canRun = row.status() == RunnerStatus.STOPPED || row.status() == RunnerStatus.CLIENT_LOST;
                 if (chrome.iconButton("##run", Icons.PLAY, ImGuiTheme.COL_ACCENT, ImGuiTheme.COL_ACCENT_SOFT,
                         canRun, canRun ? "Run" : "Cut off until the host restarts")) {
                     actions.run(row.ref());

@@ -1,6 +1,7 @@
 package com.botwithus.bot.cli.scripts;
 
 import com.botwithus.bot.api.BotScript;
+import com.botwithus.bot.cli.StartRefusal;
 import com.botwithus.bot.api.script.ManagementScript;
 import com.botwithus.bot.core.runtime.ManagementScriptRunner;
 import com.botwithus.bot.core.runtime.ManagementScriptRuntime;
@@ -140,8 +141,9 @@ public final class ScriptReloader {
             if (runner == null) {
                 missing.add(pair);
             } else {
-                runner.start();
-                restarted.add(pair);
+                if (StartRefusal.of(runner.requestStart()).isEmpty()) {
+                    restarted.add(pair);
+                }
             }
         }
         return new ReloadSummary(after, clients, restarted, missing);

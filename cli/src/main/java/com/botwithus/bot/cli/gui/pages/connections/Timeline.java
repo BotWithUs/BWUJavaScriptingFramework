@@ -14,6 +14,7 @@ import com.botwithus.bot.cli.events.HostEvent.ReconnectStateChanged;
 import com.botwithus.bot.cli.events.HostEvent.ScriptCrashed;
 import com.botwithus.bot.cli.events.HostEvent.ScriptLoadFailed;
 import com.botwithus.bot.cli.events.HostEvent.ScriptStalled;
+import com.botwithus.bot.cli.events.HostEvent.ScriptStartRefused;
 import com.botwithus.bot.cli.events.HostEvent.ScriptStarted;
 import com.botwithus.bot.cli.events.HostEvent.ScriptStopped;
 
@@ -116,6 +117,7 @@ public final class Timeline {
             case ScriptStarted started -> line(at, Tone.OK, "Started", started.script());
             case ScriptStopped stopped -> line(at, Tone.NEUTRAL, "Stopped", stopped.script());
             case ScriptStalled stalled -> line(at, Tone.WARN, "Stalled", stalled.script());
+            case ScriptStartRefused refused -> line(at, Tone.WARN, "Not started", refused.script());
             case ScriptCrashed crashed -> line(at, Tone.ERROR, "Crashed", crashed.script());
             case ScriptLoadFailed _, ManagementAction _, ManagementScriptCrashed _ -> Optional.empty();
         };

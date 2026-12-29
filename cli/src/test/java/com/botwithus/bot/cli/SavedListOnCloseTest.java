@@ -301,6 +301,20 @@ class SavedListOnCloseTest {
         assertEquals(List.of(MINER, COOK), saved(), "what runs comes first");
     }
 
+    /** Pressing Run on a client that is closed must not cost the script its place in the list. */
+    @Test
+    void aStartRefusedOnAClosedClient_leavesTheList() {
+        save(COOK, MINER);
+        Connection conn = client(PIPE);
+        breakPipe(conn);
+
+        runner(conn, COOK).start();
+        autoStart.saveAllState();
+
+        assertEquals(List.of(), running(conn));
+        assertEquals(List.of(COOK, MINER), saved());
+    }
+
     // ── A pipe that comes back under the same connection ────────────────────
 
     /**

@@ -17,6 +17,7 @@ import com.botwithus.bot.cli.events.HostEvent.ReconnectStateChanged;
 import com.botwithus.bot.cli.events.HostEvent.ScriptCrashed;
 import com.botwithus.bot.cli.events.HostEvent.ScriptLoadFailed;
 import com.botwithus.bot.cli.events.HostEvent.ScriptStalled;
+import com.botwithus.bot.cli.events.HostEvent.ScriptStartRefused;
 import com.botwithus.bot.cli.events.HostEvent.ScriptStarted;
 import com.botwithus.bot.cli.events.HostEvent.ScriptStopped;
 import com.botwithus.bot.cli.events.HostEventBus;
@@ -95,6 +96,8 @@ public final class ToastFeed implements Consumer<HostEvent> {
             case ScriptStalled e -> post(Kind.SCRIPT_STALLED, e.script() + " stalled on " + who(e.client()),
                     "Still inside one loop after " + span(settings.get(SettingKeys.STALL_AFTER_MS)) + ".",
                     e.client(), true);
+            case ScriptStartRefused e -> post(Kind.START_REFUSED, e.script() + " did not start on " + who(e.client()),
+                    e.why().startText(), e.client(), true);
             case ScriptCrashed e -> onCrashed(e);
             case ScriptLoadFailed e -> onLoadFailed(e);
             case ClientForgotten e -> sink.withdraw(e.client().key());

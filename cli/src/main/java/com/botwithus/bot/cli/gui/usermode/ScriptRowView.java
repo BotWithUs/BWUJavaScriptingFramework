@@ -33,12 +33,12 @@ final class ScriptRowView {
     private static final float LANE_EM = 1.2f;
 
     /** What a row button does. */
-    private enum Kind { REPORT, SETTINGS, STOP, RUN, RESTART, LOG }
+    enum Kind { REPORT, SETTINGS, STOP, RUN, RESTART, LOG }
 
     /** One action button on a row. */
-    private record Action(Kind kind, String icon, IconTint tint, String tooltip, boolean enabled) { }
+    record Action(Kind kind, String icon, IconTint tint, String tooltip, boolean enabled) { }
 
-    /** "Report a problem": on every row of a connected client, crashed or not. */
+    /** "Report a problem": on every row of a connected client, and on one that ended because its client went. */
     private static final Action REPORT = new Action(Kind.REPORT, Icons.FLAG, IconTint.PLAIN, "Report a problem",
             true);
 
@@ -192,7 +192,7 @@ final class ScriptRowView {
     private static CardTone tileTone(ScriptState state, ClientState client) {
         return switch (state) {
             case ScriptState.Running _ -> CardTone.RUN;
-            case ScriptState.StartWaiting _ -> CardTone.INFO;
+            case ScriptState.StartWaiting _, ScriptState.ClientLost _ -> CardTone.INFO;
             case ScriptState.Stopped _ -> CardTone.IDLE;
             case ScriptState.Stalled _ -> CardTone.WARN;
             case ScriptState.Crashed _, ScriptState.CutOff _ -> CardTone.ERR;
@@ -237,10 +237,16 @@ final class ScriptRowView {
         return false;
     }
 
-    /** The buttons a row offers, left to right; none while its client is not connected. */
-    private static List<Action> actionsFor(ClientView view, ScriptRow row) {
+    /**
+     * The buttons a row offers, left to right. While its client is not connected there are
+     * none, except a report of a run that ended because the client went.
+     */
+    static List<Action> actionsFor(ClientView view, ScriptRow row) {
         if (!view.state().isConnected()) {
-            return List.of();
+            return switch (row.state()) {
+                case ScriptState.ClientLost _ -> List.of(REPORT);
+                default -> List.of();
+            };
         }
         String name = row.name();
         if (row.state().canStop()) {
@@ -248,7 +254,7 @@ final class ScriptRowView {
                     new Action(Kind.STOP, Icons.STOP, IconTint.STOP, "Stop " + name, true));
         }
         return switch (row.state()) {
-            case ScriptState.Stopped _ -> List.of(REPORT, settings(row),
+            case ScriptState.Stopped _, ScriptState.ClientLost _ -> List.of(REPORT, settings(row),
                     new Action(Kind.RUN, Icons.PLAY, IconTint.RUN, "Run " + name, true));
             case ScriptState.Crashed _ -> List.of(REPORT,
                     new Action(Kind.LOG, Icons.FILE_LINES, IconTint.PLAIN, "View crash log", true),

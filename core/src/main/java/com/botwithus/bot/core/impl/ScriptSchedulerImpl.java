@@ -97,11 +97,11 @@ public class ScriptSchedulerImpl implements ScriptScheduler {
 
     private void runOnce(String id, String scriptName, Map<String, Object> config) {
         try {
-            boolean wasFound = config != null
+            boolean wasStarted = config != null
                     ? manager.start(scriptName, config)
                     : manager.start(scriptName);
-            if (!wasFound) {
-                log.error("Error running '{}' (id={}): no such script", scriptName, id);
+            if (!wasStarted) {
+                log.error("Did not run '{}' (id={}): no such script, or its game client is closed", scriptName, id);
             }
         } catch (Throwable t) {
             // Nobody reads the future, so an Error that got past here would be lost as well.

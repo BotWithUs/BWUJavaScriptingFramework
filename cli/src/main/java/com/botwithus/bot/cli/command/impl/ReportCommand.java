@@ -111,6 +111,7 @@ public class ReportCommand implements Command {
         if (!reports.hasLogs(subject)) {
             return CommandResult.error(ReportReply.Failed.logsMissing().userMessage());
         }
+        reports.previewNow(subject).clientLossNote().ifPresent(ctx.out()::println);
         ctx.out().println("Sending a report for " + script + "...");
         return switch (reports.sendNow(subject, args.problem().get(), args.note())) {
             case ReportReply.Sent s -> CommandResult.ok(s.userMessage());

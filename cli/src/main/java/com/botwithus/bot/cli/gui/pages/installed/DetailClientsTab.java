@@ -99,10 +99,7 @@ final class DetailClientsTab {
         }
         ImGui.setCursorScreenPos(bx, by);
         runAction(s, run, state, id);
-        if (run.state() == RunnerState.OFFLINE) {
-            return;
-        }
-        if (run.state() != RunnerState.CUT_OFF) {
+        if (run.state() != RunnerState.CUT_OFF && run.state() != RunnerState.OFFLINE) {
             bx -= m.controlSmallHeight() + m.u(0.5f);
         }
         ImGui.setCursorScreenPos(bx, by);

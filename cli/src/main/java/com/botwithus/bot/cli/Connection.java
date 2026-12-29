@@ -10,6 +10,7 @@ import com.botwithus.bot.core.pipe.PipeClient;
 import com.botwithus.bot.core.rpc.ReconnectController;
 import com.botwithus.bot.core.rpc.RpcClient;
 import com.botwithus.bot.core.runlog.KnownNames;
+import com.botwithus.bot.core.runtime.ClientLoss;
 import com.botwithus.bot.core.runtime.PipeLink;
 import com.botwithus.bot.core.runtime.ScriptRunner;
 import com.botwithus.bot.core.runtime.ScriptRuntime;
@@ -28,6 +29,7 @@ import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.LongPredicate;
 import java.util.function.UnaryOperator;
 
 public class Connection {
@@ -39,6 +41,7 @@ public class Connection {
     private final RpcClient rpc;
     private final ScriptRuntime runtime;
     private final ScriptManagerImpl scriptManager;
+    private final GameProcess game;
     private EventBusImpl eventBus;
     private SharedRegionEventPump eventPump;
     private ReconnectController reconnectController;
@@ -84,9 +87,28 @@ public class Connection {
         this.runtime = runtime;
         this.scriptManager = scriptManager;
         this.connectedAt = connectedAt;
+        this.game = new GameProcess(name);
         AtomicInteger reopens = new AtomicInteger();
         rpc.addConnectionResetListener(reopens::incrementAndGet);
         runtime.setPipeLink(() -> new PipeLink(pipe.isOpen(), reopens.get()));
+        runtime.setLossReason(this::lossReason);
+    }
+
+    /** Sets what knows which game processes crashed, by pid. */
+    void setGameCrashes(LongPredicate hasCrashed) {
+        game.setCrashes(hasCrashed);
+    }
+
+    /** Why the pipe is down, given that it is. The process first: retrying cannot bring back a closed game. */
+    private ClientLoss lossReason() {
+        if (game.hasEnded()) {
+            return game.hasCrashed() ? ClientLoss.GAME_CRASHED : ClientLoss.CLIENT_CLOSED;
+        }
+        return switch (currentReconnectState()) {
+            case ReconnectState.Disconnected _, ReconnectState.Reconnecting _ -> ClientLoss.RECONNECTING;
+            case ReconnectState.Connected _, ReconnectState.GivingUp _ -> ClientLoss.CONNECTION_LOST;
+            case null -> ClientLoss.CONNECTION_LOST;
+        };
     }
 
     public String getName() { return name; }

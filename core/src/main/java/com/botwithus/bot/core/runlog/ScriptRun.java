@@ -24,6 +24,7 @@ import java.util.function.Predicate;
 public final class ScriptRun implements AutoCloseable {
 
     static final String CRASH_OPEN = "=== CRASH phase=%s iteration=%d at=%s ===";
+    static final String CLIENT_CLOSED_OPEN = "=== CLIENT CLOSED phase=%s iteration=%d at=%s ===";
     static final String CRASH_CRUMBS = "=== BREADCRUMBS last=%d ===";
     static final String CRASH_END = "=== END ===";
     private static final String LEVEL_FORMAT = "%-5s";
@@ -36,6 +37,7 @@ public final class ScriptRun implements AutoCloseable {
     private final Clock clock;
     private final Predicate<StackTraceElement> isScriptFrame;
     private final Consumer<CrashSummary> crashSink;
+    private final Consumer<ScriptRun> clientClosedSink;
     private final Consumer<ScriptRun> onClose;
     private volatile boolean isClosed;
 
@@ -48,13 +50,14 @@ public final class ScriptRun implements AutoCloseable {
         this.clock = parts.clock();
         this.isScriptFrame = parts.isScriptFrame();
         this.crashSink = parts.crashSink();
+        this.clientClosedSink = parts.clientClosedSink();
         this.onClose = parts.onClose();
     }
 
     /** Everything a run is built from; {@code file} may be null when it could not be created. */
     record RunParts(String runId, RunKey key, RunLogFile file, Redactor redactor, Clock clock,
                     Predicate<StackTraceElement> isScriptFrame, Consumer<CrashSummary> crashSink,
-                    Consumer<ScriptRun> onClose) {
+                    Consumer<ScriptRun> clientClosedSink, Consumer<ScriptRun> onClose) {
     }
 
     /** The 128-bit run id as 32 lowercase hex characters. */
@@ -97,28 +100,44 @@ public final class ScriptRun implements AutoCloseable {
      * {@link StackOverflowError}: the stack has unwound to the runner's catch.
      */
     public CrashSummary crash(CrashPhase phase, long iteration, Throwable error) {
-        Instant at = clock.instant();
-        ThrowableProxy proxy = new ThrowableProxy(error);
-        String exception = redactor.redact(ThrowableText.headline(proxy).split("\\R", -1)[0]);
-        String topFrame = redactor.redact(topFrame(error));
-        List<String> stack = ThrowableText.lines(proxy).stream().map(redactor::redact).toList();
-        List<String> crumbs = breadcrumbs.render(redactor);
-        List<String> block = new ArrayList<>();
-        block.add(String.format(Locale.ROOT, CRASH_OPEN, phase.wireName(), iteration,
-                RunLogClock.format(at)));
-        block.add("exception: " + exception);
-        block.add("top_frame: " + topFrame);
-        block.addAll(stack);
-        block.add(String.format(Locale.ROOT, CRASH_CRUMBS, crumbs.size()));
-        block.addAll(crumbs);
-        block.add(CRASH_END);
-        if (file != null && !isClosed) {
-            file.writeRedacted(block);
-        }
-        CrashSummary summary = new CrashSummary(runId, logFile(), phase, iteration, at, exception,
-                topFrame, String.join("\n", stack), crumbs);
+        CrashSummary summary = summarise(phase, iteration, error);
+        writeBlock(CRASH_OPEN, summary);
         crashSink.accept(summary);
         return summary;
+    }
+
+    /**
+     * Writes what {@link #crash} would, under a heading of its own, for a hook that threw
+     * because the client's pipe closed. No summary is published, and one an earlier run left
+     * is dropped: a report made now is about this run, which did not crash.
+     */
+    public void clientClosed(CrashPhase phase, long iteration, Throwable error) {
+        writeBlock(CLIENT_CLOSED_OPEN, summarise(phase, iteration, error));
+        clientClosedSink.accept(this);
+    }
+
+    private CrashSummary summarise(CrashPhase phase, long iteration, Throwable error) {
+        ThrowableProxy proxy = new ThrowableProxy(error);
+        String exception = redactor.redact(ThrowableText.headline(proxy).split("\\R", -1)[0]);
+        List<String> stack = ThrowableText.lines(proxy).stream().map(redactor::redact).toList();
+        return new CrashSummary(runId, logFile(), phase, iteration, clock.instant(), exception,
+                redactor.redact(topFrame(error)), String.join("\n", stack), breadcrumbs.render(redactor));
+    }
+
+    private void writeBlock(String heading, CrashSummary what) {
+        if (file == null || isClosed) {
+            return;
+        }
+        List<String> block = new ArrayList<>();
+        block.add(String.format(Locale.ROOT, heading, what.phase().wireName(), what.iteration(),
+                RunLogClock.format(what.at())));
+        block.add("exception: " + what.exception());
+        block.add("top_frame: " + what.topFrame());
+        block.addAll(what.stack().lines().toList());
+        block.add(String.format(Locale.ROOT, CRASH_CRUMBS, what.breadcrumbs().size()));
+        block.addAll(what.breadcrumbs());
+        block.add(CRASH_END);
+        file.writeRedacted(block);
     }
 
     /** {@code false} once the run has ended. */

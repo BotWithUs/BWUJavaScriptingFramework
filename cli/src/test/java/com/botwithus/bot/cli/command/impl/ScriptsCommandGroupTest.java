@@ -6,8 +6,10 @@ import com.botwithus.bot.cli.TestContexts;
 import com.botwithus.bot.cli.command.CommandParser;
 import com.botwithus.bot.cli.command.ParsedCommand;
 import com.botwithus.bot.core.pipe.PipeClient;
+import com.botwithus.bot.core.runtime.ClientLoss;
 import com.botwithus.bot.core.runtime.ScriptRunner;
 import com.botwithus.bot.core.runtime.ScriptRuntime;
+import com.botwithus.bot.core.runtime.StartOutcome;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -82,11 +84,13 @@ class ScriptsCommandGroupTest {
         Connection conn2 = mockConnection("Bot2");
 
         ScriptRunner runner1 = mock(ScriptRunner.class);
+        when(runner1.requestStart()).thenReturn(new StartOutcome.Started());
         when(runner1.isRunning()).thenReturn(false);
         when(runner1.getScriptName()).thenReturn("Test Script");
         when(conn1.getRuntime().findRunner("Test Script")).thenReturn(runner1);
 
         ScriptRunner runner2 = mock(ScriptRunner.class);
+        when(runner2.requestStart()).thenReturn(new StartOutcome.Started());
         when(runner2.isRunning()).thenReturn(false);
         when(runner2.getScriptName()).thenReturn("Test Script");
         when(conn2.getRuntime().findRunner("Test Script")).thenReturn(runner2);
@@ -95,11 +99,27 @@ class ScriptsCommandGroupTest {
 
         command.execute(parse("scripts start \"Test Script\" --group=farm"), ctx);
 
-        verify(runner1).start();
-        verify(runner2).start();
+        verify(runner1).requestStart();
+        verify(runner2).requestStart();
         String out = output();
         assertTrue(out.contains("[Bot1] Started: Test Script"));
         assertTrue(out.contains("[Bot2] Started: Test Script"));
+    }
+
+    @Test
+    void startOnAClosedClient_saysWhyInsteadOfStarted() {
+        TestContexts.createGroup(ctx, "farm");
+        Connection conn1 = mockConnection("Bot1");
+        ScriptRunner runner1 = mock(ScriptRunner.class);
+        when(runner1.requestStart()).thenReturn(new StartOutcome.ClientDown(ClientLoss.CLIENT_CLOSED));
+        when(conn1.getRuntime().findRunner("Test")).thenReturn(runner1);
+        doReturn(List.of(conn1)).when(ctx).getGroupConnections("farm");
+
+        command.execute(parse("scripts start \"Test\" --group=farm"), ctx);
+
+        String out = output();
+        assertTrue(out.contains("[Bot1] " + ClientLoss.CLIENT_CLOSED.startText()), out);
+        assertFalse(out.contains("Started"), out);
     }
 
     @Test
@@ -109,6 +129,7 @@ class ScriptsCommandGroupTest {
 
         Connection conn1 = mockConnection("Bot1");
         ScriptRunner runner1 = mock(ScriptRunner.class);
+        when(runner1.requestStart()).thenReturn(new StartOutcome.Started());
         when(runner1.isRunning()).thenReturn(true);
         when(runner1.getScriptName()).thenReturn("Test");
         when(conn1.getRuntime().findRunner("Test")).thenReturn(runner1);
@@ -117,7 +138,7 @@ class ScriptsCommandGroupTest {
 
         command.execute(parse("scripts start \"Test\" --group=farm"), ctx);
 
-        verify(runner1, never()).start();
+        verify(runner1, never()).requestStart();
         assertTrue(output().contains("Already running"));
     }
 
@@ -151,6 +172,7 @@ class ScriptsCommandGroupTest {
 
         Connection conn1 = mockConnection("Bot1");
         ScriptRunner runner1 = mock(ScriptRunner.class);
+        when(runner1.requestStart()).thenReturn(new StartOutcome.Started());
         when(runner1.isRunning()).thenReturn(false);
         when(runner1.getScriptName()).thenReturn("Test");
         when(conn1.getRuntime().findRunner("Test")).thenReturn(runner1);

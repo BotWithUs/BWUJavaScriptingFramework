@@ -46,7 +46,7 @@ public enum RunnerState {
             case RUNNING -> RUNNING;
             case CRASHED -> CRASHED;
             case START_WAITING -> START_WAITING;
-            case STOPPED -> STOPPED;
+            case CLIENT_LOST, STOPPED -> STOPPED;
         };
     }
 

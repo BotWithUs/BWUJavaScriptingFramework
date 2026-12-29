@@ -391,6 +391,7 @@ public final class NotificationOverlay implements ToastSink {
             case CLIENT_CLOSED -> Icons.POWER;
             case RECONNECTED, CLIENT_RESUMED -> Icons.LINK;
             case SCRIPT_STALLED -> Icons.HOURGLASS;
+            case START_REFUSED -> Icons.PLUG_XMARK;
             case SCRIPT_CRASHED -> Icons.CIRCLE_XMARK;
             case LOAD_FAILED -> Icons.FILE_XMARK;
         };
@@ -398,7 +399,7 @@ public final class NotificationOverlay implements ToastSink {
 
     private static int colorOf(Kind kind) {
         return switch (kind) {
-            case CONNECTION_LOST, RECONNECTING, SCRIPT_STALLED -> ImGuiTheme.COL_WARN;
+            case CONNECTION_LOST, RECONNECTING, SCRIPT_STALLED, START_REFUSED -> ImGuiTheme.COL_WARN;
             case RECONNECTED, CLIENT_RESUMED -> ImGuiTheme.COL_ACCENT;
             case CLIENT_CLOSED -> ImGuiTheme.COL_FG2;
             case GAVE_UP, SCRIPT_CRASHED, LOAD_FAILED -> ImGuiTheme.COL_DANGER;

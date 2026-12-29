@@ -74,6 +74,9 @@ public final class GroupText {
         if (!link.isConnected()) {
             return link == MemberLink.CLOSED ? "Client closed" : "Waiting for the client";
         }
+        if (fact.state() == ScriptState.STOPPED && !fact.detail().isBlank()) {
+            return fact.detail();
+        }
         String word = switch (fact.state()) {
             case CRASHED -> "Crashed";
             case CUT_OFF -> "Cut off";

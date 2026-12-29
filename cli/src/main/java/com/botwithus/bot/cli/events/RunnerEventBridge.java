@@ -3,8 +3,10 @@ package com.botwithus.bot.cli.events;
 import com.botwithus.bot.api.runtime.LastCrash;
 import com.botwithus.bot.cli.events.HostEvent.ManagementScriptCrashed;
 import com.botwithus.bot.cli.events.HostEvent.ScriptStalled;
+import com.botwithus.bot.cli.events.HostEvent.ScriptStartRefused;
 import com.botwithus.bot.cli.events.HostEvent.ScriptStarted;
 import com.botwithus.bot.cli.events.HostEvent.ScriptStopped;
+import com.botwithus.bot.core.runtime.ClientLoss;
 import com.botwithus.bot.core.runtime.RunnerListener;
 
 import org.slf4j.Logger;
@@ -56,6 +58,14 @@ public final class RunnerEventBridge implements RunnerListener {
         if (isBound(connectionName, scriptName)) {
             Instant at = clock.instant();
             keys.publish(connectionName, client -> new ScriptStalled(client, scriptName, at));
+        }
+    }
+
+    @Override
+    public void startRefused(String connectionName, String scriptName, ClientLoss why) {
+        if (isBound(connectionName, scriptName)) {
+            Instant at = clock.instant();
+            keys.publish(connectionName, client -> new ScriptStartRefused(client, scriptName, why, at));
         }
     }
 

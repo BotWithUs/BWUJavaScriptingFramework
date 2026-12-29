@@ -2,6 +2,7 @@ package com.botwithus.bot.cli.events;
 
 import com.botwithus.bot.api.runtime.LastCrash;
 import com.botwithus.bot.api.runtime.ReconnectState;
+import com.botwithus.bot.core.runtime.ClientLoss;
 
 import java.nio.file.Path;
 import java.time.Instant;
@@ -142,6 +143,16 @@ public sealed interface HostEvent {
         public ScriptStopped {
             Objects.requireNonNull(client, "client");
             Objects.requireNonNull(script, "script");
+            Objects.requireNonNull(at, "at");
+        }
+    }
+
+    /** A script was asked to start on a client whose pipe was closed, so it was not. */
+    record ScriptStartRefused(ClientRef client, String script, ClientLoss why, Instant at) implements ClientEvent {
+        public ScriptStartRefused {
+            Objects.requireNonNull(client, "client");
+            Objects.requireNonNull(script, "script");
+            Objects.requireNonNull(why, "why");
             Objects.requireNonNull(at, "at");
         }
     }

@@ -4,6 +4,7 @@ import com.botwithus.bot.api.runtime.LastCrash;
 import com.botwithus.bot.api.runtime.Liveness;
 import com.botwithus.bot.api.runtime.Phase;
 import com.botwithus.bot.api.runtime.ScriptHealth;
+import com.botwithus.bot.core.runtime.ClientLoss;
 import com.botwithus.bot.core.runtime.ScriptRunner;
 
 import org.junit.jupiter.api.Test;
@@ -125,6 +126,24 @@ class RunnerReadingTest {
         verify(running, never()).health();
         when(stopped.isStartWaiting()).thenReturn(true);
         assertEquals(RunnerStatus.START_WAITING, RunnerReading.of(stopped).status());
+    }
+
+    @Test
+    void aRunThatLostItsClient_saysSo_butACrashOfThatRunComesFirst() {
+        Optional<ClientLoss> lost = Optional.of(ClientLoss.CLIENT_CLOSED);
+        Optional<Instant> started = Optional.of(STARTED);
+        RunnerReading ended = new RunnerReading(false, Liveness.LIVE, started, NO_CRASH, false, lost);
+        RunnerReading crashed = new RunnerReading(false, Liveness.LIVE, started, crashAt(STARTED.plusSeconds(1)),
+                false, lost);
+        RunnerReading earlierCrash = new RunnerReading(false, Liveness.LIVE, started,
+                crashAt(STARTED.minusSeconds(1)), false, lost);
+
+        assertAll(
+                () -> assertEquals(RunnerStatus.CLIENT_LOST, ended.status()),
+                () -> assertEquals("Stopped: the game client closed.", ended.stoppedText()),
+                () -> assertEquals(RunnerStatus.CRASHED, crashed.status()),
+                () -> assertEquals(RunnerStatus.CLIENT_LOST, earlierCrash.status()),
+                () -> assertFalse(RunnerStatus.CLIENT_LOST.isProblem() || RunnerStatus.CLIENT_LOST.isActive()));
     }
 
     @Test

@@ -2,6 +2,7 @@ package com.botwithus.bot.cli.gui.runners;
 
 import com.botwithus.bot.api.runtime.LastCrash;
 import com.botwithus.bot.api.runtime.Liveness;
+import com.botwithus.bot.core.runtime.ClientLoss;
 import com.botwithus.bot.core.runtime.ScriptRunner;
 
 import java.time.Instant;
@@ -19,14 +20,23 @@ import java.util.Optional;
  * @param lastStartedAt when the runner last started, or empty if it never has
  * @param lastCrash     the runner's most recent crash, from this run or an earlier one
  * @param isStartWaiting whether a start waits for the last run to end
+ * @param clientLoss    why the client was lost, if that ended the last run
  */
 public record RunnerReading(boolean isRunning, Liveness liveness, Optional<Instant> lastStartedAt,
-                            Optional<LastCrash> lastCrash, boolean isStartWaiting) {
+                            Optional<LastCrash> lastCrash, boolean isStartWaiting,
+                            Optional<ClientLoss> clientLoss) {
 
     public RunnerReading {
         Objects.requireNonNull(liveness, "liveness");
         Objects.requireNonNull(lastStartedAt, "lastStartedAt");
         Objects.requireNonNull(lastCrash, "lastCrash");
+        Objects.requireNonNull(clientLoss, "clientLoss");
+    }
+
+    /** A runner whose last run did not end by losing its client. */
+    public RunnerReading(boolean isRunning, Liveness liveness, Optional<Instant> lastStartedAt,
+                         Optional<LastCrash> lastCrash, boolean isStartWaiting) {
+        this(isRunning, liveness, lastStartedAt, lastCrash, isStartWaiting, Optional.empty());
     }
 
     /**
@@ -42,7 +52,8 @@ public record RunnerReading(boolean isRunning, Liveness liveness, Optional<Insta
         Optional<LastCrash> crash = isRunning || started.isEmpty()
                 ? Optional.empty()
                 : runner.health().lastCrash();
-        return new RunnerReading(isRunning, runner.liveness(), started, crash, isStartWaiting);
+        return new RunnerReading(isRunning, runner.liveness(), started, crash, isStartWaiting,
+                runner.clientLoss());
     }
 
     /**
@@ -50,7 +61,8 @@ public record RunnerReading(boolean isRunning, Liveness liveness, Optional<Insta
      * can never run again and can still look busy. Then a waiting start, since how
      * the last run ends matters less than that the next one follows. A stalled runner
      * is stuck whether or not a stop is pending. Only then does running decide, and
-     * last whether the current run crashed.
+     * last whether the current run crashed or lost its client. A crash comes first: it is
+     * the script's own fault, also when the client went as well.
      */
     public RunnerStatus status() {
         if (liveness.isTerminal()) {
@@ -65,7 +77,10 @@ public record RunnerReading(boolean isRunning, Liveness liveness, Optional<Insta
         if (isRunning) {
             return RunnerStatus.RUNNING;
         }
-        return currentCrash().isPresent() ? RunnerStatus.CRASHED : RunnerStatus.STOPPED;
+        if (currentCrash().isPresent()) {
+            return RunnerStatus.CRASHED;
+        }
+        return clientLoss.isPresent() ? RunnerStatus.CLIENT_LOST : RunnerStatus.STOPPED;
     }
 
     /**
@@ -79,6 +94,11 @@ public record RunnerReading(boolean isRunning, Liveness liveness, Optional<Insta
         }
         Instant started = lastStartedAt.get();
         return lastCrash.filter(crash -> !crash.when().isBefore(started));
+    }
+
+    /** What a script that is not running and did not crash shows: why it stopped, if its client was lost. */
+    public String stoppedText() {
+        return clientLoss.map(ClientLoss::stoppedText).orElse("Stopped");
     }
 
     /**

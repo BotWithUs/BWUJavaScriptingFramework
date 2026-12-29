@@ -106,7 +106,8 @@ public final class ScriptReports implements ReportSender {
         Optional<Path> logFile = primaryLog(logs, crash, subject);
         return new ReportPreview(subject.scriptName(), crash.map(CrashSummary::exception),
                 logFile.map(Path::getParent).map(ReportPreview::newestLogs).orElse(List.of()),
-                logFile.isPresent());
+                logFile.isPresent(), crash.isPresent() ? Optional.empty()
+                        : runner(subject).flatMap(ScriptRunner::clientLoss));
     }
 
     /**

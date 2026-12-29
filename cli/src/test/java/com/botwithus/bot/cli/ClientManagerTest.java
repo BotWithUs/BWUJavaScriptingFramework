@@ -5,6 +5,7 @@ import com.botwithus.bot.api.script.ClientOrchestrator.ScriptStatusEntry;
 import com.botwithus.bot.cli.groups.ClientGroup;
 import com.botwithus.bot.core.runtime.ScriptRunner;
 import com.botwithus.bot.core.runtime.ScriptRuntime;
+import com.botwithus.bot.core.runtime.StartOutcome;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -53,6 +54,7 @@ class ClientManagerTest {
 
     private ScriptRunner mockRunner(String scriptName, boolean running) {
         ScriptRunner runner = mock(ScriptRunner.class);
+        when(runner.requestStart()).thenReturn(new StartOutcome.Started());
         when(runner.getScriptName()).thenReturn(scriptName);
         when(runner.isRunning()).thenReturn(running);
         when(runner.getManifest()).thenReturn(null);
@@ -252,7 +254,7 @@ class ClientManagerTest {
             assertEquals("Bot1", r.clientName());
             assertEquals("Woodcutter", r.scriptName());
             assertEquals("started", r.message());
-            verify(runner).start();
+            verify(runner).requestStart();
         }
 
         @Test
@@ -296,7 +298,7 @@ class ClientManagerTest {
             OpResult r = mgr.startScript("Bot1", "Woodcutter");
             assertFalse(r.success());
             assertEquals("already running", r.message());
-            verify(runner, never()).start();
+            verify(runner, never()).requestStart();
         }
 
         @Test
@@ -341,7 +343,7 @@ class ClientManagerTest {
             assertTrue(r.success());
             assertEquals("restarted", r.message());
             verify(runner, never()).stop();
-            verify(runner).start();
+            verify(runner).requestStart();
         }
 
         @Test
@@ -356,7 +358,7 @@ class ClientManagerTest {
             assertTrue(r.success());
             verify(runner).stop();
             verify(runner).awaitStop(2000);
-            verify(runner).start();
+            verify(runner).requestStart();
         }
 
         @Test
@@ -404,8 +406,8 @@ class ClientManagerTest {
 
             List<OpResult> results = mgr.startScriptOnGroup("skillers", "Woodcutter");
             assertEquals(2, results.stream().filter(OpResult::success).count());
-            verify(r1).start();
-            verify(r2).start();
+            verify(r1).requestStart();
+            verify(r2).requestStart();
         }
 
         @Test
@@ -478,7 +480,7 @@ class ClientManagerTest {
             List<OpResult> results = mgr.restartScriptOnGroup("combat", "Fighter");
             assertTrue(results.stream().allMatch(OpResult::success));
             verify(runner).stop();
-            verify(runner).start();
+            verify(runner).requestStart();
         }
 
         @Test
@@ -525,8 +527,8 @@ class ClientManagerTest {
             List<OpResult> results = mgr.startScriptOnAll("Woodcutter");
             assertEquals(2, results.size());
             assertTrue(results.stream().allMatch(OpResult::success));
-            verify(r1).start();
-            verify(r2).start();
+            verify(r1).requestStart();
+            verify(r2).requestStart();
         }
 
         @Test
@@ -570,7 +572,7 @@ class ClientManagerTest {
             assertEquals(1, results.size());
             assertTrue(results.get(0).success());
             verify(runner).stop();
-            verify(runner).start();
+            verify(runner).requestStart();
         }
 
         @Test

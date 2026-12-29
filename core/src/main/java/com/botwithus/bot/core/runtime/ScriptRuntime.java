@@ -68,6 +68,7 @@ public class ScriptRuntime {
     private volatile Consumer<String> onScriptStarted = name -> { };
     private volatile Consumer<String> onStopAsked = name -> { };
     private volatile Supplier<PipeLink> pipeLink = () -> PipeLink.UNWIRED;
+    private volatile Supplier<ClientLoss> lossReason = () -> ClientLoss.CONNECTION_LOST;
     private Function<String, ScriptContextPublisher> publisherFactory;
     /** Read by every script callback, on whatever thread it arrives. */
     private volatile ScriptGate scriptGate;
@@ -204,11 +205,21 @@ public class ScriptRuntime {
 
     /**
      * Sets where the state of the client's pipe is read, so a runner can tell a run the
-     * broken pipe ended ({@link ScriptRunner#isCutOff}). Read on every loop of every
-     * script, so it must only read fields already in memory. Applies to every runner.
+     * broken pipe ended ({@link ScriptRunner#isCutOff}) and refuse a start while it is
+     * closed. Read on every loop of every script, so it must only read fields already in
+     * memory. Applies to every runner.
      */
     public void setPipeLink(Supplier<PipeLink> pipeLink) {
         this.pipeLink = Objects.requireNonNull(pipeLink, "pipeLink");
+    }
+
+    /**
+     * Sets what says why the client's pipe is down ({@link ScriptRunner#clientLoss}). Asked
+     * only while it is, but then by the UI in every frame, so it must be quick. Applies to
+     * every runner.
+     */
+    public void setLossReason(Supplier<ClientLoss> lossReason) {
+        this.lossReason = Objects.requireNonNull(lossReason, "lossReason");
     }
 
     private static void tell(Consumer<String> callback, String name) {
@@ -418,6 +429,7 @@ public class ScriptRuntime {
             runner.setWatchdogArmer(this::ensureWatchdog);
             runner.setStartHook(() -> tell(onScriptStarted, name));
             runner.setPipeLink(() -> pipeLink.get());
+            runner.setLossReason(() -> lossReason.get());
             if (connectionName != null) {
                 runner.setConnectionName(connectionName);
             }
