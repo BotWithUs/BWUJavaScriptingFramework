@@ -502,7 +502,8 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
     /**
      * As {@link #tryStart}, saying what became of the request. While the client's pipe is
      * closed, or its process is known to have ended, no run begins,
-     * whoever asks: the script could only fail. The host's {@link RunnerListener} hears of every such refusal, also of a start that had waited.
+     * whoever asks: the script could only fail. The host's {@link RunnerListener} hears of
+     * every such refusal, also of a start that had waited.
      */
     public StartOutcome requestStart() {
         return turns.start();
