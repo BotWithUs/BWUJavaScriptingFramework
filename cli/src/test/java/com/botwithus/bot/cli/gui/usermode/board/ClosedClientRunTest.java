@@ -5,6 +5,7 @@ import com.botwithus.bot.api.ScriptContext;
 import com.botwithus.bot.api.ScriptManifest;
 import com.botwithus.bot.cli.CliContext;
 import com.botwithus.bot.cli.Connection;
+import com.botwithus.bot.cli.HeldProcess;
 import com.botwithus.bot.cli.TestContexts;
 import com.botwithus.bot.cli.events.ClientKey;
 import com.botwithus.bot.cli.events.HostEvent;
@@ -22,6 +23,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
 import java.io.OutputStream;
 import java.io.PrintStream;
 import java.nio.file.Path;
@@ -44,8 +46,6 @@ import static org.mockito.Mockito.when;
  */
 class ClosedClientRunTest {
 
-    /** No Windows process has it: they are multiples of four, and far smaller. */
-    private static final String PIPE = "BotWithUs_2147483645";
     private static final String UUID = "3f9a1c2e58b04d7a9e216c0f4b7d2a18";
     private static final String SCRIPT = "Pipe Reader";
     private static final long LIMIT_MS = 120_000;
@@ -58,6 +58,7 @@ class ClosedClientRunTest {
     private final List<HostEvent> events = new CopyOnWriteArrayList<>();
     private final CountDownLatch looping = new CountDownLatch(1);
     private volatile boolean isPipeClosed;
+    private HeldProcess game;
     private CliContext ctx;
     private Connection conn;
     private ScriptRunner runner;
@@ -78,10 +79,11 @@ class ClosedClientRunTest {
     }
 
     @BeforeEach
-    void setUp() {
+    void setUp() throws IOException {
+        game = HeldProcess.start();
         ctx = TestContexts.inDirInLine(dir, new PrintStream(OutputStream.nullOutputStream()));
         ctx.getHostEvents().subscribe(events::add);
-        conn = TestContexts.connectIdentified(ctx, PIPE, UUID, "Oakheart");
+        conn = TestContexts.connectIdentified(ctx, game.pipeName(), UUID, "Oakheart");
         runner = conn.getRuntime().registerScript(new PipeReader());
         SdnCatalogueRefresher catalogue = new SdnCatalogueRefresher(
                 () -> new SdnCatalogueResult.Delivered(List.of(), false), Runnable::run,
@@ -94,9 +96,11 @@ class ClosedClientRunTest {
     void tearDown() {
         ctx.disconnectAll(true);
         TestContexts.flush(ctx);
+        game.close();
     }
 
-    private void closeClient() {
+    private void closeClient() throws InterruptedException {
+        game.end();
         when(conn.getPipe().isOpen()).thenReturn(false);
         isPipeClosed = true;
     }
@@ -115,7 +119,7 @@ class ClosedClientRunTest {
     }
 
     @Test
-    void runOnAClosedClient_startsNothing_andTheHostIsToldWhy() {
+    void runOnAClosedClient_startsNothing_andTheHostIsToldWhy() throws Exception {
         closeClient();
 
         board.actions().runScript(ClientKey.account(UUID), SCRIPT);

@@ -101,13 +101,22 @@ public class ScriptSchedulerImpl implements ScriptScheduler {
                     ? manager.start(scriptName, config)
                     : manager.start(scriptName);
             if (!wasStarted) {
-                log.error("Did not run '{}' (id={}): no such script, or its game client is closed", scriptName, id);
+                logNotStarted(id, scriptName);
             }
         } catch (Throwable t) {
             // Nobody reads the future, so an Error that got past here would be lost as well.
             log.error("Error running '{}' (id={}): {}", scriptName, id, t.getMessage());
         } finally {
             schedules.remove(id);
+        }
+    }
+
+    /** A script that is there was refused because its game client is gone, which is no fault. */
+    private void logNotStarted(String id, String scriptName) {
+        if (manager.getInfo(scriptName) == null) {
+            log.error("Error running '{}' (id={}): no such script", scriptName, id);
+        } else {
+            log.info("Did not run '{}' (id={}): its game client is closed", scriptName, id);
         }
     }
 

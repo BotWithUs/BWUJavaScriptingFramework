@@ -1,11 +1,15 @@
 package com.botwithus.bot.core.impl;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.botwithus.bot.api.BotScript;
 import com.botwithus.bot.api.ScriptContext;
 import com.botwithus.bot.api.ScriptManifest;
 import com.botwithus.bot.api.script.ScriptManager;
 import com.botwithus.bot.api.script.ScriptScheduler;
 import com.botwithus.bot.core.runtime.ConnectionContext;
+import com.botwithus.bot.core.runtime.PipeLink;
 import com.botwithus.bot.core.runtime.ScriptGate;
 import com.botwithus.bot.core.runtime.ScriptRuntime;
 import com.botwithus.bot.core.runtime.ScriptWaits;
@@ -13,6 +17,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -433,5 +438,37 @@ class ScriptSchedulerImplTest {
         assertEquals(id2, scheduler.listScheduled().get(0).id());
 
         scheduler.cancelAll();
+    }
+
+    @Test
+    void aScheduledStartThatDidNotHappen_isAnErrorOnlyIfThereIsNoSuchScript() throws InterruptedException {
+        ListAppender<ILoggingEvent> logged = new ListAppender<>();
+        // rule-exception: {rule:no-casts} — Logback is the only binding the tests run with.
+        Logger logger = (Logger) LoggerFactory.getLogger(ScriptSchedulerImpl.class);
+        logged.start();
+        logger.addAppender(logged);
+        try {
+            runtime.setPipeLink(() -> new PipeLink(false, 0));
+            runtime.registerScript(new ClosedClientScript());
+            scheduler.runAfter(ClosedClientScript.NAME, Duration.ZERO);
+            scheduler.runAfter(MARKER, Duration.ZERO);
+            ScriptWaits.until(() -> scheduler.listScheduled().isEmpty(), "the scheduled starts never ran");
+        } finally {
+            logger.detachAppender(logged);
+        }
+
+        List<String> notRun = logged.list.stream().filter(e -> !e.getFormattedMessage().startsWith("Scheduled"))
+                .map(e -> e.getLevel() + " " + e.getFormattedMessage().replaceAll("\\(id=\\w+\\)", "(id)")).toList();
+        assertEquals(List.of("INFO Did not run 'Closed Client' (id): its game client is closed",
+                "ERROR Error running 'Marker' (id): no such script"), notRun);
+    }
+
+    @ScriptManifest(name = ClosedClientScript.NAME)
+    private static final class ClosedClientScript implements BotScript {
+        private static final String NAME = "Closed Client";
+
+        @Override public void onStart(ScriptContext ctx) { }
+        @Override public int onLoop() { return -1; }
+        @Override public void onStop() { }
     }
 }

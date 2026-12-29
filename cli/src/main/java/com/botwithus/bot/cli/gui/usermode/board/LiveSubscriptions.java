@@ -250,7 +250,7 @@ final class LiveSubscriptions {
             return;
         }
         Connection conn = find(clientId);
-        if (conn == null || !conn.isAlive()) {
+        if (conn == null) {
             installs.remove(entry.id());
             log.info("SDN: installed {}, but {} is no longer connected, so it was not started. "
                     + "A reconnect makes a new connection that does not carry this delivery; "

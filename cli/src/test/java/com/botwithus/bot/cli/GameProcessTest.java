@@ -42,6 +42,14 @@ class GameProcessTest {
     }
 
     @Test
+    void aProcessTheHostNeverSaw_isUnknown_notEnded() {
+        GameProcess game = new GameProcess(OptionalLong.of(PID), pid -> false);
+        game.setCrashes(pid -> true);
+
+        assertAll(() -> assertFalse(game.hasEnded()), () -> assertFalse(game.hasCrashed()));
+    }
+
+    @Test
     void aPipeNameWithNoPid_isNeverSaidToHaveEnded() {
         GameProcess game = new GameProcess("BotWithUs");
         game.setCrashes(pid -> true);

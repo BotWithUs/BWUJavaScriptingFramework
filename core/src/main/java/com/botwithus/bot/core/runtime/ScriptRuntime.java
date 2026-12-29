@@ -68,6 +68,7 @@ public class ScriptRuntime {
     private volatile Consumer<String> onScriptStarted = name -> { };
     private volatile Consumer<String> onStopAsked = name -> { };
     private volatile Supplier<PipeLink> pipeLink = () -> PipeLink.UNWIRED;
+    private volatile BooleanSupplier hasClientEnded = () -> false;
     private volatile Supplier<ClientLoss> lossReason = () -> ClientLoss.CONNECTION_LOST;
     private Function<String, ScriptContextPublisher> publisherFactory;
     /** Read by every script callback, on whatever thread it arrives. */
@@ -220,6 +221,14 @@ public class ScriptRuntime {
      */
     public void setLossReason(Supplier<ClientLoss> lossReason) {
         this.lossReason = Objects.requireNonNull(lossReason, "lossReason");
+    }
+
+    /**
+     * Sets what knows that the client's process has ended, which the pipe may not show yet.
+     * {@code false} for a process nothing is known of. Applies to every runner.
+     */
+    public void setClientEnded(BooleanSupplier hasClientEnded) {
+        this.hasClientEnded = Objects.requireNonNull(hasClientEnded, "hasClientEnded");
     }
 
     private static void tell(Consumer<String> callback, String name) {
@@ -430,6 +439,7 @@ public class ScriptRuntime {
             runner.setStartHook(() -> tell(onScriptStarted, name));
             runner.setPipeLink(() -> pipeLink.get());
             runner.setLossReason(() -> lossReason.get());
+            runner.setClientEnded(() -> hasClientEnded.getAsBoolean());
             if (connectionName != null) {
                 runner.setConnectionName(connectionName);
             }
@@ -514,12 +524,15 @@ public class ScriptRuntime {
         return manifest != null ? manifest.name() : script.getClass().getSimpleName();
     }
 
-    public void startScript(BotScript script) {
+    /** Registers {@code script} and starts it. @return what became of the start */
+    public StartOutcome startScript(BotScript script) {
         ScriptRunner runner = registerScript(script);
-        if (runner.tryStart()) {
+        StartOutcome outcome = runner.requestStart();
+        if (outcome.equals(new StartOutcome.Started())) {
             log.info("Started script: {}", runner.getScriptName());
         }
         fireStateChange();
+        return outcome;
     }
 
     /**

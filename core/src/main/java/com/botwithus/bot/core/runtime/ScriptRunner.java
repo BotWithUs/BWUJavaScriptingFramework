@@ -34,6 +34,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
@@ -98,6 +99,7 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
     /** See {@link #isCutOff}. Written before {@link #running} is cleared. */
     private volatile boolean cutOff;
     private volatile Supplier<ClientLoss> lossReason = () -> ClientLoss.CONNECTION_LOST;
+    private volatile BooleanSupplier hasClientEnded = () -> false;
     /** The pipe as the current or last run was ended by its closing; null if it was not. */
     private volatile PipeLink lostLink;
     private String connectionName;
@@ -420,6 +422,19 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
     }
 
     /**
+     * Where this runner reads whether the client's process is known to have ended. A pipe can
+     * look open for a while after that. Asked at every start and while the UI shows a lost client.
+     */
+    void setClientEnded(BooleanSupplier hasClientEnded) {
+        this.hasClientEnded = hasClientEnded;
+    }
+
+    /** Whether a script could reach the client now, as far as the host knows. */
+    private boolean isClientUp() {
+        return pipeLink.get().isOpen() && !hasClientEnded.getAsBoolean();
+    }
+
+    /**
      * Why the client was lost, if that is what ended the last run: {@code onStart} or
      * {@code onLoop} threw because the pipe had closed. Such a run is not a crash and
      * {@link #health()} does not have it. Read anew by every call, because the host often
@@ -430,8 +445,12 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
         if (lost == null || running.get()) {
             return Optional.empty();
         }
-        boolean hasComeBack = lost.isOpen() || pipeLink.get().reopens() != lost.reopens();
-        return Optional.of(hasComeBack ? ClientLoss.CONNECTION_LOST : lossReason.get());
+        if (isClientUp()) {
+            return Optional.of(ClientLoss.CONNECTION_BACK);
+        }
+        // Back once and gone again: what holds now is not what ended the run.
+        boolean wasBack = lost.isOpen() || pipeLink.get().reopens() != lost.reopens();
+        return Optional.of(wasBack ? ClientLoss.CONNECTION_LOST : lossReason.get());
     }
 
     /**
@@ -467,7 +486,7 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
      * itself once that thread has ended; until then {@link #isStartWaiting} is true and
      * {@link #isRunning} is not. {@link #stop()} takes a waiting start back, and it is
      * dropped if the previous run is cut off. A runner that was cut off refuses to start, and
-     * so does one whose client's pipe is closed; see {@link #requestStart}.
+     * so does one whose client is gone; see {@link #requestStart}.
      *
      * @return whether this call started a run, even one that is already over; {@code false}
      *         for a start that waits, also if its run has begun since
@@ -482,8 +501,8 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
 
     /**
      * As {@link #tryStart}, saying what became of the request. While the client's pipe is
-     * closed no run begins, whoever asks: the script could only fail. The host's
-     * {@link RunnerListener} hears of every such refusal, also of a start that had waited.
+     * closed, or its process is known to have ended, no run begins,
+     * whoever asks: the script could only fail. The host's {@link RunnerListener} hears of every such refusal, also of a start that had waited.
      */
     public StartOutcome requestStart() {
         return turns.start();
@@ -494,7 +513,7 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
      * closed pipe ended ({@link #isCutOff}), or its account's saved list would lose it.
      */
     private Optional<ClientLoss> refusal() {
-        if (pipeLink.get().isOpen()) {
+        if (isClientUp()) {
             return Optional.empty();
         }
         cutOff = true;

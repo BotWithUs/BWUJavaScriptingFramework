@@ -9,6 +9,8 @@ import com.botwithus.bot.cli.Connection;
 import com.botwithus.bot.core.impl.ScriptManagerImpl;
 import com.botwithus.bot.core.pipe.PipeClient;
 import com.botwithus.bot.core.rpc.RpcClient;
+import com.botwithus.bot.core.runtime.ClientLoss;
+import com.botwithus.bot.core.runtime.RunnerListener;
 import com.botwithus.bot.core.runtime.ScriptRunner;
 import com.botwithus.bot.core.runtime.ScriptRuntime;
 import com.botwithus.bot.core.sdn.InstalledScriptsLedger;
@@ -31,6 +33,7 @@ import java.time.InstantSource;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
@@ -164,6 +167,25 @@ class LiveSubscriptionsTest {
         assertSame(delivered, runner.getScript());
         assertNotNull(runner.lastStartedAt(), "the delivered script starts on the picked client");
         assertInstanceOf(SubscriptionState.Installed.class, onlyRow(subs).state());
+    }
+
+    @Test
+    void start_onAClientThatClosedDuringTheInstall_isRefusedAloud_notDroppedSilently() {
+        List<String> refused = new CopyOnWriteArrayList<>();
+        runtime.setRunnerListener(new RunnerListener() {
+            @Override
+            public void startRefused(String connectionName, String scriptName, ClientLoss why) {
+                refused.add(scriptName);
+            }
+        });
+        when(conn.getPipe().isOpen()).thenReturn(false);
+        LiveSubscriptions subs = subscriptions(() -> List.of(conn),
+                entry(DeliveredWoodcutting.class.getName()), new DeliveredWoodcutting(), List.of());
+
+        subs.start(CLIENT, SCRIPT_ID);
+
+        assertEquals(List.of(SHARED_NAME), refused);
+        assertNull(runtime.findRunner(SHARED_NAME).lastStartedAt());
     }
 
     // ── Fix 2: a blank scriptClass never adopts a same-named local script ──

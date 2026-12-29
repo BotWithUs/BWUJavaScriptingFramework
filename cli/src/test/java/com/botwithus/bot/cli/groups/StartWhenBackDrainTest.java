@@ -4,8 +4,10 @@ import com.botwithus.bot.api.BotScript;
 import com.botwithus.bot.api.Navigation;
 import com.botwithus.bot.api.ScriptContext;
 import com.botwithus.bot.api.ScriptManifest;
+import com.botwithus.bot.cli.HeldScript;
 import com.botwithus.bot.core.runtime.ClientLoss;
 import com.botwithus.bot.core.runtime.PipeLink;
+import com.botwithus.bot.core.runtime.ScriptRunner;
 import com.botwithus.bot.core.runtime.ScriptRuntime;
 
 import org.junit.jupiter.api.AfterEach;
@@ -164,7 +166,51 @@ class StartWhenBackDrainTest {
 
         assertTrue(started.isEmpty());
         assertEquals(List.of(new QueuedStart(UUID_A, "Woodcutter", AT)), queue.all());
-        assertTrue(reports.stream().anyMatch(line -> line.contains(ClientLoss.CLIENT_CLOSED.startText())),
+        assertTrue(reports.stream().anyMatch(line -> line.equals("[StartWhenBack] Still waiting to start"
+                + " Woodcutter on " + PIPE + ": this game client is closed.")),
                 reports::toString);
+    }
+
+    @Test
+    void aStartOfACutOffScript_isDequeued_andReportedOnce() {
+        ScriptRunner runner = runtime.registerScript(new Woodcutter());
+        runner.livenessState().markRevoked();
+        StartWhenBackQueue queue = queue();
+        queue.enqueue(UUID_A, "Woodcutter", AT);
+        StartWhenBackDrain drain = drain(queue, List.of());
+
+        assertTrue(drain.drain(PIPE, UUID_A).isEmpty(), "it did not start");
+        drain.drain(PIPE, UUID_A);
+
+        assertTrue(queue.all().isEmpty());
+        assertEquals(List.of("[StartWhenBack] Not starting Woodcutter on " + PIPE + ": its last run ignored Stop and"
+                + " was cut off. Restart BotWithUs to use it again."), reports);
+    }
+
+    @Test
+    void aStartThatWaitsForTheLastRun_isDequeued_soThatAStopIsNotUndone() throws Exception {
+        HeldScript held = new HeldScript();
+        ScriptRunner runner = held.restartedOn(runtime);
+        StartWhenBackQueue queue = queue();
+        queue.enqueue(UUID_A, HeldScript.NAME, AT);
+
+        drain(queue, List.of()).drain(PIPE, UUID_A);
+
+        assertTrue(queue.all().isEmpty());
+        assertEquals(List.of("[StartWhenBack] Held starts on " + PIPE + " once its last run has ended."), reports);
+        runner.stop();
+        held.letGo();
+    }
+
+    @Test
+    void aScriptThatAlreadyRuns_isDequeued_andNotSaidToHaveBeenStarted() {
+        runtime.startScript(new Woodcutter());
+        StartWhenBackQueue queue = queue();
+        queue.enqueue(UUID_A, "Woodcutter", AT);
+
+        drain(queue, List.of()).drain(PIPE, UUID_A);
+
+        assertTrue(queue.all().isEmpty());
+        assertEquals(List.of("[StartWhenBack] Woodcutter is already running on " + PIPE + "."), reports);
     }
 }

@@ -27,8 +27,10 @@ import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
 
+import java.io.ByteArrayOutputStream;
 import java.io.OutputStream;
 import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -48,6 +50,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.atLeast;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
@@ -312,6 +315,24 @@ class SavedListOnCloseTest {
         autoStart.saveAllState();
 
         assertEquals(List.of(), running(conn));
+        assertEquals(List.of(COOK, MINER), saved());
+    }
+
+    @Test
+    void autoStart_onAClientThatIsGoneAgain_doesNotSayItStartedAnything() {
+        ByteArrayOutputStream said = new ByteArrayOutputStream();
+        doReturn(new PrintStream(said, true, StandardCharsets.UTF_8)).when(ctx).out();
+        save(COOK, MINER);
+        Connection conn = connected(PIPE, FakeAgent.accountInfo(NAME, NAME, ACCOUNT, IN_GAME, true));
+        ctx.getStatusTracker().refresh(conn);
+        setPipeOpen(conn, false);
+
+        // Not through the probe, which registers every script: these are new to the client.
+        autoStart.onConnectionEstablished(conn, NAME);
+
+        assertEquals(List.of(), running(conn));
+        assertNotNull(conn.getRuntime().findRunner(MINER), "the premise: its start was tried");
+        assertFalse(said.toString(StandardCharsets.UTF_8).contains("Started"), said::toString);
         assertEquals(List.of(COOK, MINER), saved());
     }
 

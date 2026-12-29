@@ -7,15 +7,21 @@ import java.util.Optional;
 /** Words a refused start for whoever asked for it. */
 public final class StartRefusal {
 
+    private static final String CANNOT_START = "Can't start: ";
     private static final String CUT_OFF =
-            "Can't start: its last run ignored Stop and was cut off. Restart BotWithUs to use it again.";
+            "its last run ignored Stop and was cut off. Restart BotWithUs to use it again.";
 
     private StartRefusal() {}
 
     /** Why {@code outcome} is no start; empty when the script runs or is about to. */
     public static Optional<String> of(StartOutcome outcome) {
+        return reasonOf(outcome).map(CANNOT_START::concat);
+    }
+
+    /** As {@link #of}, for a sentence that already says that the script did not start. */
+    public static Optional<String> reasonOf(StartOutcome outcome) {
         return switch (outcome) {
-            case StartOutcome.ClientDown down -> Optional.of(down.why().startText());
+            case StartOutcome.ClientDown down -> Optional.of(down.why().startReason());
             case StartOutcome.CutOff _ -> Optional.of(CUT_OFF);
             case StartOutcome.Started _, StartOutcome.Waiting _, StartOutcome.AlreadyRunning _ -> Optional.empty();
         };

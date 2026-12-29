@@ -92,6 +92,16 @@ class GameExitsTest {
     }
 
     @Test
+    void aPidTheHostConnectsToAnew_isAnotherProcess_soItsCrashIsForgotten() {
+        exited(ACCESS_VIOLATION, ExitReason.UNKNOWN);
+        assertTrue(exits.hasCrashed(PID));
+
+        exits.forget(PID);
+
+        assertFalse(exits.hasCrashed(PID));
+    }
+
+    @Test
     void aLauncherThatCannotSayWhichProcess_leavesItUnknown() {
         when(launcher.clients()).thenThrow(mock(LauncherException.class));
 

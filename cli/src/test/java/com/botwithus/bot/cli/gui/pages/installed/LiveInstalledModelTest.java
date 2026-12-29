@@ -353,7 +353,7 @@ class LiveInstalledModelTest {
     }
 
     @Test
-    void startOn_startsTheClientsOwnRunner_orAFreshCopy_andSkipsAClientThatIsNotConnected() {
+    void startOn_startsTheClientsOwnRunner_orAFreshCopy_andAsksAClosedClientToo_soItsRefusalIsShown() {
         ScriptRunner idle = runner(new Woodcutting(), false, Liveness.LIVE, null);
         client("BotWithUs_1", "Oakheart", true, idle);
         Connection empty = client("BotWithUs_2", "Wrenfield", true);
@@ -368,7 +368,7 @@ class LiveInstalledModelTest {
 
         verify(idle).start();
         verify(empty.getRuntime()).startScript(fresh);
-        verify(offlineRunner, never()).start();
+        verify(offlineRunner).start();
     }
 
     // ── Start on clients that are not connected ───────────────────────────
@@ -395,7 +395,8 @@ class LiveInstalledModelTest {
         jarsInFolder(jar(WC_JAR, new Woodcutting(), JAR_CHANGED));
         remembered.add(new RememberedClient(HOLLOWMERE_UUID, Optional.of("Hollowmere"), OptionalInt.empty(), NOW));
         registry.load();
-        client("BotWithUs_4", "Duskwater", false);
+        ScriptRunner waiting = runner(new Woodcutting(), false, Liveness.LIVE, null);
+        client("BotWithUs_4", "Duskwater", false, waiting);
         when(ctx.clientKeyOf("BotWithUs_4")).thenReturn(ClientKey.account(DUSKWATER_UUID));
 
         model.startOn(WOODCUTTING, List.of(choiceId("Hollowmere"), choiceId("Duskwater")));
@@ -404,6 +405,7 @@ class LiveInstalledModelTest {
 
         verify(ctx).startWhenBack(HOLLOWMERE_UUID, WOODCUTTING);
         verify(ctx).startWhenBack(DUSKWATER_UUID, WOODCUTTING);
+        verify(waiting, never()).start();
     }
 
     @Test

@@ -275,7 +275,7 @@ public class ClientManager implements ClientOrchestrator {
 
     /** Starts {@code runner} and says {@code done}, or why it was refused. */
     private static OpResult startResult(ScriptRunner runner, String clientName, String scriptName, String done) {
-        Optional<String> refusal = StartRefusal.of(runner.requestStart());
+        Optional<String> refusal = StartRefusal.reasonOf(runner.requestStart());
         return new OpResult(refusal.isEmpty(), clientName, scriptName, refusal.orElse(done));
     }
 

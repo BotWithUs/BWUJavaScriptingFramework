@@ -199,7 +199,7 @@ public class PipeClient implements AutoCloseable {
                 | ((header[2] & 0xFF) << 16)
                 | ((header[3] & 0xFF) << 24);
         if (length <= 0 || length > maxMessageBytes) {
-            throw new PipeException("Invalid message length: " + length);
+            throw new CorruptFrameException("Invalid message length: " + length);
         }
         byte[] payload = new byte[length];
         readFully(in, payload);

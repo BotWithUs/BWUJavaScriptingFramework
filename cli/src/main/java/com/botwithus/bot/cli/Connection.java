@@ -92,6 +92,7 @@ public class Connection {
         rpc.addConnectionResetListener(reopens::incrementAndGet);
         runtime.setPipeLink(() -> new PipeLink(pipe.isOpen(), reopens.get()));
         runtime.setLossReason(this::lossReason);
+        runtime.setClientEnded(game::hasEnded);
     }
 
     /** Sets what knows which game processes crashed, by pid. */

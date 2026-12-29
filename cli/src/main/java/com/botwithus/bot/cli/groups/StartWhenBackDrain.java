@@ -4,6 +4,7 @@ import com.botwithus.bot.api.BotScript;
 import com.botwithus.bot.cli.StartRefusal;
 import com.botwithus.bot.core.runtime.ScriptRunner;
 import com.botwithus.bot.core.runtime.ScriptRuntime;
+import com.botwithus.bot.core.runtime.StartOutcome;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -21,9 +22,10 @@ import java.util.function.Supplier;
  * pipe, when its pipe recovers from a drop, and, for a script that was not
  * installed at those moments, on a later read once it is.</p>
  *
- * <p>A start is dequeued once the script has been started on the client, or was
- * already running there. A script that is not installed, or that cannot start because
- * the client has gone again, stays queued.</p>
+ * <p>A start is dequeued once the script has been started on the client, was already
+ * running there, or waits there for its last run to end. A script that is not installed,
+ * or that cannot start because the client has gone again, stays queued. One that was cut
+ * off is dequeued, since it cannot start again.</p>
  */
 public final class StartWhenBackDrain {
 
@@ -84,17 +86,41 @@ public final class StartWhenBackDrain {
                         + pipe + ".");
                 continue;
             }
-            Optional<String> refusal = StartRefusal.of(runner.get().requestStart());
-            if (refusal.isPresent()) {
-                report.accept(PREFIX + refusal.get() + " Still waiting to start " + entry.script() + " on "
-                        + pipe + ".");
+            StartOutcome outcome = runner.get().requestStart();
+            report.accept(PREFIX + wordsFor(outcome, runner.get().getScriptName(), pipe));
+            if (staysQueued(outcome)) {
                 continue;
             }
             queue.dequeue(accountUuid, entry.script());
-            started.add(entry);
-            report.accept(PREFIX + "Started " + runner.get().getScriptName() + " on " + pipe + ".");
+            if (StartRefusal.of(outcome).isEmpty()) {
+                started.add(entry);
+            }
         }
         return started;
+    }
+
+    /**
+     * Only while the client is gone. A start that waits for the last run is left to the
+     * runner: were it queued as well, a stop meanwhile would be undone by the next drain.
+     */
+    private static boolean staysQueued(StartOutcome outcome) {
+        return switch (outcome) {
+            case StartOutcome.ClientDown _ -> true;
+            case StartOutcome.Started _, StartOutcome.Waiting _, StartOutcome.AlreadyRunning _,
+                 StartOutcome.CutOff _ -> false;
+        };
+    }
+
+    private static String wordsFor(StartOutcome outcome, String script, String pipe) {
+        return switch (outcome) {
+            case StartOutcome.Started _ -> "Started " + script + " on " + pipe + ".";
+            case StartOutcome.Waiting _ -> script + " starts on " + pipe + " once its last run has ended.";
+            case StartOutcome.AlreadyRunning _ -> script + " is already running on " + pipe + ".";
+            case StartOutcome.ClientDown down -> "Still waiting to start " + script + " on " + pipe + ": "
+                    + down.why().whyDown() + ".";
+            case StartOutcome.CutOff _ -> "Not starting " + script + " on " + pipe + ": "
+                    + StartRefusal.reasonOf(outcome).orElseThrow();
+        };
     }
 
     private static Optional<ScriptRunner> findOrRegister(ScriptRuntime runtime, String script,
