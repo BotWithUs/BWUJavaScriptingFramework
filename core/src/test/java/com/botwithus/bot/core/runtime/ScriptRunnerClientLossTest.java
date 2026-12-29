@@ -56,6 +56,7 @@ class ScriptRunnerClientLossTest {
     private final List<LastCrash> crashes = new CopyOnWriteArrayList<>();
     private final List<ClientLoss> refusals = new CopyOnWriteArrayList<>();
     private volatile PipeLink link = OPEN;
+    private volatile boolean hasClientEnded;
     private volatile ClientLoss reason = ClientLoss.CLIENT_CLOSED;
     private RunLogs logs;
 
@@ -100,6 +101,7 @@ class ScriptRunnerClientLossTest {
         runner.setConnectionName(CONNECTION);
         runner.setPipeLink(() -> link);
         runner.setLossReason(() -> reason);
+        runner.setClientEnded(() -> hasClientEnded);
         runner.setErrorHandler(crashes::add);
         runner.setRunLogging(() -> new RunLogging(logs, () -> new KnownNames(List.of(), List.of()), 1, null));
         runner.setRunnerListener(new RunnerListener() {
@@ -170,6 +172,18 @@ class ScriptRunnerClientLossTest {
         assertAll(
                 () -> assertTrue(runner.clientLoss().isEmpty()),
                 () -> assertFalse(runner.isCutOff()));
+    }
+
+    @Test
+    void aStartIsRefused_onceTheClientsProcessHasEnded_thoughThePipeStillLooksOpen() throws Exception {
+        hasClientEnded = true;
+        ScriptRunner runner = runner();
+
+        assertEquals(new StartOutcome.ClientDown(ClientLoss.CLIENT_CLOSED), runner.requestStart());
+        assertFalse(runner.isRunning());
+
+        hasClientEnded = false;
+        runToEnd(runner);
     }
 
     @Test
@@ -254,14 +268,18 @@ class ScriptRunnerClientLossTest {
     }
 
     @Test
-    void onceThePipeIsBack_theReasonIsTheLostConnection_notWhateverHoldsNow() throws Exception {
+    void onceTheClientIsBack_theRowSaysSo_andNoLongerWhateverHoldsNow() throws Exception {
         script.onLoop = closingPipe(closedPipe());
         ScriptRunner runner = runner();
         runToEnd(runner);
 
         link = REOPENED;
+        assertEquals(Optional.of(ClientLoss.CONNECTION_BACK), runner.clientLoss());
+        assertEquals("Stopped: the connection to the game was lost. It is back now; press Run.",
+                ClientLoss.CONNECTION_BACK.stoppedText());
 
-        assertEquals(Optional.of(ClientLoss.CONNECTION_LOST), runner.clientLoss());
+        link = new PipeLink(false, REOPENED.reopens());
+        assertEquals(Optional.of(ClientLoss.CONNECTION_LOST), runner.clientLoss(), "gone again");
     }
 
     @Test

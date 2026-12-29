@@ -882,6 +882,7 @@ public class CliContext {
      */
     private OpenedConnection openConnection(String name, long pid) {
         Instant connectedAt = Instant.now();
+        gameExits.forget(pid);
         PipeClient pipe = new PipeClient(name);
         RpcClient rpc = new RpcClient(pipe);
         try {

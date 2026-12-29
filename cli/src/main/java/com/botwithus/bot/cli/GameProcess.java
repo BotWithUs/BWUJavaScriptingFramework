@@ -7,12 +7,14 @@ import java.util.function.LongPredicate;
 
 /**
  * The game process behind one connection, named by the pid in its pipe's name: whether it
- * has ended and, if the host was told, whether it crashed.
+ * has ended and, if the host was told, whether it crashed. A process that was not there to
+ * be seen when the connection was made is unknown, and never said to have ended.
  */
 final class GameProcess {
 
     private final OptionalLong pid;
     private final LongPredicate isAlive;
+    private final boolean wasSeen;
     private volatile LongPredicate hasCrashed = pid -> false;
     /** Once ended, always ended: the system may give the pid to another process. */
     private volatile boolean hasEnded;
@@ -24,6 +26,7 @@ final class GameProcess {
     GameProcess(OptionalLong pid, LongPredicate isAlive) {
         this.pid = pid;
         this.isAlive = isAlive;
+        this.wasSeen = pid.isPresent() && isAlive.test(pid.getAsLong());
     }
 
     /** Sets what knows which game processes crashed; until then none is known to have. */
@@ -31,9 +34,9 @@ final class GameProcess {
         this.hasCrashed = hasCrashed;
     }
 
-    /** Whether the process has ended. {@code false} when the pipe's name carries no pid. */
+    /** Whether the process has ended. {@code false} when it is unknown. */
     boolean hasEnded() {
-        if (!hasEnded && pid.isPresent() && !isAlive.test(pid.getAsLong())) {
+        if (!hasEnded && wasSeen && !isAlive.test(pid.getAsLong())) {
             hasEnded = true;
         }
         return hasEnded;

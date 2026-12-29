@@ -3,6 +3,7 @@ package com.botwithus.bot.cli.gui.pages.groups;
 import com.botwithus.bot.api.BotScript;
 import com.botwithus.bot.api.ScriptContext;
 import com.botwithus.bot.api.ScriptManifest;
+import com.botwithus.bot.api.script.ClientOrchestrator.OpResult;
 import com.botwithus.bot.cli.CliContext;
 import com.botwithus.bot.cli.HeldScript;
 import com.botwithus.bot.cli.TestContexts;
@@ -12,6 +13,7 @@ import com.botwithus.bot.cli.groups.GroupId;
 import com.botwithus.bot.cli.groups.GroupsFile;
 import com.botwithus.bot.cli.groups.ManagerSlot;
 import com.botwithus.bot.cli.groups.MemberChange;
+import com.botwithus.bot.core.runtime.ClientLoss;
 import com.botwithus.bot.core.runtime.ScriptRunner;
 import com.botwithus.bot.core.runtime.ScriptRuntime;
 
@@ -294,6 +296,27 @@ class LiveGroupsModelTest {
                         .map(queued -> queued.accountUuid()).toList()),
                 () -> assertEquals("Starting Woodcutter on 1 client. 1 client starts it when back.",
                         model.notice().orElseThrow().text()));
+    }
+
+    @Test
+    void startScript_onAMemberWhoseGameHasEnded_saysWhy_inOneSentenceWithoutADoubledStop() {
+        CliContext ctx = context();
+        ScriptRuntime runtime = runtime(PIPE_A);
+        connectIdentified(ctx, PIPE_A, UUID_A, "Alpha", runtime);
+        // The game has ended, and the pipe does not show it yet.
+        runtime.setClientEnded(() -> true);
+        runtime.setLossReason(() -> ClientLoss.CLIENT_CLOSED);
+
+        OpResult refused = ctx.getClientManager().startScript(PIPE_A, WOODCUTTER);
+
+        assertAll(
+                () -> assertFalse(refused.success()),
+                () -> assertEquals("this game client is closed. Launch it again, then press Run.", refused.message()),
+                () -> assertEquals("Could not start Woodcutter on Alpha: this game client is closed. "
+                        + "Launch it again, then press Run.", LiveGroupsModel.problemText(refused, "Alpha", "start")),
+                () -> assertEquals("Could not start Woodcutter on Alpha: already running.",
+                        LiveGroupsModel.problemText(new OpResult(false, PIPE_A, WOODCUTTER, "already running"),
+                                "Alpha", "start")));
     }
 
     @Test

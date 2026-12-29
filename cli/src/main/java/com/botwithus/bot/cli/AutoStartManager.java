@@ -261,8 +261,9 @@ public class AutoStartManager {
                 match = findScript(targetName, blueprints);
             }
             if (match != null) {
-                runtime.startScript(match);
-                started++;
+                if (StartRefusal.of(runtime.startScript(match)).isEmpty()) {
+                    started++;
+                }
             } else {
                 missing.add(targetName);
             }

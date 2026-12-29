@@ -1,5 +1,6 @@
 package com.botwithus.bot.core.runtime;
 
+import com.botwithus.bot.core.pipe.CorruptFrameException;
 import com.botwithus.bot.core.pipe.PipeException;
 import com.botwithus.bot.core.rpc.RpcException;
 import com.botwithus.bot.core.rpc.RpcRemoteException;
@@ -38,6 +39,9 @@ class ClientLossTest {
                 new RpcTimeoutException("get_varp", DEADLINE_MS),
                 new RpcRemoteException("get_varp", "Pipe is closed"),
                 new RpcException("Pipe is closed"),
+                new RpcException("call failed", new CorruptFrameException("Invalid message length: -1")),
+                new RpcException("call failed", new PipeException("Pipe is closed",
+                        new RpcTimeoutException("get_health", DEADLINE_MS))),
                 new NullPointerException("The pipe is being closed"));
     }
 

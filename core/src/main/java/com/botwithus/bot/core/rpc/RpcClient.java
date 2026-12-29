@@ -110,6 +110,14 @@ public class RpcClient implements AutoCloseable {
     private final AtomicBoolean transportBroken = new AtomicBoolean(false);
 
     /**
+     * The timeout whose watchdog closed the current pipe, or null. Every later call on that
+     * pipe fails with it as a cause, since "pipe is closed" alone reads as a client that hung
+     * up, also when whoever made the call that timed out swallowed that. Cleared by
+     * {@link #reconnect}.
+     */
+    private volatile RpcTimeoutException brokenByTimeout;
+
+    /**
      * Set by {@link #close()} so a deliberate shutdown is not reported as a
      * disconnect. Without it, closing the client would trip the reader loop's
      * exit path and fire a spurious reconnect.
@@ -225,6 +233,7 @@ public class RpcClient implements AutoCloseable {
             // New transport, new generation: re-arm the once-only disconnect
             // latch so a later break on this connection is reported too.
             transportBroken.set(false);
+            brokenByTimeout = null;
             // Inside the lock, before any call can reach the new pipe: a call
             // that slipped in between the swap and the listener would make
             // something on the new pipe that the listener then forgets.
@@ -612,7 +621,7 @@ public class RpcClient implements AutoCloseable {
         try {
             pipe.send(MessagePackCodec.encode(request));
             long deadlineMs = timeoutMs + extraReplyMs;
-            watchdogTask = scheduleWatchdog(settled, deadlineMs);
+            watchdogTask = scheduleWatchdog(method, settled, deadlineMs);
             return awaitMatchingResponse(method, id, settled, deadlineMs);
         } catch (PipeException e) {
             // The transport itself failed — most often a write rejected with
@@ -620,7 +629,10 @@ public class RpcClient implements AutoCloseable {
             // reader thread cannot see this (see reportTransportFailure), so
             // if it is not reported here nothing ever starts reconnection.
             reportTransportFailure(e);
-            throw new RpcException("RPC call failed: " + method, e);
+            // The reader may have reported it first and not have closed the pipe yet. Whoever
+            // gets this exception may look at the pipe to learn whether the client is there.
+            pipe.close();
+            throw new RpcException("RPC call failed: " + method, withTimeout(e));
         } catch (RpcException e) {
             throw e;
         } catch (Exception e) {
@@ -637,6 +649,12 @@ public class RpcClient implements AutoCloseable {
         }
     }
 
+    /** {@code e}, or if a timeout closed this pipe, the same failure with that timeout as its cause. */
+    private PipeException withTimeout(PipeException e) {
+        RpcTimeoutException timeout = brokenByTimeout;
+        return timeout == null ? e : new PipeException(e.getMessage(), timeout);
+    }
+
     private static Map<String, Object> encodeRequest(String method, int id, Map<String, Object> params) {
         Map<String, Object> request = new LinkedHashMap<>();
         request.put("method", method);
@@ -647,9 +665,12 @@ public class RpcClient implements AutoCloseable {
         return request;
     }
 
-    private ScheduledFuture<?> scheduleWatchdog(AtomicBoolean settled, long deadlineMs) {
+    private ScheduledFuture<?> scheduleWatchdog(String method, AtomicBoolean settled, long deadlineMs) {
         return watchdog.schedule(() -> {
             if (settled.compareAndSet(false, true)) {
+                // Here and not where the call fails: a reply that arrives at this very moment
+                // lets the call succeed, on a pipe that is closed all the same.
+                brokenByTimeout = new RpcTimeoutException(method, deadlineMs);
                 try {
                     pipe.close();
                 } catch (RuntimeException e) {

@@ -313,9 +313,14 @@ public final class LiveGroupsModel implements GroupsModel {
 
     private void report(OpResult result, String uuid, String verb) {
         if (!result.success()) {
-            tell(Notice.problem("Could not " + verb + " " + result.scriptName() + " on "
-                    + GroupText.accountOf(reader.facts(uuid)) + ": " + result.message() + "."));
+            tell(Notice.problem(problemText(result, GroupText.accountOf(reader.facts(uuid)), verb)));
         }
+    }
+
+    static String problemText(OpResult result, String account, String verb) {
+        String why = result.message();
+        return "Could not " + verb + " " + result.scriptName() + " on " + account + ": " + why
+                + (why.endsWith(".") ? "" : ".");
     }
 
     private String nameOf(ClientKey key) {

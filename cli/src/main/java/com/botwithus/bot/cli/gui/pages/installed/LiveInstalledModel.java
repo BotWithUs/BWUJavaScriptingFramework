@@ -253,18 +253,18 @@ public final class LiveInstalledModel implements InstalledModel {
     @Override
     public void startOn(String key, List<String> clientIds) {
         List<String> ids = List.copyOf(clientIds);
-        List<String> accounts = whenBackAccounts(key, ids);
+        Map<String, String> whenBack = whenBackAccounts(key, ids);
         submit("start " + key, () -> {
-            startNow(key, ids);
-            accounts.forEach(uuid -> ctx.startWhenBack(uuid, key));
+            startNow(key, ids, whenBack.keySet());
+            whenBack.values().forEach(uuid -> ctx.startWhenBack(uuid, key));
         });
     }
 
     /**
-     * The accounts among {@code ids} whose client is not connected and can have
-     * {@code key} wait for it: the same rule the Start-on dialog ticks by.
+     * The clients among {@code ids} that are not connected and can have {@code key} wait
+     * for them, each with its account: the same rule the Start-on dialog ticks by.
      */
-    private List<String> whenBackAccounts(String key, List<String> ids) {
+    private Map<String, String> whenBackAccounts(String key, List<String> ids) {
         InstalledView now = view();
         Map<String, ClientChoice> byId = now.clients().stream()
                 .collect(Collectors.toMap(ClientChoice::clientId, c -> c, (a, b) -> a));
@@ -273,9 +273,9 @@ public final class LiveInstalledModel implements InstalledModel {
                 .orElse(List.of())
                 .stream()
                 .filter(t -> t.startsWhenBack() && ids.contains(t.clientId()))
-                .map(t -> byId.get(t.clientId()).key().accountUuid())
-                .flatMap(Optional::stream)
-                .toList();
+                .flatMap(t -> byId.get(t.clientId()).key().accountUuid().stream()
+                        .map(uuid -> Map.entry(t.clientId(), uuid)))
+                .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue, (a, b) -> a));
     }
 
     @Override
@@ -305,10 +305,14 @@ public final class LiveInstalledModel implements InstalledModel {
         });
     }
 
-    /** Starts {@code key} on each client in {@code ids} that is connected now. */
-    private void startNow(String key, List<String> ids) {
+    /**
+     * Starts {@code key} on each client in {@code ids} the host has. One whose pipe is closed
+     * refuses, and the user is told why, unless the script waits for it in {@code whenBack}.
+     */
+    private void startNow(String key, List<String> ids, Set<String> whenBack) {
         for (String id : ids) {
-            find(id).filter(Connection::isAlive).ifPresent(conn -> startOnClient(conn, key));
+            find(id).filter(conn -> conn.isAlive() || !whenBack.contains(id))
+                    .ifPresent(conn -> startOnClient(conn, key));
         }
     }
 

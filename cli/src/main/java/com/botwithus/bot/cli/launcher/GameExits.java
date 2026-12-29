@@ -42,6 +42,14 @@ public final class GameExits {
     }
 
     /**
+     * The host is about to connect to process {@code pid}, so what was known of that pid is
+     * about an earlier process.
+     */
+    public void forget(long pid) {
+        crashedPids.remove(pid);
+    }
+
+    /**
      * What to give {@link ClientLauncher#onEvent}. It asks {@code launcher} for the client an
      * exit is about, since the event names no process, so it must not run on a thread that
      * the launcher's answers arrive on.
