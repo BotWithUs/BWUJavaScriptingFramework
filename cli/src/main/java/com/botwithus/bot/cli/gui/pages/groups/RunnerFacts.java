@@ -43,6 +43,8 @@ final class RunnerFacts {
             case CRASHED -> new ScriptFact(name, ScriptState.CRASHED, OptionalDouble.empty(),
                     reading.currentCrash().map(CrashText::summary).orElse(""));
             case START_WAITING -> ScriptFact.of(name, ScriptState.START_WAITING);
+            case CLIENT_LOST -> new ScriptFact(name, ScriptState.STOPPED, OptionalDouble.empty(),
+                    reading.stoppedText());
             case STOPPED -> ScriptFact.of(name, ScriptState.STOPPED);
         });
     }

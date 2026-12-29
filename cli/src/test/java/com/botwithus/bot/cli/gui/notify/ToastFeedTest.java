@@ -15,6 +15,7 @@ import com.botwithus.bot.cli.events.HostEvent.ReconnectStateChanged;
 import com.botwithus.bot.cli.events.HostEvent.ScriptCrashed;
 import com.botwithus.bot.cli.events.HostEvent.ScriptLoadFailed;
 import com.botwithus.bot.cli.events.HostEvent.ScriptStalled;
+import com.botwithus.bot.cli.events.HostEvent.ScriptStartRefused;
 import com.botwithus.bot.cli.gui.notify.Notification.Action;
 import com.botwithus.bot.cli.gui.notify.Notification.Kind;
 import com.botwithus.bot.cli.report.ReportSubject;
@@ -22,6 +23,7 @@ import com.botwithus.bot.cli.settings.HostSettings;
 import com.botwithus.bot.cli.settings.NotificationKind;
 import com.botwithus.bot.cli.settings.SettingKeys;
 import com.botwithus.bot.core.pipe.PipeException;
+import com.botwithus.bot.core.runtime.ClientLoss;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -172,6 +174,21 @@ class ToastFeedTest {
         overlay.update();
 
         assertEquals(Optional.empty(), overlay.active().getFirst().report());
+    }
+
+    @Test
+    void aRefusedStart_saysWhatToDo_andOffersNoReport() {
+        feed.accept(new ScriptStartRefused(OAK, "Divination", ClientLoss.CLIENT_CLOSED, AT));
+        overlay.update();
+
+        Notification only = overlay.active().getFirst();
+        assertAll(
+                () -> assertEquals(1, overlay.active().size()),
+                () -> assertEquals(Kind.START_REFUSED, only.kind()),
+                () -> assertEquals("Divination did not start on " + OAK_NAME, only.title()),
+                () -> assertEquals("Can't start: this game client is closed. Launch it again, then press Run.",
+                        only.message()),
+                () -> assertEquals(Optional.empty(), only.report()));
     }
 
     // ── Connection ──────────────────────────────────────────────────────────

@@ -103,7 +103,8 @@ public final class AlertClassifier {
                 closeReported.remove(client.key());
                 yield Optional.empty();
             }
-            case HostEvent.ScriptStarted _, HostEvent.ScriptStopped _ -> Optional.empty();
+            case HostEvent.ScriptStarted _, HostEvent.ScriptStopped _, HostEvent.ScriptStartRefused _ ->
+                    Optional.empty();
         };
     }
 

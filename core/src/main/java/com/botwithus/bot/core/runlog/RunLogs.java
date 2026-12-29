@@ -104,7 +104,8 @@ public final class RunLogs {
         Redactor redactor = redactors.apply(request.names());
         RunLogFile file = createFile(request, runId, startedAt, redactor);
         ScriptRun run = new ScriptRun(new ScriptRun.RunParts(runId, key, file, redactor, clock,
-                request.isScriptFrame(), summary -> crashes.put(key, summary), this::closed));
+                request.isScriptFrame(), summary -> crashes.put(key, summary),
+                this::forgetEarlierCrash, this::closed));
         latestRuns.put(key, run);
         run.logFile().ifPresent(p -> latestFiles.put(key, p));
         return run;
@@ -180,7 +181,10 @@ public final class RunLogs {
         return Optional.ofNullable(latestFiles.get(new RunKey(connectionName, scriptName)));
     }
 
-    /** The last crash of this script on this connection, in any run of this process. */
+    /**
+     * The last crash of this script on this connection, in any run of this process. Empty if
+     * a later run was ended by its client's pipe closing.
+     */
     public Optional<CrashSummary> lastCrash(String connectionName, String scriptName) {
         return Optional.ofNullable(crashes.get(new RunKey(connectionName, scriptName)));
     }
@@ -217,6 +221,11 @@ public final class RunLogs {
                 agent.agentBuild(), agent.gameRevision(), script.name(), script.version(),
                 script.author(), script.source(), script.sha256(), host.os(), host.runtime(),
                 startedAt, request.slot());
+    }
+
+    /** A crash of the same run stays: that one was the script's own. */
+    private void forgetEarlierCrash(ScriptRun run) {
+        crashes.computeIfPresent(run.key(), (key, crash) -> crash.runId().equals(run.runId()) ? crash : null);
     }
 
     private void closed(ScriptRun run) {

@@ -31,6 +31,7 @@ import com.botwithus.bot.cli.groups.GroupsFile;
 import com.botwithus.bot.cli.groups.StartWhenBackDrain;
 import com.botwithus.bot.cli.groups.StartWhenBackQueue;
 import com.botwithus.bot.cli.log.LogBuffer;
+import com.botwithus.bot.cli.launcher.GameExits;
 import com.botwithus.bot.cli.management.ManagementControl;
 import com.botwithus.bot.cli.management.ManagementFile;
 import com.botwithus.bot.cli.management.ManagementSettings;
@@ -257,6 +258,7 @@ public class CliContext {
     /** Set by the entry point that has a Store; a host without one restores nothing. */
     private volatile StoreRestorer storeRestorer;
     private volatile HostClientLauncher clientLauncher = new UnavailableHostClientLauncher();
+    private final GameExits gameExits = new GameExits();
 
     public CliContext(LogBuffer logBuffer, LogCapture logCapture) {
         this(logBuffer, logCapture, DEFAULT_GROUPS_FILE);
@@ -660,6 +662,11 @@ public class CliContext {
         this.clientLauncher = Objects.requireNonNull(launcher, "launcher");
     }
 
+    /** Which games crashed, for the script rows of a client that is gone. Fed by the launcher's registration. */
+    public GameExits getGameExits() {
+        return gameExits;
+    }
+
     /** @return the host's client launcher; never {@code null} */
     public HostClientLauncher getClientLauncher() {
         return clientLauncher;
@@ -937,6 +944,7 @@ public class CliContext {
         gameAPI.setManagementCallerTag(managementCallerTag);
 
         Connection conn = new Connection(name, pipe, rpc, runtime, new ScriptManagerImpl(runtime), connectedAt);
+        conn.setGameCrashes(gameExits::hasCrashed);
         wireRunLogs(runtime, rpc, conn);
         conn.setEventBus(eventBus);
         conn.setEventPump(pump);

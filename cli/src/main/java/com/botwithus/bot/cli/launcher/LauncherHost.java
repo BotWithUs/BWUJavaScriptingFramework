@@ -45,11 +45,14 @@ public final class LauncherHost implements AutoCloseable {
     private final LauncherService service;
     private final ClientLauncherImpl launcher;
     private final LauncherAlerts alerts;
+    private final AutoCloseable gameExits;
 
-    private LauncherHost(LauncherService service, ClientLauncherImpl launcher, LauncherAlerts alerts) {
+    private LauncherHost(LauncherService service, ClientLauncherImpl launcher, LauncherAlerts alerts,
+                         AutoCloseable gameExits) {
         this.service = service;
         this.launcher = launcher;
         this.alerts = alerts;
+        this.gameExits = gameExits;
     }
 
     /**
@@ -79,12 +82,13 @@ public final class LauncherHost implements AutoCloseable {
         ClientLauncherImpl launcher = new ClientLauncherImpl(service,
                 pid -> ctx.attachLaunchedClient(pid, ATTACH_TIMEOUT));
         ctx.setClientLauncher(launcher);
+        AutoCloseable gameExits = launcher.onEvent(ctx.getGameExits().listener(launcher));
         // Before start, so the first registration's "alerts can go out" is heard.
         LauncherAlerts alerts = LauncherAlerts.attach(service);
         ctx.bindAlertsToLauncher(alerts);
         service.start();
         log.info("Registering with the launcher service on pipe {}", location.pipeName());
-        return Optional.of(new LauncherHost(service, launcher, alerts));
+        return Optional.of(new LauncherHost(service, launcher, alerts, gameExits));
     }
 
     /** @return the service connection, for answering close requests */
@@ -94,9 +98,18 @@ public final class LauncherHost implements AutoCloseable {
 
     @Override
     public void close() {
+        stopFollowingExits();
         launcher.close();
         alerts.close();
         service.close();
+    }
+
+    private void stopFollowingExits() {
+        try {
+            gameExits.close();
+        } catch (Exception e) {
+            log.debug("Could not stop following game exits: {}", e.toString());
+        }
     }
 
     private static String version() {

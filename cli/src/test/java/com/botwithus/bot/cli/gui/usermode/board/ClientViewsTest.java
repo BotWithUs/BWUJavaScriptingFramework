@@ -134,6 +134,23 @@ class ClientViewsTest {
     }
 
     @Test
+    void aScriptThatEndedBecauseItsClientWent_keepsSayingSo_whateverStateTheClientIsIn() {
+        ScriptState lost = new ScriptState.ClientLost("Stopped: the game client closed.");
+        ClientViews.Facts facts = facts(List.of(WOODCUTTING.withState(lost), PROBE),
+                List.of(WOODCUTTING_SAVED, DIVINATION_SAVED), true);
+        ClientLifecycle retrying = new ClientLifecycle.NotResponding(ATTEMPT, Optional.of(NEXT),
+                OptionalInt.empty(), NOW);
+
+        ClientView notResponding = ClientViews.of(open(ACCOUNT, retrying, IN_WORLD), facts, NOW);
+        ClientView closed = ClientViews.of(closed(CLOSED_FOR), facts, NOW);
+
+        assertAll(
+                () -> assertEquals(List.of(lost, new ScriptState.Stopped()), states(notResponding)),
+                () -> assertEquals(List.of("Woodcutting", "Divination"), names(closed)),
+                () -> assertEquals(List.of(lost, new ScriptState.Waiting()), states(closed)));
+    }
+
+    @Test
     void notResponding_keepsAStoppedScriptStopped() {
         ClientLifecycle retrying = new ClientLifecycle.NotResponding(ATTEMPT, Optional.of(NEXT),
                 OptionalInt.empty(), NOW);

@@ -1,6 +1,7 @@
 package com.botwithus.bot.cli.groups;
 
 import com.botwithus.bot.api.BotScript;
+import com.botwithus.bot.cli.StartRefusal;
 import com.botwithus.bot.core.runtime.ScriptRunner;
 import com.botwithus.bot.core.runtime.ScriptRuntime;
 
@@ -21,7 +22,8 @@ import java.util.function.Supplier;
  * installed at those moments, on a later read once it is.</p>
  *
  * <p>A start is dequeued once the script has been started on the client, or was
- * already running there. A script that is not installed stays queued.</p>
+ * already running there. A script that is not installed, or that cannot start because
+ * the client has gone again, stays queued.</p>
  */
 public final class StartWhenBackDrain {
 
@@ -82,7 +84,12 @@ public final class StartWhenBackDrain {
                         + pipe + ".");
                 continue;
             }
-            runner.get().start();
+            Optional<String> refusal = StartRefusal.of(runner.get().requestStart());
+            if (refusal.isPresent()) {
+                report.accept(PREFIX + refusal.get() + " Still waiting to start " + entry.script() + " on "
+                        + pipe + ".");
+                continue;
+            }
             queue.dequeue(accountUuid, entry.script());
             started.add(entry);
             report.accept(PREFIX + "Started " + runner.get().getScriptName() + " on " + pipe + ".");

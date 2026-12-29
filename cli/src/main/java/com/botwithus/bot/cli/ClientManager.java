@@ -221,8 +221,7 @@ public class ClientManager implements ClientOrchestrator {
             return new OpResult(false, clientName, scriptName, "already running");
         }
 
-        runner.start();
-        return new OpResult(true, clientName, scriptName, "started");
+        return startResult(runner, clientName, scriptName, "started");
     }
 
     /**
@@ -271,8 +270,13 @@ public class ClientManager implements ClientOrchestrator {
             runner.stop();
             runner.awaitStop(RESTART_STOP_TIMEOUT_MS);
         }
-        runner.start();
-        return new OpResult(true, clientName, scriptName, "restarted");
+        return startResult(runner, clientName, scriptName, "restarted");
+    }
+
+    /** Starts {@code runner} and says {@code done}, or why it was refused. */
+    private static OpResult startResult(ScriptRunner runner, String clientName, String scriptName, String done) {
+        Optional<String> refusal = StartRefusal.of(runner.requestStart());
+        return new OpResult(refusal.isEmpty(), clientName, scriptName, refusal.orElse(done));
     }
 
     // ── Group script operations ─────────────────────────────────────────────

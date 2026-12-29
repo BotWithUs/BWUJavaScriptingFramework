@@ -50,6 +50,10 @@ class RunTurnsTest {
         return thread;
     }
 
+    private static boolean isStarted(StartOutcome outcome) {
+        return outcome.equals(new StartOutcome.Started());
+    }
+
     private void untilEnd() {
         awaitThroughInterrupts(end);
         running.set(false);
@@ -129,7 +133,7 @@ class RunTurnsTest {
     @EnumSource(value = Liveness.class, names = {"REVOKED", "ABANDONED"})
     @DisplayName("a start on a cut-off run whose thread still lives is refused, not kept for later")
     void startOnACutOffLivingRun_isRefused(Liveness cutOff) throws Exception {
-        assertTrue(turns.start());
+        assertTrue(isStarted(turns.start()));
         turns.stopRun();
         if (cutOff == Liveness.REVOKED) {
             liveness.markRevoked();
@@ -137,12 +141,12 @@ class RunTurnsTest {
             liveness.markAbandoned();
         }
 
-        assertFalse(turns.start());
+        assertFalse(isStarted(turns.start()));
 
         assertFalse(turns.isWaiting(), "it must not begin once the thread has died");
         end.countDown();
         made.getFirst().join();
-        assertFalse(turns.start(), "nor may a later one");
+        assertFalse(isStarted(turns.start()), "nor may a later one");
         assertEquals(1, made.size());
         assertFalse(running.get());
     }
@@ -151,12 +155,12 @@ class RunTurnsTest {
     @DisplayName("a run is over once its thread has died, not when its code has ended")
     void runIsOver_onlyOnceItsThreadHasDied() throws Exception {
         mayDie = new CountDownLatch(1);
-        assertTrue(turns.start());
+        assertTrue(isStarted(turns.start()));
         end.countDown();
         assertTrue(bodyOver.await(ScriptWaits.LIMIT_MS, TimeUnit.MILLISECONDS));
 
         assertFalse(turns.awaitEnd(1));
-        assertFalse(turns.start());
+        assertFalse(isStarted(turns.start()));
         assertTrue(turns.isWaiting());
         assertEquals(1, made.size());
 
@@ -175,7 +179,7 @@ class RunTurnsTest {
 
         beforeStart = () -> { };
 
-        assertTrue(turns.start(), "the failed run counts as over");
+        assertTrue(isStarted(turns.start()), "the failed run counts as over");
         assertTrue(running.get());
     }
 

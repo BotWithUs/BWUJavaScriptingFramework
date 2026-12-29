@@ -231,7 +231,7 @@ public final class LiveDashboardModel implements DashboardModel {
                     row.stalledSince(), row.loops()));
             case CUT_OFF -> Optional.of(new AttentionItem.CutOff(row.ref(), row.clientLabel(),
                     s.runner().liveness()));
-            case RUNNING, START_WAITING, STOPPED -> Optional.empty();
+            case RUNNING, START_WAITING, CLIENT_LOST, STOPPED -> Optional.empty();
         };
     }
 
@@ -300,7 +300,8 @@ public final class LiveDashboardModel implements DashboardModel {
         return new Kpis(alive, conns.size(), reconnecting, worstAttempt,
                 count(rows, RunnerStatus.RUNNING), rows.size(), count(rows, RunnerStatus.STALLED),
                 count(rows, RunnerStatus.CRASHED), count(rows, RunnerStatus.CUT_OFF),
-                count(rows, RunnerStatus.STOPPED) + count(rows, RunnerStatus.START_WAITING),
+                count(rows, RunnerStatus.STOPPED) + count(rows, RunnerStatus.CLIENT_LOST)
+                        + count(rows, RunnerStatus.START_WAITING),
                 rpc.calls(), rpc.errors(), rpc.calls() / minutes, slowest);
     }
 

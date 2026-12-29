@@ -3,9 +3,11 @@ package com.botwithus.bot.core.runtime;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
@@ -32,8 +34,28 @@ final class RunTurns {
      *                    started, around the given body. Under the lock: quick, no host code
      * @param beforeStart tells the host, just before the thread is started
      * @param afterStart  called once the thread was started
+     * @param gate        whether a run may begin now
      */
-    record Starter(Function<Runnable, Thread> prepare, Runnable beforeStart, Runnable afterStart) {}
+    record Starter(Function<Runnable, Thread> prepare, Runnable beforeStart, Runnable afterStart, Gate gate) {
+
+        /** For a runner whose runs may always begin. */
+        Starter(Function<Runnable, Thread> prepare, Runnable beforeStart, Runnable afterStart) {
+            this(prepare, beforeStart, afterStart, Gate.OPEN);
+        }
+    }
+
+    /**
+     * Asked at the moment a run would begin, so for a start that waited, after the wait.
+     *
+     * @param refusal why no run may begin now, or empty. Under the lock: quick, no host code
+     * @param refused tells the host that a start was refused
+     */
+    record Gate(Supplier<Optional<ClientLoss>> refusal, Consumer<ClientLoss> refused) {
+        static final Gate OPEN = new Gate(Optional::empty, why -> { });
+    }
+
+    /** What {@link #take} decided. {@code turn} is null unless {@code outcome} is a start. */
+    private record Taken(Turn turn, StartOutcome outcome) {}
 
     /** One run. {@code ended} opens as the last thing its thread does, or if that could not be started. */
     private record Turn(Thread thread, CountDownLatch ended) {
@@ -87,20 +109,21 @@ final class RunTurns {
         this.starter = starter;
     }
 
-    /** @return whether this call started a run; {@code false} also when the start now waits */
-    boolean start() {
-        Turn next;
+    /** Starts a run, has it wait for the previous one to end, or refuses. */
+    StartOutcome start() {
+        Taken next;
         synchronized (lock) {
             if (running.get()) {
-                return false;
+                return new StartOutcome.AlreadyRunning();
             }
             if (turn != null && !turn.isOver() && !liveness.get().isTerminal()) {
                 waitFor(turn);
-                return false;
+                return new StartOutcome.Waiting();
             }
             next = take();
         }
-        return launch(next);
+        launch(next);
+        return next.outcome();
     }
 
     /** Caller holds {@link #lock}. */
@@ -121,7 +144,7 @@ final class RunTurns {
 
     private void startAfter(Turn previous, Object request) {
         previous.awaitOver(NO_LIMIT_MS);
-        Turn next;
+        Taken next;
         synchronized (lock) {
             if (waiting != request) {
                 return;
@@ -134,14 +157,21 @@ final class RunTurns {
     }
 
     /**
-     * Takes the next turn, or null after a run that was cut off. Caller holds {@link #lock};
-     * the previous run is over or was cut off.
+     * Takes the next turn, unless the previous run was cut off or the gate is shut. Caller
+     * holds {@link #lock}; the previous run is over or was cut off.
      */
-    private Turn take() {
+    private Taken take() {
+        if (!liveness.get().isTerminal()) {
+            Optional<ClientLoss> refusal = starter.gate().refusal().get();
+            if (refusal.isPresent()) {
+                waiting = null;
+                return new Taken(null, new StartOutcome.ClientDown(refusal.get()));
+            }
+        }
         if (!liveness.resetForRestart()) {
             waiting = null;
             log.warn("Refusing to start {}: its previous run did not stop and is {}", name.get(), liveness.get());
-            return null;
+            return new Taken(null, new StartOutcome.CutOff());
         }
         running.set(true);
         CountDownLatch ended = new CountDownLatch(1);
@@ -156,13 +186,25 @@ final class RunTurns {
         }), ended);
         // After the flag, so that whoever asks for the wait first never sees neither.
         waiting = null;
-        return turn;
+        return new Taken(turn, new StartOutcome.Started());
     }
 
-    private boolean launch(Turn next) {
-        if (next == null) {
-            return false;
-        }
+    /** Starts the turn that was taken, or tells the host why there is none. @return whether it started */
+    private boolean launch(Taken taken) {
+        return switch (taken.outcome()) {
+            case StartOutcome.Started _ -> {
+                launch(taken.turn());
+                yield true;
+            }
+            case StartOutcome.ClientDown down -> {
+                starter.gate().refused().accept(down.why());
+                yield false;
+            }
+            case StartOutcome.CutOff _, StartOutcome.Waiting _, StartOutcome.AlreadyRunning _ -> false;
+        };
+    }
+
+    private void launch(Turn next) {
         boolean isStarted = false;
         try {
             starter.beforeStart().run();
@@ -175,7 +217,6 @@ final class RunTurns {
             }
         }
         starter.afterStart().run();
-        return true;
     }
 
     /** Stops the current run. A start that waits for it to end still does. */

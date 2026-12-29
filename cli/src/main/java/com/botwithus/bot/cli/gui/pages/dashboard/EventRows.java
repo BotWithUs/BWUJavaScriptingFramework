@@ -16,6 +16,7 @@ import com.botwithus.bot.cli.events.HostEvent.ReconnectStateChanged;
 import com.botwithus.bot.cli.events.HostEvent.ScriptCrashed;
 import com.botwithus.bot.cli.events.HostEvent.ScriptLoadFailed;
 import com.botwithus.bot.cli.events.HostEvent.ScriptStalled;
+import com.botwithus.bot.cli.events.HostEvent.ScriptStartRefused;
 import com.botwithus.bot.cli.events.HostEvent.ScriptStarted;
 import com.botwithus.bot.cli.events.HostEvent.ScriptStopped;
 import com.botwithus.bot.cli.gui.runners.CrashText;
@@ -57,6 +58,7 @@ final class EventRows {
             case ReconnectStateChanged e -> "Reconnect." + reconnectName(e.state());
             case ScriptStarted _ -> "ScriptStarted";
             case ScriptStopped _ -> "ScriptStopped";
+            case ScriptStartRefused _ -> "ScriptStartRefused";
             case ScriptStalled _ -> "ScriptStalled";
             case ScriptCrashed _ -> "ScriptCrashed";
         };
@@ -76,6 +78,7 @@ final class EventRows {
             case ReconnectStateChanged e -> reconnectDetail(e.state());
             case ScriptStarted e -> e.script();
             case ScriptStopped e -> e.script();
+            case ScriptStartRefused e -> e.script() + " · " + e.why().startText();
             case ScriptStalled e -> e.script() + " · inside onLoop() past the stall limit";
             case ScriptCrashed e -> e.script() + " · " + crash(e.crash());
         };

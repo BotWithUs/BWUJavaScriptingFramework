@@ -302,10 +302,9 @@ final class LiveSubscriptions {
     }
 
     private static void startOn(Connection conn, BotScript script) {
-        if (conn == null || !conn.isAlive()) {
-            return;
+        if (conn != null) {
+            conn.getRuntime().startScript(script);
         }
-        conn.getRuntime().startScript(script);
     }
 
     /** The name a registered runner of {@code script} would carry, without registering it anywhere. */

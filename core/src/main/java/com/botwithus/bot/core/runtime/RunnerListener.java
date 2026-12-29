@@ -24,7 +24,8 @@ import com.botwithus.bot.api.runtime.LastCrash;
  *
  * <p>A script whose {@code onStart} throws never started, so it produces
  * neither {@link #scriptStarted} nor {@link #scriptStopped}: its crash is the
- * only thing reported.</p>
+ * only thing reported. If it threw because the client's pipe closed, that is no
+ * crash and nothing is reported here; the lost connection is reported as such.</p>
  */
 public interface RunnerListener {
 
@@ -46,6 +47,16 @@ public interface RunnerListener {
      * @param scriptName     the script's manifest name
      */
     default void scriptStopped(String connectionName, String scriptName) { }
+
+    /**
+     * A script was asked to start while its client's pipe was closed, so it was not.
+     * Reported for every way of starting one, and for a start that had waited.
+     *
+     * @param connectionName the connection the script would have run on
+     * @param scriptName     the script's manifest name
+     * @param why            why the pipe is down
+     */
+    default void startRefused(String connectionName, String scriptName, ClientLoss why) { }
 
     /**
      * The liveness watchdog judged a script unresponsive: it has sat inside one

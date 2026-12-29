@@ -44,6 +44,7 @@ final class ClientRows {
                     Duration.ofMillis(Math.max(0L, runner.livenessState().millisInLoop(nowNanos))));
             case RUNNING -> new ScriptState.Running(runningFor(runner.lastStartedAt(), now));
             case START_WAITING -> new ScriptState.StartWaiting();
+            case CLIENT_LOST -> new ScriptState.ClientLost(reading.stoppedText());
             case CRASHED, STOPPED -> reading.currentCrash()
                     .<ScriptState>map(crash -> new ScriptState.Crashed(CrashText.summary(crash),
                             LocalTime.ofInstant(crash.when(), zone)))

@@ -4,6 +4,8 @@ import com.botwithus.bot.api.BotScript;
 import com.botwithus.bot.api.Navigation;
 import com.botwithus.bot.api.ScriptContext;
 import com.botwithus.bot.api.ScriptManifest;
+import com.botwithus.bot.core.runtime.ClientLoss;
+import com.botwithus.bot.core.runtime.PipeLink;
 import com.botwithus.bot.core.runtime.ScriptRuntime;
 
 import org.junit.jupiter.api.AfterEach;
@@ -148,5 +150,21 @@ class StartWhenBackDrainTest {
         ScriptRuntime runtime = new ScriptRuntime(context);
         runtime.setConnectionName(PIPE);
         return runtime;
+    }
+
+    @Test
+    void aStartRefusedBecauseTheClientWentAgain_staysQueued() {
+        runtime.registerScript(new Woodcutter());
+        runtime.setPipeLink(() -> new PipeLink(false, 0));
+        runtime.setLossReason(() -> ClientLoss.CLIENT_CLOSED);
+        StartWhenBackQueue queue = queue();
+        queue.enqueue(UUID_A, "Woodcutter", AT);
+
+        List<QueuedStart> started = drain(queue, List.of()).drain(PIPE, UUID_A);
+
+        assertTrue(started.isEmpty());
+        assertEquals(List.of(new QueuedStart(UUID_A, "Woodcutter", AT)), queue.all());
+        assertTrue(reports.stream().anyMatch(line -> line.contains(ClientLoss.CLIENT_CLOSED.startText())),
+                reports::toString);
     }
 }

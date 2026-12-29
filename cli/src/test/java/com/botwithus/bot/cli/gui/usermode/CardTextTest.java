@@ -73,6 +73,26 @@ class CardTextTest {
                 () -> assertFalse(STOPPED.state().canStop()));
     }
 
+    @Test
+    void aScriptWhoseClientWent_saysWhy_withoutAskingForAttention_andCanBeReportedAndRun() {
+        String text = "Stopped: the game client closed.";
+        ScriptRow lost = row("Divination", new ScriptState.ClientLost(text));
+        ClientView closed = view(ACCOUNT, new ClientState.Closed(Duration.ofMinutes(3)), List.of(lost, WAITING));
+
+        assertAll(
+                () -> assertEquals(text, CardText.meta(lost, CONNECTED, ON).text()),
+                () -> assertEquals(text, CardText.meta(lost, closed.state(), ON).text()),
+                () -> assertFalse(lost.state().needsAttention()),
+                () -> assertEquals(List.of(ScriptRowView.Kind.REPORT), buttons(closed, lost)),
+                () -> assertEquals(List.of(), buttons(closed, WAITING)),
+                () -> assertEquals(List.of(ScriptRowView.Kind.REPORT, ScriptRowView.Kind.SETTINGS,
+                        ScriptRowView.Kind.RUN), buttons(connected(lost), lost)));
+    }
+
+    private static List<ScriptRowView.Kind> buttons(ClientView view, ScriptRow row) {
+        return ScriptRowView.actionsFor(view, row).stream().map(ScriptRowView.Action::kind).toList();
+    }
+
     // ── Header ─────────────────────────────────────────────────────────────
 
     @Test

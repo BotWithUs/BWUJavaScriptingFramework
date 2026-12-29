@@ -101,7 +101,8 @@ final class CardText {
             case ScriptState.Crashed _ -> Optional.of(new RankedChip(RANK_CRASHED, new Chip("Script crashed", CardTone.ERR)));
             case ScriptState.Stalled _ -> Optional.of(new RankedChip(RANK_STALLED, new Chip("Stalled", CardTone.WARN)));
             case ScriptState.Running _ -> Optional.of(new RankedChip(RANK_RUNNING, new Chip("Running", CardTone.RUN)));
-            case ScriptState.StartWaiting _, ScriptState.Stopped _, ScriptState.Waiting _ -> Optional.empty();
+            case ScriptState.StartWaiting _, ScriptState.ClientLost _, ScriptState.Stopped _, ScriptState.Waiting _ ->
+                    Optional.empty();
         };
     }
 
@@ -162,6 +163,7 @@ final class CardText {
         return switch (row.state()) {
             case ScriptState.Running running -> new Meta(runningMeta(running, row.avgLoopMs()), CardTone.IDLE, false);
             case ScriptState.StartWaiting _ -> new Meta(RunnerStatus.START_WAITING_TEXT, CardTone.INFO, true);
+            case ScriptState.ClientLost lost -> new Meta(lost.text(), CardTone.INFO, true);
             case ScriptState.Stopped _ -> new Meta("Stopped", CardTone.IDLE, false);
             case ScriptState.Stalled stalled -> new Meta("Not responding · " + stalled.inLoop().toSeconds()
                     + " s in onLoop()", CardTone.WARN, true);

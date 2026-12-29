@@ -42,7 +42,8 @@ import java.util.function.Supplier;
  * why it isn't a virtual one).
  * Lifecycle: onStart -> loop(onLoop + sleep) -> onStop. A throwing onStart is
  * recorded as a crash and skips both the loop and onStop, but still runs the
- * host-side cleanup and releases {@link #awaitStop}.
+ * host-side cleanup and releases {@link #awaitStop}. A hook that throws because
+ * the client's pipe closed is not a crash; see {@link #clientLoss}.
  */
 public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
 
@@ -58,6 +59,8 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
     private static final String STATE_STALLED   = "STALLED";
     private static final String STATE_REVOKED   = "REVOKED";
     private static final String STATE_ABANDONED = "ABANDONED";
+    /** Goes with {@link #STATE_STOPPED} for a run that the closed pipe ended. */
+    private static final String CLIENT_LOST_DETAIL = "the connection to the game client closed";
 
     /**
      * Normal, and never lower. On a PC whose cores are all busy, Windows can leave a
@@ -94,6 +97,9 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
     private volatile PipeLink linkAtLoopStart = PipeLink.UNWIRED;
     /** See {@link #isCutOff}. Written before {@link #running} is cleared. */
     private volatile boolean cutOff;
+    private volatile Supplier<ClientLoss> lossReason = () -> ClientLoss.CONNECTION_LOST;
+    /** The pipe as the current or last run was ended by its closing; null if it was not. */
+    private volatile PipeLink lostLink;
     private String connectionName;
     /** Set from connection probe threads; read by the script thread and the UI. */
     private volatile String accountUuid;
@@ -354,7 +360,8 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
                 ? scriptCtxPublisher : ScriptContextPublisher.NOOP;
         this.livenessState = livenessState != null ? livenessState : new RunnerLiveness();
         this.turns = new RunTurns(this::getScriptName, this, running, this.livenessState,
-                new RunTurns.Starter(this::prepareRun, () -> startHook.run(), this::armWatchdog));
+                new RunTurns.Starter(this::prepareRun, () -> startHook.run(), this::armWatchdog,
+                        new RunTurns.Gate(this::refusal, this::onStartRefused)));
         this.settings.setPersister(this::persistConfig);
     }
 
@@ -407,9 +414,30 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
         this.pipeLink = pipeLink;
     }
 
+    /** Where this runner reads why its client's pipe is down. Asked only while it is. */
+    void setLossReason(Supplier<ClientLoss> lossReason) {
+        this.lossReason = lossReason;
+    }
+
+    /**
+     * Why the client was lost, if that is what ended the last run: {@code onStart} or
+     * {@code onLoop} threw because the pipe had closed. Such a run is not a crash and
+     * {@link #health()} does not have it. Read anew by every call, because the host often
+     * learns only later that the game has closed or crashed. Empty while the script runs.
+     */
+    public Optional<ClientLoss> clientLoss() {
+        PipeLink lost = lostLink;
+        if (lost == null || running.get()) {
+            return Optional.empty();
+        }
+        boolean hasComeBack = lost.isOpen() || pipeLink.get().reopens() != lost.reopens();
+        return Optional.of(hasComeBack ? ClientLoss.CONNECTION_LOST : lossReason.get());
+    }
+
     /**
      * Whether the last run ended by itself while its client's pipe was down, or in a
-     * loop during which the pipe broke, even if the pipe is back by now. A run that
+     * loop during which the pipe broke, even if the pipe is back by now. Also whether the
+     * last start was refused because the pipe was down. A run that
      * someone stopped was not cut off, nor was one that went on to a further loop after
      * the pipe was back. Cleared by the next start.
      */
@@ -438,13 +466,44 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
      * of the previous run is still finishing, the start waits and the new run begins by
      * itself once that thread has ended; until then {@link #isStartWaiting} is true and
      * {@link #isRunning} is not. {@link #stop()} takes a waiting start back, and it is
-     * dropped if the previous run is cut off. A runner that was cut off refuses to start.
+     * dropped if the previous run is cut off. A runner that was cut off refuses to start, and
+     * so does one whose client's pipe is closed; see {@link #requestStart}.
      *
      * @return whether this call started a run, even one that is already over; {@code false}
      *         for a start that waits, also if its run has begun since
      */
     public boolean tryStart() {
+        return switch (requestStart()) {
+            case StartOutcome.Started _ -> true;
+            case StartOutcome.Waiting _, StartOutcome.AlreadyRunning _, StartOutcome.CutOff _,
+                 StartOutcome.ClientDown _ -> false;
+        };
+    }
+
+    /**
+     * As {@link #tryStart}, saying what became of the request. While the client's pipe is
+     * closed no run begins, whoever asks: the script could only fail. The host's
+     * {@link RunnerListener} hears of every such refusal, also of a start that had waited.
+     */
+    public StartOutcome requestStart() {
         return turns.start();
+    }
+
+    /**
+     * Why no run may begin now. A refused start leaves the script as wanted as one the
+     * closed pipe ended ({@link #isCutOff}), or its account's saved list would lose it.
+     */
+    private Optional<ClientLoss> refusal() {
+        if (pipeLink.get().isOpen()) {
+            return Optional.empty();
+        }
+        cutOff = true;
+        return Optional.of(lossReason.get());
+    }
+
+    private void onStartRefused(ClientLoss why) {
+        log.warn("Did not start {}. {}", getScriptName(), why.startText());
+        tellListener(l -> l.startRefused(connectionName, getScriptName(), why));
     }
 
     /**
@@ -455,6 +514,7 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
     private Thread prepareRun(Runnable body) {
         lastStartedAt = Instant.now();
         cutOff = false;
+        lostLink = null;
         linkAtLoopStart = pipeLink.get();
         // rule-exception: {rule:prefer-virtual-threads} — see CLAUDE.md
         // "Java rules exceptions". Virtual threads are never preempted: a
@@ -622,8 +682,10 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
         try {
             runAsScript(() -> script.onConfigUpdate(config));
         } catch (Throwable e) {
-            log.error("Error in onConfigUpdate for {}", name, e);
-            notifyError(Phase.ON_CONFIG_UPDATE, e);
+            if (!noteIfClientLost(Phase.ON_CONFIG_UPDATE, e)) {
+                log.error("Error in onConfigUpdate for {}", name, e);
+                notifyError(Phase.ON_CONFIG_UPDATE, e);
+            }
         }
     }
 
@@ -752,8 +814,8 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
     }
 
     /**
-     * Runs {@code onStart}. A throw is recorded as this run's one crash; the
-     * caller still owes the run its cleanup.
+     * Runs {@code onStart}. A throw is recorded as this run's one crash, unless the
+     * client was lost; the caller still owes the run its cleanup.
      */
     private boolean runOnStart(String name) {
         publishState(STATE_STARTING, null);
@@ -763,8 +825,10 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
             tellListener(l -> l.scriptStarted(connectionName, name));
             return true;
         } catch (Throwable e) {
-            log.error("onStart error in {}", name, e);
-            notifyError(Phase.ON_START, e);
+            if (!noteIfClientLost(Phase.ON_START, e)) {
+                log.error("onStart error in {}", name, e);
+                notifyError(Phase.ON_START, e);
+            }
             return false;
         }
     }
@@ -778,9 +842,37 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
             // Throwable, not Exception: a StackOverflowError or an assertion is
             // as much a crash as an NPE. By the time it lands here the stack has
             // unwound, so logging it is safe even after a stack overflow.
-            log.error("onLoop error in {}", name, e);
-            notifyError(Phase.ON_LOOP, e);
+            if (!noteIfClientLost(Phase.ON_LOOP, e)) {
+                log.error("onLoop error in {}", name, e);
+                notifyError(Phase.ON_LOOP, e);
+            }
         }
+    }
+
+    /**
+     * Tells a hook that threw because the client's pipe closed from one that failed. Both
+     * must hold: the exception came from a closed pipe, and the pipe did break since the
+     * loop began. The first is written to the run log with its full trace and is no crash.
+     *
+     * @return whether the client was lost; {@code false} leaves the throw to be reported
+     */
+    private boolean noteIfClientLost(Phase phase, Throwable error) {
+        PipeLink now = pipeLink.get();
+        if (!ClientLoss.isClosedPipe(error) || !linkAtLoopStart.brokeBefore(now)) {
+            return false;
+        }
+        log.warn("{} in {} failed because the connection to its game client closed; not a script crash",
+                phase, getScriptName(), error);
+        ScriptRun run = currentRun;
+        if (run != null) {
+            run.clientClosed(CrashPhase.of(phase), profiler.getLoopCount(), error);
+        }
+        boolean hasEndedRun = phase == Phase.ON_START || phase == Phase.ON_LOOP;
+        // A run that someone had already stopped ended because of that.
+        if (hasEndedRun && running.get()) {
+            lostLink = now;
+        }
+        return true;
     }
 
     /**
@@ -804,8 +896,10 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
                 script.onConfigUpdate(config);
             }
         } catch (Throwable e) {
-            log.error("Config load error in {}", name, e);
-            notifyError(Phase.ON_CONFIG_UPDATE, e);
+            if (!noteIfClientLost(Phase.ON_CONFIG_UPDATE, e)) {
+                log.error("Config load error in {}", name, e);
+                notifyError(Phase.ON_CONFIG_UPDATE, e);
+            }
         }
     }
 
@@ -855,8 +949,8 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
     /**
      * Ends a run, whether or not it got past {@code onStart}. Only a run that
      * {@code started} is handed {@code onStop} and reported stopped: one whose
-     * {@code onStart} threw has already been reported as a crash, and a
-     * started/stopped pair on top of that would tell the host it ran. The
+     * {@code onStart} threw has already been reported as a crash or a lost client, and
+     * a started/stopped pair on top of that would tell the host it ran. The
      * host-side teardown is owed either way.
      */
     private void cleanup(String name, boolean started, Runnable messageCloser) {
@@ -890,8 +984,10 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
         } catch (Exception e) {
             log.debug("Navigation cleanup error in {}: {}", name, e.getMessage());
         }
+        if (started || lostLink != null) {
+            publishState(STATE_STOPPED, lostLink != null ? CLIENT_LOST_DETAIL : null);
+        }
         if (started) {
-            publishState(STATE_STOPPED, null);
             tellListener(l -> l.scriptStopped(connectionName, name));
         }
         MDC.clear();
@@ -910,8 +1006,10 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
         try {
             script.onStop();
         } catch (Throwable e) {
-            log.error("onStop error in {}", name, e);
-            notifyError(Phase.ON_STOP, e);
+            if (!noteIfClientLost(Phase.ON_STOP, e)) {
+                log.error("onStop error in {}", name, e);
+                notifyError(Phase.ON_STOP, e);
+            }
         }
     }
 

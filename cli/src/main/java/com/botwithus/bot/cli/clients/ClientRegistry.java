@@ -22,6 +22,7 @@ import com.botwithus.bot.cli.events.HostEvent.ReconnectStateChanged;
 import com.botwithus.bot.cli.events.HostEvent.ScriptCrashed;
 import com.botwithus.bot.cli.events.HostEvent.ScriptLoadFailed;
 import com.botwithus.bot.cli.events.HostEvent.ScriptStalled;
+import com.botwithus.bot.cli.events.HostEvent.ScriptStartRefused;
 import com.botwithus.bot.cli.events.HostEvent.ScriptStarted;
 import com.botwithus.bot.cli.events.HostEvent.ScriptStopped;
 
@@ -214,7 +215,7 @@ public final class ClientRegistry implements Consumer<HostEvent> {
             case ClientClosed closed -> onClosed(closed.client(), closed.at());
             case ClientForgotten forgotten -> onForgotten(forgotten.client().key());
             case ClientResumed _, ConnectionLost _, ScriptStarted _, ScriptStopped _, ScriptStalled _,
-                 ScriptCrashed _, ScriptLoadFailed _, ManagementAction _,
+                 ScriptStartRefused _, ScriptCrashed _, ScriptLoadFailed _, ManagementAction _,
                  ManagementScriptCrashed _ -> false;
         };
     }

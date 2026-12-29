@@ -25,7 +25,18 @@ public sealed interface ScriptState {
     /** Asked to start again; begins once its last run has ended. */
     record StartWaiting() implements ScriptState { }
 
-    /** Registered on the client but not running, and its last run did not crash. */
+    /**
+     * Its last run ended because the connection to the game client closed. No crash.
+     *
+     * @param text what the row says, e.g. "Stopped: the game client closed."
+     */
+    record ClientLost(String text) implements ScriptState {
+        public ClientLost {
+            Objects.requireNonNull(text, "text");
+        }
+    }
+
+    /** Registered on the client but not running, and its last run neither crashed nor lost its client. */
     record Stopped() implements ScriptState { }
 
     /**
@@ -68,7 +79,7 @@ public sealed interface ScriptState {
     default boolean needsAttention() {
         return switch (this) {
             case Stalled _, Crashed _, CutOff _ -> true;
-            case Running _, StartWaiting _, Stopped _, Waiting _ -> false;
+            case Running _, StartWaiting _, ClientLost _, Stopped _, Waiting _ -> false;
         };
     }
 
@@ -76,7 +87,7 @@ public sealed interface ScriptState {
     default boolean canStop() {
         return switch (this) {
             case Running _, Stalled _, StartWaiting _ -> true;
-            case Stopped _, Crashed _, CutOff _, Waiting _ -> false;
+            case ClientLost _, Stopped _, Crashed _, CutOff _, Waiting _ -> false;
         };
     }
 
@@ -84,7 +95,7 @@ public sealed interface ScriptState {
     default boolean isRunning() {
         return switch (this) {
             case Running _ -> true;
-            case StartWaiting _, Stopped _, Stalled _, Crashed _, CutOff _, Waiting _ -> false;
+            case StartWaiting _, ClientLost _, Stopped _, Stalled _, Crashed _, CutOff _, Waiting _ -> false;
         };
     }
 }

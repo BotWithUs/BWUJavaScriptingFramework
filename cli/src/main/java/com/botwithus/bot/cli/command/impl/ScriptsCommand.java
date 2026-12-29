@@ -3,6 +3,7 @@ package com.botwithus.bot.cli.command.impl;
 import com.botwithus.bot.api.ScriptManifest;
 import com.botwithus.bot.cli.CliContext;
 import com.botwithus.bot.cli.ClientManager;
+import com.botwithus.bot.cli.StartRefusal;
 import com.botwithus.bot.cli.Connection;
 import com.botwithus.bot.cli.GroupMembers;
 import com.botwithus.bot.cli.groups.ClientGroup;
@@ -131,8 +132,12 @@ public class ScriptsCommand implements Command {
             ctx.out().println("Script already running: " + name);
             return;
         }
-        runner.start();
-        ctx.out().println("Started: " + runner.getScriptName());
+        ctx.out().println(startLine(runner, "Started: "));
+    }
+
+    /** Starts {@code runner} and returns the line to print: {@code done} and its name, or why it was refused. */
+    private static String startLine(ScriptRunner runner, String done) {
+        return StartRefusal.of(runner.requestStart()).orElse(done + runner.getScriptName());
     }
 
     private void stopScript(String name, ScriptRuntime runtime, CliContext ctx) {
@@ -161,8 +166,7 @@ public class ScriptsCommand implements Command {
             runner.stop();
             runner.awaitStop(ClientManager.RESTART_STOP_TIMEOUT_MS);
         }
-        runner.start();
-        ctx.out().println("Restarted: " + runner.getScriptName());
+        ctx.out().println(startLine(runner, "Restarted: "));
     }
 
     private void infoScript(String name, ScriptRuntime runtime, CliContext ctx) {
@@ -181,6 +185,7 @@ public class ScriptsCommand implements Command {
         ctx.out().println("  Author:      " + (m != null && !m.author().isEmpty() ? m.author() : "unknown"));
         ctx.out().println("  Description: " + (m != null && !m.description().isEmpty() ? m.description() : "none"));
         ctx.out().println("  Status:      " + (runner.isRunning() ? "RUNNING" : "STOPPED"));
+        runner.clientLoss().ifPresent(loss -> ctx.out().println("  Last run:    " + loss.stoppedText()));
         ctx.out().println("  Class:       " + runner.getScript().getClass().getName());
         ctx.out().println("  Connection:  " + ctx.getActiveConnectionName());
     }
@@ -214,8 +219,7 @@ public class ScriptsCommand implements Command {
             ctx.out().println("[" + connName + "] Already running: " + name);
             return;
         }
-        runner.start();
-        ctx.out().println("[" + connName + "] Started: " + runner.getScriptName());
+        ctx.out().println("[" + connName + "] " + startLine(runner, "Started: "));
     }
 
     private void groupStop(String name, String connName, ScriptRuntime runtime, CliContext ctx) {
@@ -236,8 +240,7 @@ public class ScriptsCommand implements Command {
             runner.stop();
             runner.awaitStop(ClientManager.RESTART_STOP_TIMEOUT_MS);
         }
-        runner.start();
-        ctx.out().println("[" + connName + "] Restarted: " + runner.getScriptName());
+        ctx.out().println("[" + connName + "] " + startLine(runner, "Restarted: "));
     }
 
     private void warnDisconnected(String groupName, List<Connection> activeConns, CliContext ctx) {

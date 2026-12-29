@@ -12,6 +12,7 @@ import com.botwithus.bot.api.script.ScriptScheduler;
 import com.botwithus.bot.core.runtime.LocalScriptLoader;
 import com.botwithus.bot.core.runtime.ScriptRunner;
 import com.botwithus.bot.core.runtime.ScriptRuntime;
+import com.botwithus.bot.core.runtime.StartOutcome;
 
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -81,10 +82,11 @@ public class ScriptManagerImpl implements ScriptManager {
         if (runner.isRunning()) {
             throw new IllegalStateException("Script already running: " + name);
         }
-        if (runner.tryStart()) {
+        StartOutcome outcome = runner.requestStart();
+        if (isStarted(outcome)) {
             log.info("Started: {}", runner.getScriptName());
         }
-        return true;
+        return !isClientDown(outcome);
     }
 
     @Override
@@ -108,11 +110,25 @@ public class ScriptManagerImpl implements ScriptManager {
             }
         }
 
-        if (runner.tryStart()) {
+        StartOutcome outcome = runner.requestStart();
+        if (isStarted(outcome)) {
             log.info("Started: {} with {} config values", runner.getScriptName(),
                     config != null ? config.size() : 0);
         }
-        return true;
+        return !isClientDown(outcome);
+    }
+
+    private static boolean isStarted(StartOutcome outcome) {
+        return outcome.equals(new StartOutcome.Started());
+    }
+
+    /** Whether the start was refused because the client's pipe is closed; the runner has logged it. */
+    private static boolean isClientDown(StartOutcome outcome) {
+        return switch (outcome) {
+            case StartOutcome.ClientDown _ -> true;
+            case StartOutcome.Started _, StartOutcome.Waiting _, StartOutcome.AlreadyRunning _,
+                 StartOutcome.CutOff _ -> false;
+        };
     }
 
     @Override

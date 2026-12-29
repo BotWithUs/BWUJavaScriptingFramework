@@ -7,7 +7,8 @@ package com.botwithus.bot.cli.settings;
 public enum NotificationKind {
     CLIENT_LOST("clientLost", "Client stops responding", "Connection lost and reconnect attempts."),
     CLIENT_BACK("clientBack", "Client comes back", "Reconnected, or the same account relaunched."),
-    SCRIPT_CRASH("scriptCrash", "Script crashes or stalls", "A script threw, or one loop ran too long."),
+    SCRIPT_CRASH("scriptCrash", "Script crashes or stalls",
+            "A script threw, one loop ran too long, or one could not start."),
     LOAD_FAILED("loadFailed", "A JAR fails to load", "A script JAR in scripts/ could not be loaded.");
 
     private final String id;

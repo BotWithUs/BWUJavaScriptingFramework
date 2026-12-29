@@ -250,8 +250,9 @@ public class AutoStartManager {
             ScriptRunner existing = runtime.findRunner(targetName);
             if (existing != null) {
                 if (!existing.isRunning()) {
-                    existing.start();
-                    started++;
+                    if (StartRefusal.of(existing.requestStart()).isEmpty()) {
+                        started++;
+                    }
                 }
                 continue;
             }

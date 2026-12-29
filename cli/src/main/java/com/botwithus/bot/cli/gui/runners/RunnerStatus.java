@@ -17,11 +17,16 @@ public enum RunnerStatus {
     RUNNING,
     /** Asked to start again while its last run is still ending; begins by itself once that has ended. */
     START_WAITING,
-    /** Not running, and not because it crashed. */
+    /** Ended because the connection to its game client closed, which is not the script's doing. */
+    CLIENT_LOST,
+    /** Not running, for neither of the reasons above. */
     STOPPED;
 
     /** What a page says about {@link #START_WAITING}. */
     public static final String START_WAITING_TEXT = "Waiting for its last run to end";
+
+    /** What a page with no room for the reason says about {@link #CLIENT_LOST}. */
+    public static final String CLIENT_LOST_TEXT = "Stopped: the connection to its game client closed.";
 
     /** Stalled, crashed or cut off: something a person should look at. */
     public boolean isProblem() {

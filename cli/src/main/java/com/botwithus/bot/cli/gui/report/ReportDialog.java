@@ -171,6 +171,10 @@ public final class ReportDialog {
 
     /** The two questions, what will be sent, and Send once both are answered. */
     private void form(Optional<ReportPreview> preview, float width, boolean isFirstFrame) {
+        preview.flatMap(ReportPreview::clientLossNote).ifPresent(told -> {
+            widgets.paragraph(ui.fonts().body(), ImGuiTheme.COL_INFO, told, width);
+            gap();
+        });
         widgets.paragraph(ui.fonts().small(), ImGuiTheme.COL_FG2, WHO_GETS_IT, width);
         gap();
         widgets.paragraph(ui.fonts().smallMedium(), ImGuiTheme.COL_FG, WHAT_WENT_WRONG, width);

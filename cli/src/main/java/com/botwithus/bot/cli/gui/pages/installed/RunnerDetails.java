@@ -60,8 +60,9 @@ final class RunnerDetails {
             case CRASHED -> "Crashed" + SEP + facts.currentCrash().map(CrashText::summary).orElse("error");
             case CUT_OFF -> "Cut off" + SEP + "would not stop";
             case START_WAITING -> RunnerStatus.START_WAITING_TEXT;
-            case STOPPED -> "Stopped";
-            case OFFLINE -> "Waiting" + SEP + offlineNote(conn);
+            case STOPPED -> facts.reading().stoppedText();
+            case OFFLINE -> facts.reading().status() == RunnerStatus.CLIENT_LOST
+                    ? facts.reading().stoppedText() : "Waiting" + SEP + offlineNote(conn);
         };
     }
 

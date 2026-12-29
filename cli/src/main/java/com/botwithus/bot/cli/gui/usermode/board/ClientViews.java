@@ -85,7 +85,8 @@ final class ClientViews {
      * The rows a card lists. A connected client lists its runners. A client that
      * is not answering lists its runners, or failing that what it will resume; one
      * that has closed lists what it will resume, or failing that its runners. Both
-     * show them as waiting, except a stopped script, which stays stopped. A resuming
+     * show them as waiting, except a stopped script, which stays stopped, and one that ended
+     * because the client went, which says so. A resuming
      * client lists its runners and, when it resumes on its own, the scripts still to
      * start.
      */
@@ -96,7 +97,8 @@ final class ClientViews {
             case ClientLifecycle.Identifying _ -> List.of();
             case ClientLifecycle.Connected _ -> runners;
             case ClientLifecycle.NotResponding _ -> waiting(runners.isEmpty() ? remembered : runners);
-            case ClientLifecycle.Closed _ -> waiting(remembered.isEmpty() ? runners : remembered);
+            case ClientLifecycle.Closed _ -> waiting(remembered.isEmpty() ? runners
+                    : withClientLost(remembered, runners));
             case ClientLifecycle.Resuming _ -> facts.autoStart().orElse(false)
                     ? withStillToStart(runners, remembered) : runners;
         };
@@ -106,13 +108,22 @@ final class ClientViews {
         return rows.stream().map(ClientViews::waiting).toList();
     }
 
-    /** {@code row} as waiting for its client, unless its script is stopped: that one waits for nothing. */
+    /** {@code row} as waiting for its client, unless its script is stopped or already says why it ended. */
     private static ScriptRow waiting(ScriptRow row) {
         return switch (row.state()) {
-            case ScriptState.Stopped _ -> row;
+            case ScriptState.Stopped _, ScriptState.ClientLost _ -> row;
             case ScriptState.Running _, ScriptState.StartWaiting _, ScriptState.Stalled _, ScriptState.Crashed _,
                  ScriptState.CutOff _, ScriptState.Waiting _ -> row.withState(new ScriptState.Waiting());
         };
+    }
+
+    /** The runners that ended because the client went, then each other remembered script. */
+    private static List<ScriptRow> withClientLost(List<ScriptRow> remembered, List<ScriptRow> runners) {
+        return withStillToStart(runners.stream().filter(row -> switch (row.state()) {
+            case ScriptState.ClientLost _ -> true;
+            case ScriptState.Running _, ScriptState.StartWaiting _, ScriptState.Stopped _, ScriptState.Stalled _,
+                 ScriptState.Crashed _, ScriptState.CutOff _, ScriptState.Waiting _ -> false;
+        }).toList(), remembered);
     }
 
     /** {@code runners}, then each remembered script none of them is. */

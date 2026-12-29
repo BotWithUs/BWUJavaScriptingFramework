@@ -1,5 +1,7 @@
 package com.botwithus.bot.cli.report;
 
+import com.botwithus.bot.core.runtime.ClientLoss;
+
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -17,18 +19,32 @@ import java.util.stream.Stream;
  * @param logFiles   the script's own run logs the launcher will include, newest first
  * @param hasLogs    whether the host has a run log for the script at all; without one
  *                   there is nothing to send, and the dialog says so instead of asking
+ * @param clientLoss why the script's game client was lost, if that is what ended its last run
  */
 public record ReportPreview(String scriptName, Optional<String> crashLine, List<String> logFiles,
-                            boolean hasLogs) {
+                            boolean hasLogs, Optional<ClientLoss> clientLoss) {
 
     /** How many of a script's run logs a report carries. */
     public static final int LOGS_SENT = 3;
     private static final String LOG_SUFFIX = ".log";
+    private static final String NOT_A_CRASH =
+            " The script did not crash. Send a report only if it did something wrong before that.";
 
     public ReportPreview {
         Objects.requireNonNull(scriptName, "scriptName");
         Objects.requireNonNull(crashLine, "crashLine");
         logFiles = List.copyOf(logFiles);
+        Objects.requireNonNull(clientLoss, "clientLoss");
+    }
+
+    /** A preview for a script whose last run did not end by losing its client. */
+    public ReportPreview(String scriptName, Optional<String> crashLine, List<String> logFiles, boolean hasLogs) {
+        this(scriptName, crashLine, logFiles, hasLogs, Optional.empty());
+    }
+
+    /** What to tell the user before they write a report, when the last run ended because the client went. */
+    public Optional<String> clientLossNote() {
+        return clientLoss.map(loss -> loss.stoppedText() + NOT_A_CRASH);
     }
 
     /**
