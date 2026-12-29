@@ -63,7 +63,12 @@ final class LiveGroupManagers {
         if (!slot.shouldRun()) {
             return ManagerInfo.State.PAUSED;
         }
-        return runner.get().isRunning() ? ManagerInfo.State.MANAGING : ManagerInfo.State.STOPPED;
+        // In this order, or a run that begins in between is missed.
+        boolean isStartWaiting = runner.get().isStartWaiting();
+        if (runner.get().isRunning()) {
+            return ManagerInfo.State.MANAGING;
+        }
+        return isStartWaiting ? ManagerInfo.State.START_WAITING : ManagerInfo.State.STOPPED;
     }
 
     /** "14:05 stopScript · Woodcutting on Duskwater": the script's newest orchestrator call. */

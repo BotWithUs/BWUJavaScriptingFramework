@@ -150,14 +150,18 @@ public final class RunnerLiveness {
 
     /**
      * {@link #markRevoked} for the run whose stop ran out of time: does nothing if that run
-     * has ended after all and the runner has been reset for the next one.
+     * has ended after all and the runner has been reset for the next one, even if that one
+     * has been stopped since.
+     *
+     * @param nowNanos the time at which the caller found the stop to have run out
+     * @param graceMs  how long the stop was given
      */
-    synchronized boolean revokeStopped() {
-        return isStopRequested() && markRevoked();
+    synchronized boolean revokeStopped(long nowNanos, long graceMs) {
+        return millisSinceStopRequested(nowNanos) >= graceMs && markRevoked();
     }
 
     /** As {@link #revokeStopped}, for {@link #markAbandoned}. */
-    synchronized boolean abandonStopped() {
-        return isStopRequested() && markAbandoned();
+    synchronized boolean abandonStopped(long nowNanos, long graceMs) {
+        return millisSinceStopRequested(nowNanos) >= graceMs && markAbandoned();
     }
 }

@@ -295,6 +295,22 @@ class ScriptRestartOverlapTest {
         }
     }
 
+    @Test
+    @DisplayName("a run that fails before its script code is over, and the script can be started again")
+    void runThatFailsBeforeItsScript_canBeStartedAgain() throws Exception {
+        runner.setRunLogging(() -> {
+            throw new IllegalStateException("no run log");
+        });
+        assertTrue(runner.tryStart());
+        assertTrue(runner.awaitStop(ScriptWaits.LIMIT_MS));
+
+        assertFalse(runner.isRunning(), "its thread is dead");
+        runner.setRunLogging(null);
+        assertTrue(runner.tryStart());
+        script.runs.awaitLooping(0);
+        assertTrue(runner.isRunning());
+    }
+
     // ── A script that restarts itself ─────────────────────────────────────────
 
     @Test
@@ -423,7 +439,8 @@ class ScriptRestartOverlapTest {
     void cutOffAsItEnds_dropsTheStart() throws Exception {
         HeldRuns.Run first = restartWhileFinishing();
         // The verdict alone, before the watchdog has told the runner.
-        assertTrue(runner.livenessState().revokeStopped());
+        assertTrue(runner.livenessState().revokeStopped(
+                after(System.nanoTime(), LivenessWatchdog.REVOKE_GRACE_MS), LivenessWatchdog.REVOKE_GRACE_MS));
 
         first.end();
         ScriptWaits.until(() -> !runner.isStartWaiting(), "the start was never decided");
@@ -442,12 +459,14 @@ class ScriptRestartOverlapTest {
         liveness.requestStop();
         assertTrue(liveness.resetForRestart());
 
-        assertFalse(liveness.revokeStopped());
-        assertFalse(liveness.abandonStopped());
+        long late = after(System.nanoTime(), LivenessWatchdog.ABANDON_GRACE_MS);
+        assertFalse(liveness.revokeStopped(late, LivenessWatchdog.REVOKE_GRACE_MS));
+        assertFalse(liveness.abandonStopped(late, LivenessWatchdog.ABANDON_GRACE_MS));
         assertEquals(Liveness.LIVE, liveness.get());
 
         liveness.requestStop();
-        assertTrue(liveness.revokeStopped());
+        assertTrue(liveness.revokeStopped(after(System.nanoTime(), LivenessWatchdog.REVOKE_GRACE_MS),
+                LivenessWatchdog.REVOKE_GRACE_MS));
         assertFalse(liveness.resetForRestart(), "a cut-off runner is not reset");
         assertEquals(Liveness.REVOKED, liveness.get());
     }

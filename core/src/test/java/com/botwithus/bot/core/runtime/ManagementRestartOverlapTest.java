@@ -96,6 +96,22 @@ class ManagementRestartOverlapTest {
     }
 
     @Test
+    @DisplayName("a run that fails before its script code is over, and the script can be started again")
+    void runThatFailsBeforeItsScript_canBeStartedAgain() throws Exception {
+        runner.setUiLifecycle(new ScriptUiLifecycle(() -> {
+            throw new IllegalStateException("no run id");
+        }, (owner, run) -> { }, (owner, run) -> { }));
+        runner.start();
+        assertTrue(runner.awaitStop(ScriptWaits.LIMIT_MS));
+
+        assertFalse(runner.isRunning(), "its thread is dead");
+        runner.setUiLifecycle(ScriptUiLifecycle.NONE);
+        runner.start();
+        script.runs.awaitLooping(0);
+        assertTrue(runner.isRunning());
+    }
+
+    @Test
     @DisplayName("stopping every management script, as the host does when it closes, takes a waiting start back")
     void stopAllDuringTheWait_cancelsTheStart() throws Exception {
         HeldRuns.Run first = restartWhileFinishing();

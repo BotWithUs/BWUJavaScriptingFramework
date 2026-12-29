@@ -1,5 +1,7 @@
 package com.botwithus.bot.cli.gui.pages.groups;
 
+import com.botwithus.bot.cli.gui.runners.RunnerStatus;
+
 import java.time.Duration;
 import java.util.Objects;
 import java.util.Optional;
@@ -23,6 +25,8 @@ public record ManagerInfo(String script, String version, State state, Optional<D
         MANAGING("Managing"),
         /** Held back by Stop all: it may stop scripts on the group but starts none. */
         PAUSED("Paused"),
+        /** Asked to start again; begins once its last run has ended. */
+        START_WAITING("Waiting"),
         /** Assigned, but not running. */
         STOPPED("Stopped"),
         /** Assigned, but no JAR in the management folder provides it now. */
@@ -54,6 +58,7 @@ public record ManagerInfo(String script, String version, State state, Optional<D
                     + GroupText.count(members, "client") + lastAction.map(a -> " · " + a).orElse("");
             case PAUSED -> "Paused by Stop all, so it does not start what was stopped. Start it to let it"
                     + " manage the group again.";
+            case START_WAITING -> RunnerStatus.START_WAITING_TEXT + ". It then manages the group.";
             case STOPPED -> "Assigned but not running.";
             case NOT_LOADED -> "Assigned, but not in the management folder now, so it cannot run.";
         };
@@ -62,5 +67,10 @@ public record ManagerInfo(String script, String version, State state, Optional<D
     /** Whether the slot's Start button can do anything: it is not managing, and it is loaded. */
     public boolean canStart() {
         return state == State.PAUSED || state == State.STOPPED;
+    }
+
+    /** Whether the slot offers Stop: a start waits, and a stop takes it back. */
+    public boolean canStop() {
+        return state == State.START_WAITING;
     }
 }

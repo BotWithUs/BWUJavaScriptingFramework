@@ -31,6 +31,11 @@ public record ManagementView(String folderLabel, boolean isReloading, List<Manag
         return (int) scripts.stream().filter(s -> s.health().state().isRunning()).count();
     }
 
+    /** What Stop all stops: the scripts that run, and those whose start waits. */
+    public int stoppableCount() {
+        return (int) scripts.stream().filter(s -> s.health().state().canStop()).count();
+    }
+
     /** The line beside the title: {@code "scripts/management/ · 3 loaded · 2 running"}. */
     public String meta() {
         return folderLabel + SEP + scripts.size() + " loaded" + SEP + runningCount() + " running";

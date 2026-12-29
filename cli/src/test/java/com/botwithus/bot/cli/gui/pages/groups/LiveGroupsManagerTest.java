@@ -19,6 +19,7 @@ import com.botwithus.bot.core.runtime.ManagementScriptRunner;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.OutputStream;
@@ -29,6 +30,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
@@ -45,6 +47,8 @@ class LiveGroupsManagerTest {
 
     private static final String BREAKS = "Break Scheduler";
     private static final String WORLDS = "World Balancer";
+    private static final String HELD = "Held Manager";
+    private static final int HELD_LIMIT_SECONDS = 60;
     private static final String UUID_A = "0123456789abcdef0123456789abcdef";
     private static final String UUID_B = "fedcba9876543210fedcba9876543210";
     private static final String WOODCUTTING = "Woodcutting";
@@ -152,6 +156,62 @@ class LiveGroupsManagerTest {
         assertAll(
                 () -> assertEquals(ManagerInfo.State.STOPPED, stopped),
                 () -> assertEquals(ManagerInfo.State.NOT_LOADED, model.manager(woodcutters).orElseThrow().state()));
+    }
+
+    /** Its first run's loop lasts until the test lets it go, whatever interrupts it. */
+    @ScriptManifest(name = HELD, version = "1.0")
+    public static final class HeldManager implements ManagementScript {
+        private final CountDownLatch looping = new CountDownLatch(1);
+        private final CountDownLatch letGo = new CountDownLatch(1);
+        @Override public void onStart(ManagementContext ctx) { }
+        @Override public int onLoop() {
+            looping.countDown();
+            while (letGo.getCount() > 0) {
+                try {
+                    letGo.await();
+                } catch (InterruptedException e) {
+                    // A long call does not end over a stop either.
+                }
+            }
+            return LOOP_MS;
+        }
+        @Override public void onStop() { }
+    }
+
+    @Test
+    @Timeout(HELD_LIMIT_SECONDS)
+    void aManagerWhoseStartWaits_isWaiting_andStopTakesTheStartBack() throws Exception {
+        HeldManager script = new HeldManager();
+        ManagementScriptRunner held = ctx.getManagementRuntime().registerScript(script);
+        // The real watchdog could cut the held run off on a busy PC.
+        held.setWatchdogArmer(null);
+        try {
+            model.assignManager(woodcutters, HELD, true);
+            script.looping.await();
+            ManagerInfo managing = model.manager(woodcutters).orElseThrow();
+            held.stop();
+            model.startManager(woodcutters);
+            ManagerInfo waiting = model.manager(woodcutters).orElseThrow();
+            boolean isStartWaiting = held.isStartWaiting();
+
+            model.stopManager(woodcutters);
+
+            assertAll(
+                    () -> assertEquals(ManagerInfo.State.MANAGING, managing.state()),
+                    () -> assertFalse(managing.canStop() || managing.canStart()),
+                    () -> assertTrue(isStartWaiting),
+                    () -> assertEquals(ManagerInfo.State.START_WAITING, waiting.state()),
+                    () -> assertEquals("Waiting", waiting.state().label()),
+                    () -> assertTrue(waiting.line(2).startsWith("Waiting for its last run to end"), waiting.line(2)),
+                    () -> assertTrue(waiting.canStop()),
+                    () -> assertFalse(waiting.canStart()),
+                    () -> assertFalse(held.isStartWaiting(), "taken back"),
+                    () -> assertFalse(ctx.getManagementTargets().isDesiredRunning(HELD)),
+                    () -> assertEquals(ManagerInfo.State.STOPPED, model.manager(woodcutters).orElseThrow().state()),
+                    () -> assertEquals(Optional.of(new ManagerSlot(HELD, true)), slot(), "still assigned"));
+        } finally {
+            script.letGo.countDown();
+        }
     }
 
     @Test

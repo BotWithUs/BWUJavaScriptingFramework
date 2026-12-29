@@ -149,6 +149,8 @@ final class RunTurns {
             try {
                 body.run();
             } finally {
+                // Also for a run that failed before its own cleanup. No later run has begun yet.
+                running.set(false);
                 ended.countDown();
             }
         }), ended);
