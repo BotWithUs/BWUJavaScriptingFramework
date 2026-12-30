@@ -39,6 +39,7 @@ import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import java.util.function.ToIntFunction;
 
@@ -617,19 +618,22 @@ class SavedListOnCloseTest {
         Connection conn = spy(new FakeAgent()
                 .reply(FakeAgent.GET_ACCOUNT_INFO, FakeAgent.accountInfo(NAME, NAME, ACCOUNT, IN_GAME, true))
                 .world(1).connection(PIPE, runtime));
-        TestContexts.register(ctx, conn);
-        autoStart.probeAndAutoStart(conn);
-        ScriptRunner cook = runner(conn, COOK);
         CountDownLatch isAdding = new CountDownLatch(1);
         CountDownLatch mayAdd = new CountDownLatch(1);
-        Thread starting = Thread.ofPlatform().unstarted(cook::start);
+        AtomicReference<Thread> held = new AtomicReference<>();
+        // Stubbed before the host has the connection. Its event thread reads the connection too, and
+        // a call from there between doAnswer(..) and getAccountUuid() would take the answer instead.
         doAnswer(call -> {
-            if (Thread.currentThread() == starting) {
+            if (Thread.currentThread() == held.get()) {
                 isAdding.countDown();
                 awaitUnchecked(mayAdd);
             }
             return call.callRealMethod();
         }).when(conn).getAccountUuid();
+        TestContexts.register(ctx, conn);
+        autoStart.probeAndAutoStart(conn);
+        Thread starting = Thread.ofPlatform().unstarted(runner(conn, COOK)::start);
+        held.set(starting);
         starting.start();
         assertTrue(isAdding.await(TIMEOUT_SECONDS, TimeUnit.SECONDS));
 
