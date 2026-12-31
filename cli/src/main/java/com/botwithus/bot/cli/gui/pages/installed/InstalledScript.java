@@ -54,7 +54,7 @@ public record InstalledScript(String key, ScriptIdentity identity, Provenance pr
         return RunSummary.of(runs);
     }
 
-    /** Whether it can be started from here; a Store script that is not loaded must be installed again first. */
+    /** Whether it can be started from here; a Store script that is not loaded cannot. */
     public boolean isStartable() {
         return provenance.isLoaded();
     }

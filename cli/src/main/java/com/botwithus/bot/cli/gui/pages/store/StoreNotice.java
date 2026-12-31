@@ -11,7 +11,7 @@ import imgui.ImGui;
 
 /**
  * The page body when there is no catalogue to list: a centred mark, what is
- * wrong, what to do about it, Try again, and a reminder that installed scripts
+ * wrong, what to do about it, Try again, and a reminder that loaded scripts
  * still work. The words are the host's existing ones for each launcher answer.
  */
 final class StoreNotice {
@@ -20,7 +20,7 @@ final class StoreNotice {
     private static final float TEXT_EM = 26.667f;
     private static final float LINE_HEIGHT = 1.45f;
     private static final String TRY_AGAIN = "Try again";
-    private static final String STILL_WORK = "Your installed scripts still work. They live in";
+    static final String STILL_WORK = "Scripts that are already loaded still work. They live in";
     private static final String INSTALLED = "Installed scripts";
 
     private record Copy(String icon, String headline, String body) {}
@@ -83,7 +83,7 @@ final class StoreNotice {
         }
     }
 
-    /** "Your installed scripts still work. They live in Installed scripts." with the last two words a link. */
+    /** "Scripts that are already loaded still work. They live in Installed scripts." with the last two words a link. */
     private void stillWork(ImDrawList draw, StoreActions actions, float cx, float y) {
         ImFont font = ui.fonts().caption();
         float lead = ui.width(font, STILL_WORK + " ");

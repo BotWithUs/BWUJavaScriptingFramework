@@ -54,6 +54,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doAnswer;
@@ -341,6 +342,24 @@ class StoreInstallsStickTest {
         Connection later = client(host, "BotWithUs_2");
 
         storeRunner(later);
+    }
+
+    /**
+     * A client whose pipe was down at the install keeps its connection when the pipe
+     * recovers, so nothing registers the script on it then. A later reload does.
+     */
+    @Test
+    void installWhileAClientsPipeIsDown_aReloadAfterItRecoversLoadsTheScriptThere() {
+        Host host = host();
+        Connection conn = client(host, "BotWithUs_1");
+        when(conn.isAlive()).thenReturn(false);
+        install(host);
+        when(conn.isAlive()).thenReturn(true);
+        assertNull(conn.getRuntime().findRunner(SCRIPT_NAME), "the recovered client was not given the script");
+
+        host.ctx().reloadScripts(List.of(conn), AfterReload.REGISTER_ONLY);
+
+        storeRunner(conn);
     }
 
     /**

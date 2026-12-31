@@ -6,8 +6,9 @@ public sealed interface RowState {
     /**
      * No copy is loaded here.
      *
-     * @param wasInstalledBefore the Store installed it on this PC earlier, but it is not loaded
-     *                           now: Store scripts live in memory, so a host restart unloads them
+     * @param wasInstalledBefore the Store installed it on this PC earlier, but no live client has
+     *                           it now: none is connected, or the host has not got it back from
+     *                           the launcher since it started
      */
     record NotInstalled(boolean wasInstalledBefore) implements RowState {}
 
@@ -31,7 +32,7 @@ public sealed interface RowState {
         };
     }
 
-    /** Whether the Store installed it here before and it is no longer loaded. */
+    /** Whether the Store installed it here before and no live client has it now. */
     default boolean wasInstalledBefore() {
         return false;
     }

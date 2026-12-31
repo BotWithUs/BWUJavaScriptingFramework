@@ -32,7 +32,7 @@ final class RowPresentation {
         return switch (row.state()) {
             case RowState.UpdateAvailable u -> new StateLabel(builds(u), Tone.UPDATE);
             case RowState.Installed ignored -> new StateLabel("Installed", Tone.OK);
-            case RowState.NotInstalled ignored -> new StateLabel("Not installed", Tone.MUTED);
+            case RowState.NotInstalled n -> new StateLabel(absent(n), Tone.MUTED);
         };
     }
 
@@ -66,7 +66,7 @@ final class RowPresentation {
             case CANNOT_INSTALL -> "Older agent only";
             case UPDATE -> "Update to build " + to(row.state());
             case OPEN -> "Installed";
-            case INSTALL -> "Not installed";
+            case INSTALL -> absent(row.state());
         };
         String price = price(row.pricing());
         return price.isEmpty() ? state : state + " · " + price;
@@ -89,6 +89,11 @@ final class RowPresentation {
             case PAID -> price.isEmpty() ? "paid" : price;
             case UNKNOWN -> price.isEmpty() ? "not reported" : price;
         };
+    }
+
+    /** A row with no copy loaded: one the Store installed earlier is still installed, only not loaded. */
+    private static String absent(RowState state) {
+        return state.wasInstalledBefore() ? "Not loaded" : "Not installed";
     }
 
     private static String builds(RowState.UpdateAvailable u) {

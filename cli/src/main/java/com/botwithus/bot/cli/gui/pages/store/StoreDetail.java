@@ -24,6 +24,10 @@ final class StoreDetail {
     private static final float DESC_LINE = 1.55f;
     private static final String AGENT_V2 = "agent v2";
     private static final String AGENT_V1 = "agent v1";
+    /** For an install no connected client has loaded, whatever the reason; it must hold for all of them. */
+    static final String NOT_LOADED_NOTE = "Installed earlier, but no connected client has it loaded now. After a "
+            + "restart the host tries to get it again, and loads it on each client that connects. If it does "
+            + "not come back, install it again.";
 
     private record Fact(String label, String value, int col) {}
 
@@ -207,8 +211,7 @@ final class StoreDetail {
                     + "before it can be installed here.");
         }
         if (row.state().wasInstalledBefore() && row.runsHere()) {
-            cy = note(x, cy, width, "The Store installed this earlier, but it is not loaded now: Store scripts "
-                    + "stay in memory until the host closes. Install it again to use it.");
+            cy = note(x, cy, width, NOT_LOADED_NOTE);
         }
         if (row.state().isOnThisPc() && !row.state().hasUpdate()) {
             cy = note(x, cy, width, "Start and stop it from Installed scripts or on a client card.");

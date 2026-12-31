@@ -117,7 +117,7 @@ class StartWhenBackDrainTest {
 
         assertTrue(started.isEmpty());
         assertEquals(List.of(new QueuedStart(UUID_A, "Miner", AT)), queue.all());
-        assertTrue(reports.stream().anyMatch(line -> line.contains("Miner") && line.contains("not installed")),
+        assertTrue(reports.stream().anyMatch(line -> line.contains("Miner") && line.contains("not loaded")),
                 reports::toString);
     }
 

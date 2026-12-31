@@ -20,6 +20,10 @@ final class DetailAboutTab {
     private static final float PARAGRAPH_LINE = 1.55f;
     private static final float KV_LINE = 1.6f;
     private static final String NONE = "—";
+    /** For an install no client has loaded, whatever the reason; it must hold for all of them. */
+    private static final String NOT_LOADED_NOTE = "Installed earlier, but no client has it loaded now. After a restart "
+            + "the host tries to get it again, and loads it on each client that connects. If it does not come "
+            + "back, install it again from the Script Store.";
 
     /** One line of a key-value list. */
     private record Entry(String key, String value) {
@@ -57,13 +61,20 @@ final class DetailAboutTab {
 
     private static List<Entry> disk(InstalledView view, InstalledScript s) {
         Provenance p = s.provenance();
-        String file = p.jarName().map(j -> view.header().folderLabel() + j)
-                .orElse(p.source() == ScriptSource.STORE ? "none: held in memory" : NONE);
         String source = p.source() == ScriptSource.STORE ? "Script Store" : "local build";
         String version = ScriptRowPainter.versionLabel(s.identity().version());
-        return List.of(Entry.of("File", file), Entry.of("Source", source),
+        return List.of(Entry.of("File", fileOf(p, view.header().folderLabel())), Entry.of("Source", source),
                 Entry.of("Changed", p.changed().orElse(NONE)),
                 Entry.of("Version", version.isEmpty() ? NONE : version));
+    }
+
+    /** The JAR's path. A Store script has none; one that is not loaded may not be in memory either. */
+    static String fileOf(Provenance p, String folderLabel) {
+        if (p.isStoreNotLoaded()) {
+            return "none";
+        }
+        return p.jarName().map(j -> folderLabel + j)
+                .orElse(p.source() == ScriptSource.STORE ? "none: held in memory" : NONE);
     }
 
     private static List<Entry> script(InstalledScript s) {
@@ -76,10 +87,9 @@ final class DetailAboutTab {
                 Entry.of("Author", id.author().isBlank() ? NONE : id.author()));
     }
 
-    private static String noteFor(InstalledScript s) {
+    static String noteFor(InstalledScript s) {
         if (s.provenance().isStoreNotLoaded()) {
-            return "Store scripts are kept in memory, so a host restart unloads them. "
-                    + "Install it again from the Script Store to use it.";
+            return NOT_LOADED_NOTE;
         }
         if (s.provenance().source() == ScriptSource.LOCAL && s.provenance().jar().isPresent()) {
             return "Local builds reload the moment the JAR changes while Watch folder is on.";

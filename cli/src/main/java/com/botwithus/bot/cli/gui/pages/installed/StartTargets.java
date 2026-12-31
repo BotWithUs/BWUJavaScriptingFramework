@@ -36,7 +36,7 @@ public final class StartTargets {
                 || script.registeredOn().contains(client.clientId());
         return isInstalledHere
                 ? target(client, Eligibility.AVAILABLE, "idle")
-                : target(client, Eligibility.NOT_INSTALLED_HERE, "not installed here");
+                : target(client, Eligibility.NOT_INSTALLED_HERE, "not loaded here");
     }
 
     private static StartTarget onClientThatRanIt(InstalledScript script, ClientChoice client,
@@ -53,8 +53,8 @@ public final class StartTargets {
 
     /**
      * A client that is not connected can have the script queued for when it is
-     * back, if the host remembers its account; a Store delivery cannot wait,
-     * as it reaches only connected clients.
+     * back, if the host remembers its account; the start of a Store delivery
+     * is not queued.
      */
     private static StartTarget notConnected(InstalledScript script, ClientChoice client) {
         if (script.provenance().source() == ScriptSource.STORE) {

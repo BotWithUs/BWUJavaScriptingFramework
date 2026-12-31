@@ -24,11 +24,16 @@ public record StartTarget(String clientId, String name, boolean isConnected, Eli
         SHUTTING_DOWN("Its last run here would not stop. It can start again once that thread exits."),
 
         /**
-         * A Store delivery reaches only the clients connected when it was
-         * installed; one that connected later has to have it installed again.
+         * Connected, but without this Store script. Every client is given the host's
+         * Store scripts when it connects, so this is the exception: its connection was
+         * down when the script arrived, or its copy could not be made. A new connection
+         * tries again, unless making a copy stalled: then the host makes no more copies
+         * of that delivery, and only a new one, as after a host restart, brings it back.
+         * A reload is not suggested, because after a stall it would also take the script
+         * off the clients that have it.
          */
-        NOT_INSTALLED_HERE("This client connected after the script was installed. "
-                + "Install it again from the Script Store to add it here."),
+        NOT_INSTALLED_HERE("This script is not loaded on this client. Disconnect the client, which stops "
+                + "its scripts, and connect it again. If that does not load it, restart BotWithUs."),
 
         /**
          * The client is not connected, and the host remembers its account: the
@@ -47,9 +52,9 @@ public record StartTarget(String clientId, String name, boolean isConnected, Eli
         OFFLINE_SECOND_CLIENT("This was a second client on an account that was already open. Only the "
                 + "first is remembered, so a start cannot wait for this one."),
 
-        /** Not connected, and the script is a Store delivery, which reaches only connected clients. */
-        OFFLINE_STORE_SCRIPT("A Store script reaches a client only while it is connected. Install it "
-                + "again from the Script Store once this client is back.");
+        /** Not connected, and the script is a Store delivery, a start of which is not queued. */
+        OFFLINE_STORE_SCRIPT("A Store script cannot wait for a client that is not connected. "
+                + "Start it here once this client is connected.");
 
         private final String tooltip;
 
