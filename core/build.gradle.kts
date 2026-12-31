@@ -236,7 +236,8 @@ tasks.register<Test>("worldwalkerE2ETest") {
     jvmArgs("--enable-native-access=ALL-UNNAMED")
     val dll = "worldwalker.dll"
     val artifacts = listOf("worldwalker.testArtifact", "worldwalker.f2pArtifact")
-    (artifacts + dll).forEach { key ->
+    // WorldWalkerTeleportLoadE2ETest also needs the folder with the teleport datasets.
+    (artifacts + dll + "worldwalker.teleports").forEach { key ->
         System.getProperty(key)?.let { systemProperty(key, it) }
     }
     val canTest = dll in systemProperties && artifacts.any { it in systemProperties }
@@ -255,6 +256,7 @@ tasks.register<Test>("worldwalkerE2ETest") {
     filter {
         includeTestsMatching("com.botwithus.bot.core.worldwalker.WorldWalkerExecutorE2ETest")
         includeTestsMatching("com.botwithus.bot.core.worldwalker.WorldWalkerFreeToPlayE2ETest")
+        includeTestsMatching("com.botwithus.bot.core.worldwalker.WorldWalkerTeleportLoadE2ETest")
     }
     // The verdict depends on the DLL and artifact on disk; Gradle sees only their paths.
     outputs.upToDateWhen { false }
