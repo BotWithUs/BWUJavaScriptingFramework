@@ -4,7 +4,6 @@ import com.botwithus.bot.api.BotScript;
 import com.botwithus.bot.core.crypto.DefinedBundle;
 import com.botwithus.bot.core.crypto.SdnDiskBundleSource;
 import com.botwithus.bot.core.crypto.SdnLoader;
-import com.botwithus.bot.core.rpc.RpcClient;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -21,8 +20,8 @@ import java.util.function.Supplier;
  * Facade that combines local script loading (JAR files) and SDN script loading
  * (encrypted bundles from the server). Each source is handled by its own loader.
  *
- * <p>Use {@link #loadLocalScripts()} for local-only or {@link #loadSdnScripts(RpcClient)}
- * for SDN-only. Use {@link #loadAllScripts(RpcClient)} to load from both sources.
+ * <p>Use {@link #loadLocalScripts()} for local-only or {@link #loadSdnScriptsFromDisk()}
+ * for SDN-only. Use {@link #loadAllScripts()} to load from both sources.
  */
 public final class SDNScriptLoader {
 
@@ -51,17 +50,13 @@ public final class SDNScriptLoader {
     private SDNScriptLoader() {}
 
     /**
-     * Loads scripts from both local JARs and SDN (if an RPC connection is available).
+     * Loads scripts from local JARs, then from the SDN bundle delivered to disk
+     * (when disk delivery is enabled), and enforces process lockdown afterwards.
      *
-     * @param rpc the RPC client for SDN script fetching, or {@code null} to skip SDN
      * @return combined list of scripts from all sources
      */
-    public static List<BotScript> loadAllScripts(RpcClient rpc) {
+    public static List<BotScript> loadAllScripts() {
         List<BotScript> allScripts = new ArrayList<>(loadLocalScripts());
-
-        if (rpc != null) {
-            allScripts.addAll(loadSdnScripts(rpc));
-        }
         allScripts.addAll(loadSdnScriptsFromDisk());
 
         enforceLockdown();
@@ -91,37 +86,6 @@ public final class SDNScriptLoader {
         LoadReport report = LocalScriptLoader.loadReport();
         enforceLockdown();
         return report;
-    }
-
-    /**
-     * Loads scripts from the SDN via encrypted bundle transfer.
-     * Performs the key exchange with the server and has the runtime decrypt the
-     * script bundle.
-     *
-     * @param rpc the RPC client connected to the game server
-     * @return list of BotScript implementations from the SDN bundle
-     */
-    public static List<BotScript> loadSdnScripts(RpcClient rpc) {
-        try {
-            SdnLoader sdnLoader = new SdnLoader(rpc);
-            ClassLoader sdnClassLoader = sdnLoader.loadScriptBundle(
-                    SDNScriptLoader.class.getClassLoader());
-
-            List<BotScript> scripts = providersFrom(sdnClassLoader).stream()
-                    .map(ServiceLoader.Provider::get)
-                    .toList();
-
-            if (scripts.isEmpty()) {
-                log.info("No BotScript providers found in SDN bundle.");
-            } else {
-                log.info("Loaded {} script(s) from SDN.", scripts.size());
-            }
-
-            return scripts;
-        } catch (Exception | ServiceConfigurationError e) {
-            log.error("SDN script loading failed: {}", e.getMessage());
-            return List.of();
-        }
     }
 
     /**
