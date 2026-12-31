@@ -29,6 +29,7 @@ final class WorldWalkerNative {
     static final String QUERY_OPTS = "ww_query_opts";
     static final String EXECUTOR_RUN_OPTS = "ww_executor_run_opts";
     static final String PATH_LINKS = "ww_path_links";
+    private static final String TRANSITION_DESCRIBE = "ww_transition_describe";
 
     // ── Error + memory ─────────────────────────────────────────────────────
 
@@ -40,6 +41,8 @@ final class WorldWalkerNative {
     final MethodHandle wwArtifactOpen;       // (ptr) -> ptr
     final MethodHandle wwArtifactClose;      // (ptr) -> void
     final MethodHandle wwArtifactLoadTeleports; // (ptr, ptr) -> int
+    /** {@code ww_transition_describe}; absent from a library that predates it. */
+    final Optional<MethodHandle> wwTransitionDescribe; // (ptr, u32, WwTransitionInfo*) -> int
 
     // ── Context pool lifecycle ─────────────────────────────────────────────
 
@@ -148,6 +151,9 @@ final class WorldWalkerNative {
                 FunctionDescriptor.ofVoid(ADDRESS));
         wwArtifactLoadTeleports = downcall(linker, lookup, "ww_artifact_load_teleports",
                 FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS));
+
+        wwTransitionDescribe = optionalDowncall(linker, lookup, TRANSITION_DESCRIBE,
+                FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS));
 
         wwContextPoolCreate = downcall(linker, lookup, "ww_context_pool_create",
                 FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_LONG));

@@ -204,6 +204,11 @@ final class WorldWalkerLayouts {
     static final long CB_SHOULD_CANCEL_OFFSET     = 104;
     static final long CB_ON_EVENT_OFFSET          = 112;
 
+    /** Size of {@code WwTransitionInfo}, of which the host reads one field. */
+    static final long WW_TRANSITION_INFO_BYTES = 912;
+    /** {@code i32 isRuntimeLoaded}: non-zero when a teleport load appended the transition. */
+    static final long TI_IS_RUNTIME_LOADED_OFFSET = 12;
+
     // Pin layout sizes so a future structLayout typo trips the class loader
     // rather than misreading bytes at runtime.
     static {

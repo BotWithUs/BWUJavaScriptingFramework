@@ -167,7 +167,8 @@ public final class WorldWalker implements AutoCloseable {
                 // whatever was already loaded (the artifact still routes).
                 log.warn("ww_artifact_load_teleports({}) rc={}: {}", dir, rc, lastError());
             } else {
-                log.info("Loaded WorldWalker teleports from {}", dir);
+                TeleportLoad.logOutcome(dir, WorldWalker::lastError, N.wwTransitionDescribe.map(
+                        describe -> (index, info) -> (int) describe.invokeExact(art, index, info)));
             }
         }
     }
