@@ -19,6 +19,8 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
+import java.util.WeakHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
@@ -58,6 +60,11 @@ public class ScriptRuntime {
     /** Guards the check-then-add in {@link #registerScript} so two concurrent
      *  registrations of the same script name can't both append a runner. */
     private final Object registrationLock = new Object();
+    /**
+     * Every script class {@link #registerScript} was ever handed; see {@link #wasOffered}.
+     * Weak, so an unloaded script's loader can still go. Guarded by {@link #registrationLock}.
+     */
+    private final Set<Class<?>> offered = Collections.newSetFromMap(new WeakHashMap<>());
     private volatile LongSupplier stallAfterMs = () -> DEFAULT_STALL_AFTER_MS;
     private final LivenessWatchdog watchdog = new LivenessWatchdog(
             this::watchdogThreadName, this::watchdogSubjects, () -> stallAfterMs.getAsLong());
@@ -406,6 +413,7 @@ public class ScriptRuntime {
     public ScriptRunner registerScript(BotScript script) {
         String name = resolveScriptName(script);
         synchronized (registrationLock) {
+            offered.add(script.getClass());
             ScriptRunner existing = findActiveRunner(name);
             if (existing != null) {
                 return existing;
@@ -455,6 +463,17 @@ public class ScriptRuntime {
             beforeRunnerPublished.run();
             runners.add(runner);
             return runner;
+        }
+    }
+
+    /**
+     * Whether {@link #registerScript} was ever handed an instance of {@code scriptClass},
+     * even if a runner of the same name was kept instead or the script has been unloaded
+     * since. A rebuilt or redelivered script is another class, so it was not.
+     */
+    public boolean wasOffered(Class<?> scriptClass) {
+        synchronized (registrationLock) {
+            return offered.contains(scriptClass);
         }
     }
 

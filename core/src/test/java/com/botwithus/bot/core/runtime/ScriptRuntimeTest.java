@@ -78,6 +78,25 @@ class ScriptRuntimeTest {
         assertEquals(1, runtime.getRunners().size());
     }
 
+    @ScriptManifest(name = "TestScript", version = "2.0", author = "test")
+    private static final class RebuiltTestScript extends TestScript { }
+
+    @Test
+    void wasOffered_remembersAnUnloadedScript_andOneAnotherOfItsNameKeptOut() {
+        ScriptRuntime runtime = new ScriptRuntime(mock(ScriptContext.class));
+        assertFalse(runtime.wasOffered(TestScript.class));
+
+        runtime.registerScript(new TestScript());
+        assertTrue(runtime.wasOffered(TestScript.class));
+        assertFalse(runtime.wasOffered(RebuiltTestScript.class));
+
+        runtime.registerScript(new RebuiltTestScript());
+        runtime.stopAll();
+
+        assertTrue(runtime.wasOffered(TestScript.class));
+        assertTrue(runtime.wasOffered(RebuiltTestScript.class));
+    }
+
     @Test
     void findRunner() {
         ScriptContext ctx = mock(ScriptContext.class);
