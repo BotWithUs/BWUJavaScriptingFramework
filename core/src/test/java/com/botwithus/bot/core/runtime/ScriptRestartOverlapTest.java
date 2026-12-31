@@ -92,6 +92,7 @@ class ScriptRestartOverlapTest {
     private final EventBusImpl events = new EventBusImpl();
     private final ScriptGate gate = new ScriptGate();
     private final List<String> ui = new CopyOnWriteArrayList<>();
+    /** A thread-safe list: a script's thread appends while the test reads it. */
     private final ListAppender<ILoggingEvent> logs = new ListAppender<>();
     // rule-exception: {rule:no-casts} - attaching an appender needs logback's own Logger,
     // which the SLF4J facade cannot express; same exception as ScriptStartLogTest.
@@ -108,6 +109,7 @@ class ScriptRestartOverlapTest {
 
     @BeforeEach
     void setUp() {
+        logs.list = new CopyOnWriteArrayList<>();
         logs.start();
         turnsLog.setLevel(Level.INFO);
         turnsLog.addAppender(logs);
@@ -195,6 +197,9 @@ class ScriptRestartOverlapTest {
 
         first.end();
         HeldRuns.Run second = script.runs.awaitLooping(1);
+        // The waiting thread logs the start after it has launched the run, so the run
+        // looping does not yet mean the line is there.
+        ScriptWaits.until(() -> logged(Level.INFO).size() > 1, "the start was never logged");
 
         assertFalse(runner.isStartWaiting());
         runner.stop();
@@ -443,7 +448,8 @@ class ScriptRestartOverlapTest {
                 after(System.nanoTime(), LivenessWatchdog.REVOKE_GRACE_MS), LivenessWatchdog.REVOKE_GRACE_MS));
 
         first.end();
-        ScriptWaits.until(() -> !runner.isStartWaiting(), "the start was never decided");
+        // take() clears the wait before it logs the refusal, so that alone is too early.
+        ScriptWaits.until(() -> !logged(Level.WARN).isEmpty(), "the refusal was never logged");
 
         assertAll(
                 () -> assertFalse(runner.isRunning()),
