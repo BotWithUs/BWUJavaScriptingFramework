@@ -111,12 +111,13 @@ public class ScriptSchedulerImpl implements ScriptScheduler {
         }
     }
 
-    /** A script that is there was refused because its game client is gone, which is no fault. */
+    /** A script that is there was refused because its game client is gone or it was unloaded: no fault. */
     private void logNotStarted(String id, String scriptName) {
         if (manager.getInfo(scriptName) == null) {
             log.error("Error running '{}' (id={}): no such script", scriptName, id);
         } else {
-            log.info("Did not run '{}' (id={}): its game client is closed", scriptName, id);
+            log.info("Did not run '{}' (id={}): its game client is closed or it was unloaded",
+                    scriptName, id);
         }
     }
 

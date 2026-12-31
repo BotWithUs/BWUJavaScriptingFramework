@@ -4,6 +4,7 @@ import com.botwithus.bot.api.ScriptManifest;
 import com.botwithus.bot.api.script.ManagementScript;
 import com.botwithus.bot.cli.CliContext;
 import com.botwithus.bot.cli.ClientManager;
+import com.botwithus.bot.cli.StartRefusal;
 import com.botwithus.bot.cli.command.Command;
 import com.botwithus.bot.cli.command.ParsedCommand;
 import com.botwithus.bot.cli.output.AnsiCodes;
@@ -86,8 +87,7 @@ public class ManagementScriptsCommand implements Command {
             ctx.out().println("Already running: " + name);
             return;
         }
-        runner.start();
-        ctx.out().println("Started: " + runner.getScriptName());
+        ctx.out().println(startLine(runner, "Started: "));
     }
 
     private void stopScript(String name, ManagementScriptRuntime runtime, CliContext ctx) {
@@ -116,8 +116,12 @@ public class ManagementScriptsCommand implements Command {
             runner.stop();
             runner.awaitStop(ClientManager.RESTART_STOP_TIMEOUT_MS);
         }
-        runner.start();
-        ctx.out().println("Restarted: " + runner.getScriptName());
+        ctx.out().println(startLine(runner, "Restarted: "));
+    }
+
+    /** Starts {@code runner} and returns the line to print: {@code done} and its name, or why it was refused. */
+    private static String startLine(ManagementScriptRunner runner, String done) {
+        return StartRefusal.of(runner.requestStart()).orElse(done + runner.getScriptName());
     }
 
     private void reloadScripts(ManagementScriptRuntime runtime, CliContext ctx) {

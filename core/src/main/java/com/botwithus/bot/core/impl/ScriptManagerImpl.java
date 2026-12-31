@@ -86,7 +86,7 @@ public class ScriptManagerImpl implements ScriptManager {
         if (isStarted(outcome)) {
             log.info("Started: {}", runner.getScriptName());
         }
-        return !isClientDown(outcome);
+        return !isRefused(outcome);
     }
 
     @Override
@@ -115,17 +115,17 @@ public class ScriptManagerImpl implements ScriptManager {
             log.info("Started: {} with {} config values", runner.getScriptName(),
                     config != null ? config.size() : 0);
         }
-        return !isClientDown(outcome);
+        return !isRefused(outcome);
     }
 
     private static boolean isStarted(StartOutcome outcome) {
         return outcome.equals(new StartOutcome.Started());
     }
 
-    /** Whether the start was refused because the client's pipe is closed; the runner has logged it. */
-    private static boolean isClientDown(StartOutcome outcome) {
+    /** Whether the client's pipe is closed or a reload has unloaded this copy; the runner has logged it. */
+    private static boolean isRefused(StartOutcome outcome) {
         return switch (outcome) {
-            case StartOutcome.ClientDown _ -> true;
+            case StartOutcome.ClientDown _, StartOutcome.Removed _ -> true;
             case StartOutcome.Started _, StartOutcome.Waiting _, StartOutcome.AlreadyRunning _,
                  StartOutcome.CutOff _ -> false;
         };

@@ -601,8 +601,8 @@ public class ScriptRuntime {
 
     /**
      * Finds a runner by script name, active or quarantined. Quarantined runners
-     * stay addressable so the CLI and GUI can inspect a zombie; they refuse to
-     * start again ({@link ScriptRunner#start()} guards on terminal liveness).
+     * stay addressable so the CLI and GUI can inspect a zombie; like every
+     * disposed runner they refuse to start again, even once their thread has ended.
      */
     public ScriptRunner findRunner(String name) {
         ScriptRunner active = findActiveRunner(name);

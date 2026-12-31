@@ -80,7 +80,6 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
     private final Consumer<GameEvent> eventSink;
     private final ScriptContextPublisher scriptCtxPublisher;
     private final AtomicBoolean running = new AtomicBoolean(false);
-    private final AtomicBoolean disposed = new AtomicBoolean(false);
     /**
      * The script's settings and current config, one map. Replaced by the runtime with the
      * instance the script's context holds, so {@code ctx.getSettings()} and the UI's config
@@ -485,8 +484,8 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
      * of the previous run is still finishing, the start waits and the new run begins by
      * itself once that thread has ended; until then {@link #isStartWaiting} is true and
      * {@link #isRunning} is not. {@link #stop()} takes a waiting start back, and it is
-     * dropped if the previous run is cut off. A runner that was cut off refuses to start, and
-     * so does one whose client is gone; see {@link #requestStart}.
+     * dropped if the previous run is cut off. A runner that was cut off or disposed refuses to
+     * start, and so does one whose client is gone; see {@link #requestStart}.
      *
      * @return whether this call started a run, even one that is already over; {@code false}
      *         for a start that waits, also if its run has begun since
@@ -495,7 +494,7 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
         return switch (requestStart()) {
             case StartOutcome.Started _ -> true;
             case StartOutcome.Waiting _, StartOutcome.AlreadyRunning _, StartOutcome.CutOff _,
-                 StartOutcome.ClientDown _ -> false;
+                 StartOutcome.Removed _, StartOutcome.ClientDown _ -> false;
         };
     }
 
@@ -592,16 +591,25 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
     }
 
     /**
-     * Marks this runner as disposed (removed from the runtime).
+     * Marks this runner as disposed (removed from the runtime): stops it as {@link #stop()}
+     * does, and it never starts again.
      * GUI panels should check {@link #isDisposed()} and close when true.
      */
     public void dispose() {
-        disposed.set(true);
-        stop();
+        turns.dispose();
     }
 
     public boolean isDisposed() {
-        return disposed.get();
+        return turns.isDisposed();
+    }
+
+    /**
+     * Whether a new copy of the script has to be loaded for it to run again: this one was
+     * disposed. Not so for one that was cut off, although that never starts either: its name
+     * stays barred from the game on this connection, so a new copy could do nothing.
+     */
+    public boolean needsNewCopy() {
+        return isDisposed() && !liveness().isTerminal();
     }
 
     /**

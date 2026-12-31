@@ -6,6 +6,7 @@ import com.botwithus.bot.api.runtime.LastCrash;
 import com.botwithus.bot.api.runtime.ReconnectState;
 import com.botwithus.bot.cli.CliContext;
 import com.botwithus.bot.cli.Connection;
+import com.botwithus.bot.cli.StartRefusal;
 import com.botwithus.bot.cli.clients.ClientRecord;
 import com.botwithus.bot.cli.clients.ClientRegistry;
 import com.botwithus.bot.cli.events.ClientKey;
@@ -530,7 +531,8 @@ public final class LiveDashboardModel implements DashboardModel {
 
         @Override
         public void run(RunnerRef ref) {
-            runner(ref).ifPresent(ScriptRunner::start);
+            runner(ref).map(ScriptRunner::requestStart).flatMap(StartRefusal::of)
+                    .ifPresent(refusal -> console.out().println(refusal));
         }
 
         @Override

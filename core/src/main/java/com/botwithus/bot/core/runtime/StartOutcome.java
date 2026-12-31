@@ -17,6 +17,9 @@ public sealed interface StartOutcome {
     /** Refused: an earlier run ignored its stop and was cut off, so this runner never starts again. */
     record CutOff() implements StartOutcome { }
 
+    /** Refused: this runner was taken out of its runtime, by a reload for example, and never starts again. */
+    record Removed() implements StartOutcome { }
+
     /** Refused: the pipe of the script's client is closed. */
     record ClientDown(ClientLoss why) implements StartOutcome {
         public ClientDown {

@@ -24,7 +24,8 @@ import java.util.function.Supplier;
  *
  * <p>A start is dequeued once the script has been started on the client, was already
  * running there, or waits there for its last run to end. A script that is not installed,
- * or that cannot start because the client has gone again, stays queued. One that was cut
+ * or that cannot start because the client has gone again, stays queued. So does one that was
+ * unloaded at that very moment: the next read finds or loads another copy. One that was cut
  * off is dequeued, since it cannot start again.</p>
  */
 public final class StartWhenBackDrain {
@@ -100,12 +101,13 @@ public final class StartWhenBackDrain {
     }
 
     /**
-     * Only while the client is gone. A start that waits for the last run is left to the
-     * runner: were it queued as well, a stop meanwhile would be undone by the next drain.
+     * Only while the client is gone or its scripts are being reloaded. A start that waits
+     * for the last run is left to the runner: were it queued as well, a stop meanwhile
+     * would be undone by the next drain.
      */
     private static boolean staysQueued(StartOutcome outcome) {
         return switch (outcome) {
-            case StartOutcome.ClientDown _ -> true;
+            case StartOutcome.ClientDown _, StartOutcome.Removed _ -> true;
             case StartOutcome.Started _, StartOutcome.Waiting _, StartOutcome.AlreadyRunning _,
                  StartOutcome.CutOff _ -> false;
         };
@@ -118,6 +120,8 @@ public final class StartWhenBackDrain {
             case StartOutcome.AlreadyRunning _ -> script + " is already running on " + pipe + ".";
             case StartOutcome.ClientDown down -> "Still waiting to start " + script + " on " + pipe + ": "
                     + down.why().whyDown() + ".";
+            case StartOutcome.Removed _ -> "Still waiting to start " + script + " on " + pipe
+                    + ": its scripts were just unloaded.";
             case StartOutcome.CutOff _ -> "Not starting " + script + " on " + pipe + ": "
                     + StartRefusal.reasonOf(outcome).orElseThrow();
         };
@@ -125,12 +129,17 @@ public final class StartWhenBackDrain {
 
     private static Optional<ScriptRunner> findOrRegister(ScriptRuntime runtime, String script,
                                                          Supplier<List<BotScript>> scripts) {
-        ScriptRunner runner = runtime.findRunner(script);
-        if (runner != null) {
-            return Optional.of(runner);
+        Optional<ScriptRunner> runner = loaded(runtime, script);
+        if (runner.isPresent()) {
+            return runner;
         }
         scripts.get().forEach(runtime::registerScript);
-        return Optional.ofNullable(runtime.findRunner(script));
+        return loaded(runtime, script);
+    }
+
+    /** Passes over a copy that was unloaded but is still listed. */
+    private static Optional<ScriptRunner> loaded(ScriptRuntime runtime, String script) {
+        return Optional.ofNullable(runtime.findRunner(script)).filter(runner -> !runner.needsNewCopy());
     }
 
     /** {@code source}, asked at most once however often the result is. */

@@ -10,6 +10,8 @@ public final class StartRefusal {
     private static final String CANNOT_START = "Can't start: ";
     private static final String CUT_OFF =
             "its last run ignored Stop and was cut off. Restart BotWithUs to use it again.";
+    private static final String REMOVED =
+            "this copy of the script was unloaded. Reload scripts, then start it again.";
 
     private StartRefusal() {}
 
@@ -23,6 +25,7 @@ public final class StartRefusal {
         return switch (outcome) {
             case StartOutcome.ClientDown down -> Optional.of(down.why().startReason());
             case StartOutcome.CutOff _ -> Optional.of(CUT_OFF);
+            case StartOutcome.Removed _ -> Optional.of(REMOVED);
             case StartOutcome.Started _, StartOutcome.Waiting _, StartOutcome.AlreadyRunning _ -> Optional.empty();
         };
     }

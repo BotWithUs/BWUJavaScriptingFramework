@@ -379,6 +379,11 @@ class ScriptRestartOverlapTest {
         assertFalse(runner.isStartWaiting());
         assertEquals(path == StopPath.RUNTIME_STOP ? List.of(NAME) : List.of(), stopAsked);
         first.end();
+        if (runner.isDisposed()) {
+            assertEquals(new StartOutcome.Removed(), runner.requestStart());
+            assertEquals(1, script.runs.count());
+            return;
+        }
         // A later start makes the next run at once, and only that one.
         assertTrue(runner.tryStart());
         HeldRuns.Run second = script.runs.awaitLooping(1);

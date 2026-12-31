@@ -371,6 +371,21 @@ class LiveInstalledModelTest {
         verify(offlineRunner).start();
     }
 
+    @Test
+    void startOn_aClientThatStillListsAnUnloadedCopy_startsAFreshOne() {
+        ScriptRunner unloaded = runner(new Woodcutting(), false, Liveness.LIVE, STARTED);
+        when(unloaded.needsNewCopy()).thenReturn(true);
+        Connection conn = client("BotWithUs_1", "Oakheart", true, unloaded);
+        Woodcutting fresh = new Woodcutting();
+        when(ctx.loadScripts()).thenReturn(List.of(fresh));
+
+        model.startOn(WOODCUTTING, List.of("BotWithUs_1"));
+        drain();
+
+        verify(unloaded, never()).start();
+        verify(conn.getRuntime()).startScript(fresh);
+    }
+
     // ── Start on clients that are not connected ───────────────────────────
 
     private String choiceId(String name) {

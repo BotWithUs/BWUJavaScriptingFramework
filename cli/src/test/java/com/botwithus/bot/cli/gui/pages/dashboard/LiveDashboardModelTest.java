@@ -16,6 +16,7 @@ import com.botwithus.bot.cli.events.ClientRef;
 import com.botwithus.bot.cli.events.ConnectionHistory;
 import com.botwithus.bot.cli.events.HostEvent;
 import com.botwithus.bot.cli.gui.AnsiOutputBuffer;
+import com.botwithus.bot.cli.gui.OutputLine;
 import com.botwithus.bot.cli.gui.runners.RunnerStatus;
 import com.botwithus.bot.cli.gui.usermode.board.ClientActions;
 import com.botwithus.bot.cli.log.LogBuffer;
@@ -27,6 +28,7 @@ import com.botwithus.bot.core.runtime.ScriptLoadResult;
 import com.botwithus.bot.core.runtime.ScriptProfiler;
 import com.botwithus.bot.core.runtime.ScriptRunner;
 import com.botwithus.bot.core.runtime.ScriptRuntime;
+import com.botwithus.bot.core.runtime.StartOutcome;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -317,6 +319,21 @@ class LiveDashboardModelTest {
 
         assertEquals(new RunnerRef(OAKHEART_ACCOUNT, "Woodcutting"), ref);
         verify(conn.getRuntime()).stopScript("Woodcutting");
+    }
+
+    @Test
+    void run_ofACopyThatWasUnloaded_saysWhyInTheConsole() {
+        ScriptRunner unloaded = runner("Woodcutting", Liveness.LIVE, false, ScriptHealth.HEALTHY);
+        when(unloaded.requestStart()).thenReturn(new StartOutcome.Removed());
+        Connection conn = connect(OAKHEART, new RpcMetrics(), List.of(unloaded));
+        when(conn.getRuntime().findRunner("Woodcutting")).thenReturn(unloaded);
+
+        model.actions().run(new RunnerRef(ClientKey.pipe(OAKHEART), "Woodcutting"));
+
+        List<String> printed = model.console().lines().stream().flatMap(line -> line.getSegments().stream())
+                .map(segment -> segment.text().strip()).toList();
+        assertEquals(List.of("Can't start: this copy of the script was unloaded. Reload scripts, then start it"
+                + " again."), printed);
     }
 
     @Test

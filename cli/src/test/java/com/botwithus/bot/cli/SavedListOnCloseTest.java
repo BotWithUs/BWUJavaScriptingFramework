@@ -978,4 +978,31 @@ class SavedListOnCloseTest {
             letGo.countDown();
         }
     }
+
+    // ── An unloaded copy that is still listed ───────────────────────────────
+
+    /** A stop-all gave up on the script, which ended later: auto-start makes a new copy. */
+    @Test
+    void autoStart_passesOverACopyThatWasUnloaded_andStartsAFreshOne() {
+        CountDownLatch looping = new CountDownLatch(1);
+        CountDownLatch letGo = new CountDownLatch(1);
+        save(COOK);
+        cookLoop = context -> {
+            looping.countDown();
+            awaitThroughInterrupts(letGo);
+            return LOOP_MS;
+        };
+        Connection conn = client(PIPE);
+        ScriptRunner unloaded = runner(conn, COOK);
+        awaitUnchecked(looping);
+        conn.getRuntime().stopAll();
+        letGo.countDown();
+        assertTrue(unloaded.awaitStop(STOP_TIMEOUT_MS));
+        save(COOK);
+
+        autoStart.onConnectionEstablished(conn, NAME);
+
+        assertEquals(List.of(COOK), running(conn));
+        assertFalse(unloaded.isRunning());
+    }
 }

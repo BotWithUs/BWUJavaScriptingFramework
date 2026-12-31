@@ -3,18 +3,23 @@ package com.botwithus.bot.core.runtime;
 import com.botwithus.bot.api.runtime.Liveness;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
 import java.util.List;
+import java.util.concurrent.BrokenBarrierException;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -37,15 +42,23 @@ class RunTurnsTest {
     /** Lets the threads die; open unless a test needs one to outlive its body. */
     private volatile CountDownLatch mayDie = new CountDownLatch(0);
     private volatile Runnable beforeStart = () -> { };
+    /** Runs as a stop interrupts a run's thread, on the thread that stops it. */
+    private volatile Runnable onInterrupt = () -> { };
     private final RunTurns turns = new RunTurns(() -> "Turns", this::untilEnd, running, liveness,
             new RunTurns.Starter(this::make, () -> beforeStart.run(), armed::incrementAndGet));
 
     private Thread make(Runnable body) {
-        Thread thread = Thread.ofPlatform().daemon().unstarted(() -> {
+        Thread thread = new Thread(() -> {
             body.run();
             bodyOver.countDown();
             awaitThroughInterrupts(mayDie);
-        });
+        }) {
+            @Override public void interrupt() {
+                onInterrupt.run();
+                super.interrupt();
+            }
+        };
+        thread.setDaemon(true);
         made.add(thread);
         return thread;
     }
@@ -194,5 +207,122 @@ class RunTurnsTest {
         end.countDown();
 
         ScriptWaits.until(() -> armed.get() == 2, "the watchdog was not armed for the second run");
+    }
+
+    // ── Disposed ──────────────────────────────────────────────────────────────
+
+    @Test
+    @DisplayName("a disposed runner refuses a start while its old thread lives, and after")
+    void startOnceDisposed_isRefused_whetherTheOldThreadLivesOrNot() throws Exception {
+        turns.start();
+        turns.dispose();
+
+        StartOutcome whileAlive = turns.start();
+        boolean isKeptForLater = turns.isWaiting();
+        end.countDown();
+        made.getFirst().join();
+
+        assertAll(
+                () -> assertEquals(new StartOutcome.Removed(), whileAlive),
+                () -> assertFalse(isKeptForLater),
+                () -> assertEquals(new StartOutcome.Removed(), turns.start()),
+                () -> assertEquals(1, made.size()),
+                () -> assertFalse(running.get()));
+    }
+
+    @Test
+    @DisplayName("a runner disposed before its first run refuses that one too")
+    void firstStartOnceDisposed_isRefused() {
+        turns.dispose();
+
+        assertEquals(new StartOutcome.Removed(), turns.start());
+        assertEquals(0, made.size());
+    }
+
+    @Test
+    @DisplayName("a start that waits when the runner is disposed is never made")
+    void disposeWhileAStartWaits_dropsIt() throws Exception {
+        turns.start();
+        turns.stopRun();
+        assertEquals(new StartOutcome.Waiting(), turns.start());
+
+        turns.dispose();
+
+        assertFalse(turns.isWaiting(), "the start was not taken back");
+        end.countDown();
+        made.getFirst().join();
+        assertEquals(new StartOutcome.Removed(), turns.start());
+        assertEquals(1, made.size());
+    }
+
+    @Test
+    @DisplayName("a disposed runner that was cut off is still said to have been cut off")
+    void startOnceDisposedAndCutOff_saysCutOff() {
+        turns.start();
+        turns.dispose();
+        liveness.markRevoked();
+
+        assertEquals(new StartOutcome.CutOff(), turns.start());
+    }
+
+    @Test
+    @DisplayName("a dispose that comes while a start takes its turn stops that run")
+    void disposeWhileAStartTakesItsTurn_stopsTheRun() throws Exception {
+        Thread starter;
+        Thread disposer;
+        synchronized (liveness) {
+            starter = Thread.ofPlatform().daemon().start(turns::start);
+            untilBlockedOrDone(starter);
+            disposer = Thread.ofPlatform().daemon().start(turns::dispose);
+            untilBlockedOrDone(disposer);
+        }
+        starter.join();
+        disposer.join();
+
+        assertAll(
+                () -> assertEquals(1, made.size(), "the start came first"),
+                () -> assertFalse(running.get(), "the run outlived the dispose"),
+                () -> assertTrue(liveness.isStopRequested()));
+    }
+
+    @Test
+    @DisplayName("no start gets in between the end of the last run and the dispose that ends it")
+    void dispose_refusesStartsBeforeItStopsTheRun() {
+        List<StartOutcome> meanwhile = new CopyOnWriteArrayList<>();
+        turns.start();
+        onInterrupt = () -> meanwhile.add(turns.start());
+
+        turns.dispose();
+
+        assertEquals(List.of(new StartOutcome.Removed()), meanwhile);
+    }
+
+    @RepeatedTest(200)
+    @DisplayName("a start and a dispose at the same moment end refused, or started and then stopped")
+    void startAndDisposeAtOnce_leaveNothingRunning() throws Exception {
+        CyclicBarrier together = new CyclicBarrier(2);
+        AtomicReference<StartOutcome> outcome = new AtomicReference<>();
+        Thread starter = Thread.ofPlatform().daemon().start(() -> {
+            awaitAll(together);
+            outcome.set(turns.start());
+        });
+        awaitAll(together);
+        turns.dispose();
+        starter.join();
+
+        boolean isMade = !made.isEmpty();
+        assertAll(
+                () -> assertFalse(running.get(), "a run outlived the dispose"),
+                () -> assertFalse(turns.isWaiting()),
+                () -> assertEquals(isMade ? new StartOutcome.Started() : new StartOutcome.Removed(), outcome.get()),
+                () -> assertEquals(isMade, liveness.isStopRequested() && turns.thread() != null));
+    }
+
+    private static void awaitAll(CyclicBarrier barrier) {
+        try {
+            barrier.await();
+        } catch (InterruptedException | BrokenBarrierException e) {
+            throw new IllegalStateException(e);
+        }
     }
 }
