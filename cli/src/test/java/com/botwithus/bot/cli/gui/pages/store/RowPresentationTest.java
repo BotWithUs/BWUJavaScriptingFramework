@@ -56,8 +56,8 @@ class RowPresentationTest {
     }
 
     @Test
-    void theHeader_saysAnInstallOutlivesARestart() {
-        assertTrue(StoreHeader.WHERE_INSTALLS_GO.contains("after a restart"), StoreHeader.WHERE_INSTALLS_GO);
+    void theHeader_saysAnInstallIsKept() {
+        assertEquals("Installs are kept for every client", StoreHeader.WHERE_INSTALLS_GO);
     }
 
     @Test

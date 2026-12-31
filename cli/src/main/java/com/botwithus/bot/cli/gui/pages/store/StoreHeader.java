@@ -21,7 +21,7 @@ final class StoreHeader {
 
     private static final String TITLE = "Script Store";
     private static final String REFRESH = "Refresh";
-    static final String WHERE_INSTALLS_GO = "Installs load on every client and after a restart";
+    static final String WHERE_INSTALLS_GO = "Installs are kept for every client";
     private static final DateTimeFormatter CLOCK = DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneId.systemDefault());
 
     private final StoreWidgets w;
