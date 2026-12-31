@@ -223,7 +223,8 @@ public class ScriptRuntime {
     /**
      * Records that every script here was asked to stop, without touching any: for a
      * stop-all that passes this client over because its pipe is down, or that stops the
-     * running scripts one by one and leaves them loaded.
+     * running scripts one by one and leaves them loaded. The latter calls this before it
+     * looks which scripts run, so that a script started meanwhile is seen by one side.
      */
     public void noteStopAll() {
         try {

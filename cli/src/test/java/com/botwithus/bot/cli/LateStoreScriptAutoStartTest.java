@@ -14,6 +14,7 @@ import com.botwithus.bot.core.impl.ScriptManagerImpl;
 import com.botwithus.bot.core.pipe.PipeException;
 import com.botwithus.bot.core.rpc.PipeResolution;
 import com.botwithus.bot.core.rpc.RpcClient;
+import com.botwithus.bot.core.runtime.PipeLink;
 import com.botwithus.bot.core.runtime.ScriptRunner;
 import com.botwithus.bot.core.runtime.ScriptRuntime;
 import com.botwithus.bot.core.runtime.SdnDelivery;
@@ -50,6 +51,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
@@ -802,6 +804,35 @@ class LateStoreScriptAutoStartTest {
         runBackground();
 
         assertStartedOnce(client);
+    }
+
+    /**
+     * The start is already being decided, and the script does not count as running yet, so a
+     * stop-all that leaves scripts loaded finds nothing to stop. The list ends as it does when
+     * a user stops the script.
+     */
+    @Test
+    void aStopAllThatLeavesScriptsLoaded_duringTheStart_holds() throws Exception {
+        TestContexts.createGroup(ctx, GROUP);
+        TestContexts.addMember(ctx, GROUP, ACCOUNT_1);
+        Client client = deliveredWhileDown();
+        AtomicInteger linkReads = new AtomicInteger();
+        // Read first when the start is decided, just before the script counts as running.
+        client.runtime().setPipeLink(() -> {
+            if (linkReads.getAndIncrement() == 0) {
+                assertFalse(client.isRunning(WOODCUTTER));
+                ctx.getClientManager().stopRunningOnGroup(GROUP);
+            }
+            return new PipeLink(true, 0);
+        });
+
+        runBackground();
+
+        assertEquals(Optional.empty(), client.runner(WOODCUTTER).requestFirstStart(), "it has had its first start");
+        assertFalse(client.isRunning(WOODCUTTER));
+        assertFalse(client.runner(WOODCUTTER).isDisposed(), "it is still loaded");
+        assertEquals(0, linesWith(STARTED), output());
+        assertEquals(List.of(), profiles.getAccountScripts(ACCOUNT_1));
     }
 
     @Test

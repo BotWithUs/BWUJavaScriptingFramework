@@ -168,6 +168,13 @@ final class StoreWait {
         }
     }
 
+    /** Whether all scripts were stopped since names were last wanted, also once none is wanted any more. */
+    boolean isStoppedAll() {
+        synchronized (lock) {
+            return isStoppedAll;
+        }
+    }
+
     /** The names the Store may still bring. */
     List<String> awaited() {
         synchronized (lock) {

@@ -512,8 +512,10 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
     /**
      * As {@link #requestStart}, for a caller that starts a script on its own account and not
      * because someone asked just now: does nothing once this runner has run, or was unloaded
-     * ({@link #dispose}). A stop-all that finds this runner therefore ends the run or comes
-     * before it and prevents it, whichever way the two fall.
+     * ({@link #dispose}). A stop-all that unloads this runner ({@link ScriptRuntime#stopAll})
+     * therefore ends the run or prevents it, whichever way the two fall. One that leaves it
+     * loaded can miss a run that is just beginning: the caller must ask for that one once the
+     * run has begun (see {@link ScriptRuntime#noteStopAll}).
      *
      * @return what became of the start; empty when none was tried
      */

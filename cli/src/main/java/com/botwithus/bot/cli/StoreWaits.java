@@ -110,6 +110,11 @@ final class StoreWaits {
         return find(conn).filter(wait -> wait.isStartable(name)).isPresent();
     }
 
+    /** Whether all scripts on {@code conn} were stopped since auto-start last began there. */
+    boolean isStoppedAll(Connection conn) {
+        return find(conn).filter(StoreWait::isStoppedAll).isPresent();
+    }
+
     /** The names {@code conn} wants that the Store may still bring. */
     List<String> awaited(Connection conn) {
         return find(conn).map(StoreWait::awaited).orElse(List.of());

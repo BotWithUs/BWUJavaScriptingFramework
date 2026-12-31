@@ -209,7 +209,8 @@ public class AutoStartManager {
             addStarted(conn, name);
         });
         conn.getRuntime().setOnStopAsked(name -> {
-            // A start the closed pipe refused leaves the script wanted; stopping it ends that.
+            // The script can still be wanted here: a start by hand or after a recovery that the
+            // closed pipe refused leaves it so. Stopping it ends that.
             storeWaits.drop(conn, name);
             removeStopped(conn, name);
         });
@@ -310,7 +311,21 @@ public class AutoStartManager {
         boolean isDue = runner != null && conn.isAlive()
                 && conn.getIdentifiedUuid().filter(profileStore::isAutoStart).isPresent()
                 && storeWaits.isStartable(conn, name);
-        return isDue && runner.requestFirstStart().filter(new StartOutcome.Started()::equals).isPresent();
+        return isDue && runner.requestFirstStart().filter(new StartOutcome.Started()::equals).isPresent()
+                && !stopIfStoppedAll(conn, name);
+    }
+
+    /**
+     * Stops {@code name}, just started here, if a stop-all came meanwhile. One that leaves
+     * scripts loaded is noted first and looks for running ones second, while this start made
+     * the script running first and asks second: whichever way they fall, one sees the other.
+     */
+    private boolean stopIfStoppedAll(Connection conn, String name) {
+        boolean isStoppedAll = storeWaits.isStoppedAll(conn);
+        if (isStoppedAll) {
+            conn.getRuntime().stopScript(name);
+        }
+        return isStoppedAll;
     }
 
     /** A reload stops everything too, but only to load it again: that ends no wait. */
