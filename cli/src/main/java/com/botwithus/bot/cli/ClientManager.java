@@ -314,6 +314,7 @@ public class ClientManager implements ClientOrchestrator {
             conn.getRuntime().stopAll();
             results.add(new OpResult(true, conn.getName(), "*", "stopped all"));
         }
+        noteStopAllOnDownMembers(group);
         addDisconnectedWarnings(group, results);
         return results;
     }
@@ -335,14 +336,25 @@ public class ClientManager implements ClientOrchestrator {
         group.members().forEach(queue()::dequeueAll);
         List<OpResult> results = new ArrayList<>();
         for (Connection conn : getGroupClients(groupName)) {
+            conn.getRuntime().noteStopAll();
             for (ScriptRunner runner : conn.getRuntime().getRunners()) {
                 if (runner.isStartWaiting() || runner.isRunning()) {
                     results.add(stopScript(conn.getName(), runner.getScriptName()));
                 }
             }
         }
+        noteStopAllOnDownMembers(group);
         addDisconnectedWarnings(group, results);
         return results;
+    }
+
+    /** A member whose pipe is down has nothing to stop now, but what auto-start still wants there must not start. */
+    private void noteStopAllOnDownMembers(ClientGroup group) {
+        for (Connection conn : getClients()) {
+            if (!conn.isAlive() && conn.getIdentifiedUuid().filter(group.members()::contains).isPresent()) {
+                conn.getRuntime().noteStopAll();
+            }
+        }
     }
 
     // ── All-client script operations ────────────────────────────────────────
@@ -371,6 +383,8 @@ public class ClientManager implements ClientOrchestrator {
         for (Connection conn : getClients()) {
             if (conn.isAlive()) {
                 conn.getRuntime().stopAll();
+            } else {
+                conn.getRuntime().noteStopAll();
             }
         }
     }

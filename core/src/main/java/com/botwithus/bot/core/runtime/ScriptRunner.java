@@ -510,6 +510,18 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
     }
 
     /**
+     * As {@link #requestStart}, for a caller that starts a script on its own account and not
+     * because someone asked just now: does nothing once this runner has run, or was unloaded
+     * ({@link #dispose}). A stop-all that finds this runner therefore ends the run or comes
+     * before it and prevents it, whichever way the two fall.
+     *
+     * @return what became of the start; empty when none was tried
+     */
+    public Optional<StartOutcome> requestFirstStart() {
+        return turns.startFirst(() -> !isDisposed());
+    }
+
+    /**
      * Why no run may begin now. A refused start leaves the script as wanted as one the
      * closed pipe ended ({@link #isCutOff}), or its account's saved list would lose it.
      */
