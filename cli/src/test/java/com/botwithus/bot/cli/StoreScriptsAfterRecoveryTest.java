@@ -39,6 +39,7 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
@@ -142,6 +143,15 @@ class StoreScriptsAfterRecoveryTest {
         SdnDelivery delivery() {
             return new SdnDelivery(1, List.of(new SdnDelivery.Jar(0, List.of(make()), List.of(this::make))));
         }
+    }
+
+    /** A woodcutter whose next instance is made only once something else has happened. */
+    private static final class Interruptible {
+        private final AtomicReference<Runnable> meanwhile = new AtomicReference<>(() -> { });
+        private final Product product = new Product(() -> {
+            meanwhile.getAndSet(() -> { }).run();
+            return new Woodcutter();
+        });
     }
 
     /** One client of the host, whose pipe the test drops and brings back. */
@@ -382,6 +392,69 @@ class StoreScriptsAfterRecoveryTest {
         client.dropAndRecover();
 
         assertEquals(List.of(), client.scripts());
+    }
+
+    /** An install hands the script out, and a stop-all unloads it, while the recovery makes its copy. */
+    @Test
+    void aStopAllWhileARecoveryMakesItsCopy_isNotUndone() throws Exception {
+        Client client = new Client(DROPPING);
+        Interruptible script = new Interruptible();
+        client.drop();
+        List<BotScript> delivered = deliver(script.product);
+        client.recover();
+        List<String> beforeStopAll = new ArrayList<>();
+        script.meanwhile.set(() -> {
+            ctx.registerStoreScriptsOnLiveClients(delivered);
+            beforeStopAll.addAll(client.scripts());
+            ctx.getClientManager().stopAllScriptsOnAll();
+        });
+
+        runBackground();
+
+        assertEquals(List.of(WOODCUTTER), beforeStopAll, "it was there to unload");
+        assertEquals(List.of(), client.scripts());
+    }
+
+    /** As above, with a second recovery in place of the install. */
+    @Test
+    void aStopAllBetweenTwoOverlappingRecoveries_isNotUndone() throws Exception {
+        Client client = new Client(DROPPING);
+        Interruptible script = new Interruptible();
+        client.drop();
+        install(script.product);
+        client.recover();
+        client.drop();
+        client.recover();
+        List<String> beforeStopAll = new ArrayList<>();
+        script.meanwhile.set(() -> {
+            // The first recovery's work is making its copy; this runs the second's.
+            runBackground();
+            beforeStopAll.addAll(client.scripts());
+            ctx.getClientManager().stopAllScriptsOnAll();
+        });
+
+        runBackground();
+
+        assertEquals(List.of(WOODCUTTER), beforeStopAll, "it was there to unload");
+        assertEquals(List.of(), client.scripts());
+    }
+
+    /** A constructor can block, so the thread that recovers the pipe must not run one. */
+    @Test
+    void theRecoveryThread_makesNoInstance_andLeavesThatToTheBackground() throws Exception {
+        Client client = new Client(DROPPING);
+        Product product = new Product(Woodcutter::new);
+        client.drop();
+        install(product);
+        int made = product.made.get();
+
+        client.recover();
+
+        assertEquals(made, product.made.get());
+        assertEquals(List.of(), client.scripts());
+        runBackground();
+        assertEquals(made + 1, product.made.get());
+        assertEquals(List.of(WOODCUTTER), client.scripts());
     }
 
     /** As on a client that never dropped: the loaded build stays until a reload. */

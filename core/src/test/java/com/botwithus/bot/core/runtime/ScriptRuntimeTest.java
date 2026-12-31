@@ -98,6 +98,23 @@ class ScriptRuntimeTest {
     }
 
     @Test
+    void registerIfNeverOffered_registersOnce_andNotAgainAfterAnUnload() {
+        ScriptRuntime runtime = new ScriptRuntime(mock(ScriptContext.class));
+        runtime.registerIfNeverOffered(new TestScript());
+        ScriptRunner first = runtime.findRunner("TestScript");
+        assertNotNull(first);
+
+        runtime.registerIfNeverOffered(new TestScript());
+        assertEquals(List.of(first), runtime.getRunners());
+
+        runtime.stopAll();
+        runtime.registerIfNeverOffered(new TestScript());
+        assertEquals(List.of(), runtime.getRunners());
+        runtime.registerScript(new TestScript());
+        assertEquals(1, runtime.getRunners().size(), "a plain registration still loads it");
+    }
+
+    @Test
     void findRunner() {
         ScriptContext ctx = mock(ScriptContext.class);
         ScriptRuntime runtime = new ScriptRuntime(ctx);

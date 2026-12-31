@@ -1114,13 +1114,14 @@ public class CliContext {
      * found it back up may be registering it too, and the runtime keeps the first.
      *
      * <p>Goes by what the client was offered rather than by what it has loaded, so scripts
-     * the user unloaded with a stop-all stay away. Does nothing if the client has left the
+     * the user unloaded with a stop-all stay away, even if that happens while their new
+     * instances are being made. Does nothing if the client has left the
      * host meanwhile.
      */
     private void giveMissedStoreScripts(Connection conn) {
         ScriptRuntime runtime = conn.getRuntime();
         if (runtime != null && getConnections().contains(conn)) {
-            storeShelf.freshCopiesExcept(runtime::wasOffered).forEach(runtime::registerScript);
+            storeShelf.freshCopiesExcept(runtime::wasOffered).forEach(runtime::registerIfNeverOffered);
         }
     }
 

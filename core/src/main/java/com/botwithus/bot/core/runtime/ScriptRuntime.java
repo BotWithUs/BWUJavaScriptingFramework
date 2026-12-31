@@ -467,6 +467,19 @@ public class ScriptRuntime {
     }
 
     /**
+     * As {@link #registerScript}, unless an instance of {@code script}'s class was handed
+     * to it before. Checked and registered as one step, so a script that was registered
+     * and unloaded while this instance was being made does not come back.
+     */
+    public void registerIfNeverOffered(BotScript script) {
+        synchronized (registrationLock) {
+            if (!offered.contains(script.getClass())) {
+                registerScript(script);
+            }
+        }
+    }
+
+    /**
      * Whether {@link #registerScript} was ever handed an instance of {@code scriptClass},
      * even if a runner of the same name was kept instead or the script has been unloaded
      * since. A rebuilt or redelivered script is another class, so it was not.
