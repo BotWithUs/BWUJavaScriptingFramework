@@ -58,7 +58,7 @@ final class FixtureInstalledModel implements InstalledModel {
         view = new InstalledView(header(), List.of(), List.of(), clients());
     }
 
-    /** Adds a Store script not loaded since a restart and a shadowed duplicate to the busy set. */
+    /** Adds a Store script no client has loaded and a shadowed duplicate to the busy set. */
     void showFailures() {
         List<InstalledScript> rows = new ArrayList<>(busyRows());
         rows.add(herbloreNotLoaded());
@@ -194,8 +194,8 @@ final class FixtureInstalledModel implements InstalledModel {
     }
 
     /**
-     * Every client registers every script, except that a Store delivery reaches
-     * only the clients connected when it was installed: Sableton connected later.
+     * Every client registers every script, except that Sableton has no Store
+     * scripts, as if its connection was down when they arrived.
      */
     private static InstalledScript row(ScriptIdentity id, Provenance p, List<String> managedBy, ClientRun... runs) {
         Set<String> registered = new LinkedHashSet<>();

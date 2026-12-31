@@ -149,9 +149,9 @@ final class ScriptRowPainter {
         return cx;
     }
 
-    private static String subline(InstalledScript s) {
+    static String subline(InstalledScript s) {
         if (s.provenance().isStoreNotLoaded()) {
-            return "Store · not loaded since the host restarted";
+            return "Store · not loaded on any client";
         }
         return s.identity().description();
     }

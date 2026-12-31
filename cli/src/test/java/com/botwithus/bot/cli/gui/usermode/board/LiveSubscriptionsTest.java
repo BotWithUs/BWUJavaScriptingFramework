@@ -21,10 +21,15 @@ import com.botwithus.bot.core.sdn.SdnInstallResult;
 import com.botwithus.bot.core.sdn.SdnReasonText;
 import com.botwithus.bot.core.sdn.StoreCopies;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
+
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.nio.file.Path;
@@ -186,6 +191,27 @@ class LiveSubscriptionsTest {
 
         assertEquals(List.of(SHARED_NAME), refused);
         assertNull(runtime.findRunner(SHARED_NAME).lastStartedAt());
+    }
+
+    /** The client's connection has left the table by the time the delivery arrives. */
+    @Test
+    void start_onAClientThatLeftDuringTheInstall_logsThatAConnectingClientIsGivenTheScript() {
+        // rule-exception: {rule:no-casts} - attaching an appender needs logback's own Logger,
+        // which the SLF4J facade cannot express.
+        Logger logger = (Logger) LoggerFactory.getLogger(LiveSubscriptions.class);
+        ListAppender<ILoggingEvent> logs = new ListAppender<>();
+        logs.start();
+        logger.addAppender(logs);
+        try {
+            subscriptions(List::of, entry(DeliveredWoodcutting.class.getName()), new DeliveredWoodcutting(),
+                    List.of()).start(CLIENT, SCRIPT_ID);
+        } finally {
+            logger.detachAppender(logs);
+        }
+
+        String line = logs.list.stream().map(ILoggingEvent::getFormattedMessage)
+                .filter(m -> m.contains("no longer connected")).findFirst().orElseThrow();
+        assertTrue(line.contains("Each client that connects is given it"), line);
     }
 
     // ── Fix 2: a blank scriptClass never adopts a same-named local script ──

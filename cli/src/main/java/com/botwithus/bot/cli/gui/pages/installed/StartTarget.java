@@ -24,11 +24,13 @@ public record StartTarget(String clientId, String name, boolean isConnected, Eli
         SHUTTING_DOWN("Its last run here would not stop. It can start again once that thread exits."),
 
         /**
-         * A Store delivery reaches only the clients connected when it was
-         * installed; one that connected later has to have it installed again.
+         * Connected, but without this Store script. Every client is given the host's
+         * Store scripts when it connects, so this is the exception: its connection was
+         * down when the script arrived, or its copy could not be made. A new connection
+         * and a reload both try again.
          */
-        NOT_INSTALLED_HERE("This client connected after the script was installed. "
-                + "Install it again from the Script Store to add it here."),
+        NOT_INSTALLED_HERE("This script is not loaded on this client. Disconnect and reconnect the client, "
+                + "or press Reload, which first stops the scripts on every client."),
 
         /**
          * The client is not connected, and the host remembers its account: the
@@ -47,9 +49,9 @@ public record StartTarget(String clientId, String name, boolean isConnected, Eli
         OFFLINE_SECOND_CLIENT("This was a second client on an account that was already open. Only the "
                 + "first is remembered, so a start cannot wait for this one."),
 
-        /** Not connected, and the script is a Store delivery, which reaches only connected clients. */
-        OFFLINE_STORE_SCRIPT("A Store script reaches a client only while it is connected. Install it "
-                + "again from the Script Store once this client is back.");
+        /** Not connected, and the script is a Store delivery, a start of which is not queued. */
+        OFFLINE_STORE_SCRIPT("A Store script cannot wait for a client that is not connected. "
+                + "Start it here once this client is connected.");
 
         private final String tooltip;
 

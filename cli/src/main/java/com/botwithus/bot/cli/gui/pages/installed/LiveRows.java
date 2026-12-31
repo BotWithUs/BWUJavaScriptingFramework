@@ -28,7 +28,7 @@ import java.util.function.BiFunction;
  * Builds the page's rows from the host as it is now: one row per script the
  * latest load pass found in the scripts folder, one per script a client runs
  * that came from somewhere else (a Store delivery), and one per Store install
- * the ledger remembers that nothing has loaded since the host restarted.
+ * the ledger remembers that no client has loaded.
  *
  * <p>Every client registers every script it was handed, so a client appears in
  * a row only once its runner has been used; see {@link RunnerFacts#hasBeenUsed()}.</p>
@@ -157,7 +157,7 @@ final class LiveRows {
         return installed.map(i -> in.catalogue().get(i.catalogueId()));
     }
 
-    /** Store installs the ledger remembers whose class nothing has loaded: the host restarted since. */
+    /** Store installs the ledger remembers whose class no client has loaded. */
     private List<InstalledScript> notLoadedStoreRows(Set<String> loadedClasses) {
         List<InstalledScript> rows = new ArrayList<>();
         in.ledger().forEach((scriptClass, installed) -> {

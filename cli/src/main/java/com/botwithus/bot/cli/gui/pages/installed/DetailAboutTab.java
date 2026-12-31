@@ -20,6 +20,10 @@ final class DetailAboutTab {
     private static final float PARAGRAPH_LINE = 1.55f;
     private static final float KV_LINE = 1.6f;
     private static final String NONE = "—";
+    /** For an install no client has loaded, whatever the reason; it must hold for all of them. */
+    private static final String NOT_LOADED_NOTE = "Installed earlier, but no client has it loaded now. After a restart "
+            + "the host tries to get it again, and loads it on each client that connects. If it does not come "
+            + "back, install it again from the Script Store.";
 
     /** One line of a key-value list. */
     private record Entry(String key, String value) {
@@ -76,10 +80,9 @@ final class DetailAboutTab {
                 Entry.of("Author", id.author().isBlank() ? NONE : id.author()));
     }
 
-    private static String noteFor(InstalledScript s) {
+    static String noteFor(InstalledScript s) {
         if (s.provenance().isStoreNotLoaded()) {
-            return "Store scripts are kept in memory, so a host restart unloads them. "
-                    + "Install it again from the Script Store to use it.";
+            return NOT_LOADED_NOTE;
         }
         if (s.provenance().source() == ScriptSource.LOCAL && s.provenance().jar().isPresent()) {
             return "Local builds reload the moment the JAR changes while Watch folder is on.";

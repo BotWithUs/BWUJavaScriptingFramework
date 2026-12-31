@@ -94,17 +94,25 @@ class StartTargetsTest {
 
         assertFalse(offline.isSelectable());
         assertEquals(Eligibility.OFFLINE_STORE_SCRIPT, offline.eligibility());
+        String why = offline.eligibility().tooltip().orElseThrow();
+        assertTrue(why.contains("Start it here once this client is connected"), why);
+        assertFalse(why.contains("Install"), "a client that connects is given the script: " + why);
     }
 
     @Test
-    void aStoreScript_canOnlyStartWhereItWasInstalled() {
+    void aStoreScript_canOnlyStartWhereItIsLoaded_andSaysWhatLoadsIt() {
         InstalledScript store = new InstalledScript("Div", Rows.store("Div", ScriptCategory.DIVINATION).identity(),
                 Rows.store("Div", ScriptCategory.DIVINATION).provenance(), List.of(), Set.of("p3"), List.of());
 
         List<StartTarget> targets = StartTargets.of(store, CLIENTS);
 
         assertTrue(target(targets, "p3").isSelectable());
-        assertEquals(Eligibility.NOT_INSTALLED_HERE, target(targets, "p1").eligibility());
+        StartTarget without = target(targets, "p1");
+        assertEquals(Eligibility.NOT_INSTALLED_HERE, without.eligibility());
+        assertEquals("not loaded here", without.note());
+        String why = without.eligibility().tooltip().orElseThrow();
+        assertTrue(why.contains("reconnect the client") && why.contains("press Reload"), why);
+        assertFalse(why.contains("Install"), "the Store offers no Install while a client has it: " + why);
     }
 
     @Test

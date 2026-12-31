@@ -82,7 +82,7 @@ public final class StartWhenBackDrain {
         for (QueuedStart entry : pending) {
             Optional<ScriptRunner> runner = findOrRegister(runtime.get(), entry.script(), scripts);
             if (runner.isEmpty()) {
-                report.accept(PREFIX + entry.script() + " is not installed; still waiting to start it on "
+                report.accept(PREFIX + entry.script() + " is not loaded; still waiting to start it on "
                         + pipe + ".");
                 continue;
             }
