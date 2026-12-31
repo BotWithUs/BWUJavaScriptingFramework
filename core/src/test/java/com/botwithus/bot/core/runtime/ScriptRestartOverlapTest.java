@@ -92,7 +92,6 @@ class ScriptRestartOverlapTest {
     private final EventBusImpl events = new EventBusImpl();
     private final ScriptGate gate = new ScriptGate();
     private final List<String> ui = new CopyOnWriteArrayList<>();
-    /** A thread-safe list: a script's thread appends while the test reads it. */
     private final ListAppender<ILoggingEvent> logs = new ListAppender<>();
     // rule-exception: {rule:no-casts} - attaching an appender needs logback's own Logger,
     // which the SLF4J facade cannot express; same exception as ScriptStartLogTest.
@@ -109,6 +108,7 @@ class ScriptRestartOverlapTest {
 
     @BeforeEach
     void setUp() {
+        // The thread that waits to start the next run may append while a test reads it.
         logs.list = new CopyOnWriteArrayList<>();
         logs.start();
         turnsLog.setLevel(Level.INFO);
