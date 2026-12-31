@@ -453,6 +453,7 @@ class ScriptRestartOverlapTest {
 
         assertAll(
                 () -> assertFalse(runner.isRunning()),
+                () -> assertFalse(runner.isStartWaiting()),
                 () -> assertNull(runner.currentRun().orElse(null)),
                 () -> assertEquals(List.of("Refusing to start Held: its previous run did not stop and is REVOKED"),
                         logged(Level.WARN)));
