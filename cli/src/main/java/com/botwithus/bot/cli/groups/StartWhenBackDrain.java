@@ -20,10 +20,10 @@ import java.util.function.Supplier;
  * <p>The host calls {@link #clientBack} every time it reads the account of a
  * client, so a queued start happens when the client is identified on a new
  * pipe, when its pipe recovers from a drop, and, for a script that was not
- * installed at those moments, on a later read once it is.</p>
+ * loaded at those moments, on a later read once it is.</p>
  *
  * <p>A start is dequeued once the script has been started on the client, was already
- * running there, or waits there for its last run to end. A script that is not installed,
+ * running there, or waits there for its last run to end. A script that is not loaded,
  * or that cannot start because the client has gone again, stays queued. One that was cut
  * off is dequeued, since it cannot start again.</p>
  */

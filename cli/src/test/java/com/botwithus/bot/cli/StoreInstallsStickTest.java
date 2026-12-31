@@ -346,8 +346,7 @@ class StoreInstallsStickTest {
 
     /**
      * A client whose pipe was down at the install keeps its connection when the pipe
-     * recovers, so nothing registers the script on it then. A reload does, which is
-     * what the Start-on dialog tells the user to do.
+     * recovers, so nothing registers the script on it then. A later reload does.
      */
     @Test
     void installWhileAClientsPipeIsDown_aReloadAfterItRecoversLoadsTheScriptThere() {

@@ -61,13 +61,20 @@ final class DetailAboutTab {
 
     private static List<Entry> disk(InstalledView view, InstalledScript s) {
         Provenance p = s.provenance();
-        String file = p.jarName().map(j -> view.header().folderLabel() + j)
-                .orElse(p.source() == ScriptSource.STORE ? "none: held in memory" : NONE);
         String source = p.source() == ScriptSource.STORE ? "Script Store" : "local build";
         String version = ScriptRowPainter.versionLabel(s.identity().version());
-        return List.of(Entry.of("File", file), Entry.of("Source", source),
+        return List.of(Entry.of("File", fileOf(p, view.header().folderLabel())), Entry.of("Source", source),
                 Entry.of("Changed", p.changed().orElse(NONE)),
                 Entry.of("Version", version.isEmpty() ? NONE : version));
+    }
+
+    /** The JAR's path. A Store script has none; one that is not loaded may not be in memory either. */
+    static String fileOf(Provenance p, String folderLabel) {
+        if (p.isStoreNotLoaded()) {
+            return "none";
+        }
+        return p.jarName().map(j -> folderLabel + j)
+                .orElse(p.source() == ScriptSource.STORE ? "none: held in memory" : NONE);
     }
 
     private static List<Entry> script(InstalledScript s) {

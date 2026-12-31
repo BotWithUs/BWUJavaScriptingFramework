@@ -170,11 +170,12 @@ final class SubscriptionRows {
                 new KeyValueList.Row("Status", statusLabel(s.state())));
     }
 
-    private static String statusLabel(SubscriptionState state) {
+    /** The "Status" value. The state is about this client only, so it cannot say "not installed". */
+    static String statusLabel(SubscriptionState state) {
         return switch (state) {
             case SubscriptionState.Installed ignored -> "installed";
             case SubscriptionState.UpdateAvailable ignored -> "update available";
-            case SubscriptionState.NotInstalled ignored -> "not installed";
+            case SubscriptionState.NotInstalled ignored -> "not loaded";
             case SubscriptionState.Installing ignored -> "installing";
             case SubscriptionState.Failed ignored -> "install failed";
         };

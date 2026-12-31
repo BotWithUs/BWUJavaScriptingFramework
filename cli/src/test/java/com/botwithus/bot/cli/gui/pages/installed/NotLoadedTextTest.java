@@ -32,6 +32,14 @@ class NotLoadedTextTest {
     }
 
     @Test
+    void theFile_saysHeldInMemory_onlyWhileTheScriptIsLoaded() {
+        Provenance loaded = Rows.store("Div", ScriptCategory.DIVINATION).provenance();
+
+        assertEquals("none", DetailAboutTab.fileOf(NOT_LOADED.provenance(), "scripts/"));
+        assertEquals("none: held in memory", DetailAboutTab.fileOf(loaded, "scripts/"));
+    }
+
+    @Test
     void aLoadedStoreScript_hasNoSuchNote() {
         assertEquals("", DetailAboutTab.noteFor(Rows.store("Div", ScriptCategory.DIVINATION)));
     }

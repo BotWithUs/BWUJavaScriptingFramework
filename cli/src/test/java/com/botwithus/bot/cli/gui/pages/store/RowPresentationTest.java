@@ -41,6 +41,15 @@ class RowPresentationTest {
     }
 
     @Test
+    void theTabThatListsAScriptInstalledEarlier_readsAsItsRowDoes() {
+        String row = RowPresentation.state(row(NOT_LOADED)).text();
+
+        assertTrue(StoreTab.NOT_INSTALLED.admits(NOT_LOADED));
+        assertEquals(row, StoreTab.NOT_INSTALLED.label());
+        assertEquals(row, StoreTab.NOT_INSTALLED.heading());
+    }
+
+    @Test
     void bothStillOfferInstall() {
         assertEquals(RowPresentation.Action.INSTALL, RowPresentation.action(row(NOT_LOADED)));
         assertEquals(RowPresentation.Action.INSTALL, RowPresentation.action(row(NEVER_INSTALLED)));

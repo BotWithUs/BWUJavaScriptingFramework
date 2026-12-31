@@ -6,7 +6,8 @@ public enum StoreTab {
     ALL("All subscribed", "All subscribed"),
     INSTALLED("Installed", "Installed"),
     UPDATES("Updates", "Updates available"),
-    NOT_INSTALLED("Not installed", "Not installed");
+    /** No copy on this PC now, whether or not the Store installed one earlier. */
+    NOT_INSTALLED("Not loaded", "Not loaded");
 
     private final String label;
     private final String heading;

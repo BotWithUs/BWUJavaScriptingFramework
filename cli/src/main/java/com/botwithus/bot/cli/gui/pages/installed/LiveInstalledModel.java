@@ -319,8 +319,8 @@ public final class LiveInstalledModel implements InstalledModel {
     /**
      * Starts the client's own runner of {@code key}, or, when it has none, a
      * fresh copy from the scripts folder: each runtime gets its own instance. A
-     * Store script reaches a client only by being installed there, so one with
-     * no runner and no JAR is left alone.
+     * Store script has no JAR there: the host registers it on each client that
+     * connects, so one with no runner is left alone.
      */
     private void startOnClient(Connection conn, String key) {
         ScriptRunner runner = conn.getRuntime().findRunner(key);

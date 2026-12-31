@@ -111,7 +111,10 @@ class StartTargetsTest {
         assertEquals(Eligibility.NOT_INSTALLED_HERE, without.eligibility());
         assertEquals("not loaded here", without.note());
         String why = without.eligibility().tooltip().orElseThrow();
-        assertTrue(why.contains("reconnect the client") && why.contains("press Reload"), why);
+        int reconnect = why.indexOf("connect it again");
+        assertTrue(reconnect >= 0 && why.indexOf("restart BotWithUs") > reconnect, why);
+        assertTrue(why.contains("which stops its scripts"), why);
+        assertFalse(why.contains("Reload"), "a reload can take the script off other clients: " + why);
         assertFalse(why.contains("Install"), "the Store offers no Install while a client has it: " + why);
     }
 

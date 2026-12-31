@@ -27,10 +27,13 @@ public record StartTarget(String clientId, String name, boolean isConnected, Eli
          * Connected, but without this Store script. Every client is given the host's
          * Store scripts when it connects, so this is the exception: its connection was
          * down when the script arrived, or its copy could not be made. A new connection
-         * and a reload both try again.
+         * tries again, unless making a copy stalled: then the host makes no more copies
+         * of that delivery, and only a new one, as after a host restart, brings it back.
+         * A reload is not suggested, because after a stall it would also take the script
+         * off the clients that have it.
          */
-        NOT_INSTALLED_HERE("This script is not loaded on this client. Disconnect and reconnect the client, "
-                + "or press Reload, which first stops the scripts on every client."),
+        NOT_INSTALLED_HERE("This script is not loaded on this client. Disconnect the client, which stops "
+                + "its scripts, and connect it again. If that does not load it, restart BotWithUs."),
 
         /**
          * The client is not connected, and the host remembers its account: the
