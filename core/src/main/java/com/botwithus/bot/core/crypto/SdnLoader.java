@@ -1,6 +1,5 @@
 package com.botwithus.bot.core.crypto;
 
-import com.botwithus.bot.core.rpc.RpcClient;
 import com.botwithus.bot.core.rpc.RpcException;
 
 import org.slf4j.Logger;
@@ -12,16 +11,14 @@ import java.lang.invoke.MethodType;
 import java.lang.module.ModuleDescriptor;
 import java.lang.module.ModuleFinder;
 import java.lang.reflect.InvocationTargetException;
-import java.util.Base64;
-import java.util.Map;
 import java.util.Optional;
 
 /**
- * Fetches an encrypted script bundle from the Agent and hands it to the custom
- * JVM's native {@code SdnClassLoader}, which decrypts and defines the classes.
+ * Hands an already-delivered encrypted script bundle to the custom JVM's native
+ * {@code SdnClassLoader}, which decrypts and defines the classes.
  *
  * <p>This class is a courier, not a verifier: it moves opaque byte arrays
- * between the {@code get_script_bundle} RPC and the native loader. All key
+ * between its caller and the native loader. It fetches nothing itself. All key
  * agreement, authentication and decryption happen on the native side, and
  * plaintext bytecode never becomes a managed {@code byte[]}. A rejected bundle
  * surfaces here as a thrown exception and never as a usable loader.
@@ -33,8 +30,6 @@ public final class SdnLoader {
     private static final Logger log = LoggerFactory.getLogger(SdnLoader.class);
 
     private static final String SDN_CLASS = "jdk.internal.sdn.SdnClassLoader";
-
-    private final RpcClient rpc;
 
     // rule-exception: §Banned 5 (mutable static). Lazily resolved handles into
     // jdk.internal.sdn.SdnClassLoader — the target class is JVM-injected and
@@ -49,36 +44,7 @@ public final class SdnLoader {
     private record ModuleHandles(MethodHandle descriptor, MethodHandle moduleFinder) {
     }
 
-    public SdnLoader(RpcClient rpc) {
-        this.rpc = rpc;
-    }
-
-    /**
-     * Executes the full ECDH key exchange and returns a ClassLoader that
-     * has the decrypted script classes defined in it.
-     *
-     * @param parent the parent ClassLoader for the SdnClassLoader
-     * @return a ClassLoader containing the decrypted script classes
-     */
-    public ClassLoader loadScriptBundle(ClassLoader parent) {
-        byte[] clientPubKey = getClientPublicKey();
-        String pubKeyB64 = Base64.getEncoder().encodeToString(clientPubKey);
-
-        Map<String, Object> response = rpc.callSync("get_script_bundle",
-                Map.of("pubkey", pubKeyB64));
-
-        Object serverPubObj = response.get("server_pubkey");
-        Object encryptedJarObj = response.get("encrypted_jar");
-
-        if (serverPubObj == null || encryptedJarObj == null) {
-            throw new RpcException("Incomplete get_script_bundle response: "
-                    + "server_pubkey=" + (serverPubObj != null) + ", encrypted_jar=" + (encryptedJarObj != null));
-        }
-
-        byte[] serverPubKey = decodeBytes(serverPubObj, "server_pubkey");
-        byte[] encryptedJar = decodeBytes(encryptedJarObj, "encrypted_jar");
-
-        return createSdnClassLoader(encryptedJar, serverPubKey, parent);
+    private SdnLoader() {
     }
 
     /**
@@ -121,9 +87,8 @@ public final class SdnLoader {
     }
 
     /**
-     * Returns the JVM's ephemeral SDN client public key, for callers that drive
-     * the key exchange themselves rather than via the Agent's
-     * {@code get_script_bundle} RPC. The matching private key never leaves the
+     * Returns the JVM's ephemeral SDN client public key, which a caller sends
+     * with its request for a bundle. The matching private key never leaves the
      * JVM's native memory.
      */
     public static byte[] clientPublicKey() {
@@ -131,10 +96,9 @@ public final class SdnLoader {
     }
 
     /**
-     * Constructs the native loader directly from an already-fetched bundle and
-     * key envelope, bypassing the Agent RPC. Used by the direct
-     * key-distribution path; the native side verifies the envelope and decrypts
-     * the bundle, or throws.
+     * Constructs the native loader from an already-delivered bundle and key
+     * envelope. The native side verifies the envelope and decrypts the bundle,
+     * or throws.
      *
      * @param encryptedJar the encrypted script bundle
      * @param envelope     the server-signed key envelope
@@ -156,7 +120,7 @@ public final class SdnLoader {
      * fails to unseal throws instead, so it is refused rather than quietly
      * loaded without its module boundary.
      *
-     * @param loader a loader returned by {@link #defineLoader} or {@link #loadScriptBundle}
+     * @param loader a loader returned by {@link #defineLoader}
      * @throws RpcException if the runtime could not read the jar's module descriptor
      */
     public static Optional<SdnModule> moduleOf(ClassLoader loader) {
@@ -207,17 +171,6 @@ public final class SdnLoader {
         } catch (Throwable t) {
             throw new RpcException("Failed to call lockdown0()", t);
         }
-    }
-
-    private static byte[] decodeBytes(Object value, String fieldName) {
-        if (value instanceof byte[] bytes) {
-            return bytes;
-        }
-        if (value instanceof String s) {
-            return Base64.getDecoder().decode(s);
-        }
-        throw new RpcException("Expected binary or base64 for " + fieldName
-                + ", got: " + value.getClass().getSimpleName());
     }
 
     private static Class<?> getSdnClass() {
