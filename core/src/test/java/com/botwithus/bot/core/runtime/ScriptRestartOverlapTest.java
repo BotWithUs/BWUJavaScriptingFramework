@@ -108,6 +108,8 @@ class ScriptRestartOverlapTest {
 
     @BeforeEach
     void setUp() {
+        // The thread that waits to start the next run may append while a test reads it.
+        logs.list = new CopyOnWriteArrayList<>();
         logs.start();
         turnsLog.setLevel(Level.INFO);
         turnsLog.addAppender(logs);
@@ -195,6 +197,9 @@ class ScriptRestartOverlapTest {
 
         first.end();
         HeldRuns.Run second = script.runs.awaitLooping(1);
+        // The waiting thread logs the start after it has launched the run, so the run
+        // looping does not yet mean the line is there.
+        ScriptWaits.until(() -> logged(Level.INFO).size() > 1, "the start was never logged");
 
         assertFalse(runner.isStartWaiting());
         runner.stop();
@@ -443,10 +448,12 @@ class ScriptRestartOverlapTest {
                 after(System.nanoTime(), LivenessWatchdog.REVOKE_GRACE_MS), LivenessWatchdog.REVOKE_GRACE_MS));
 
         first.end();
-        ScriptWaits.until(() -> !runner.isStartWaiting(), "the start was never decided");
+        // take() clears the wait before it logs the refusal, so that alone is too early.
+        ScriptWaits.until(() -> !logged(Level.WARN).isEmpty(), "the refusal was never logged");
 
         assertAll(
                 () -> assertFalse(runner.isRunning()),
+                () -> assertFalse(runner.isStartWaiting()),
                 () -> assertNull(runner.currentRun().orElse(null)),
                 () -> assertEquals(List.of("Refusing to start Held: its previous run did not stop and is REVOKED"),
                         logged(Level.WARN)));
