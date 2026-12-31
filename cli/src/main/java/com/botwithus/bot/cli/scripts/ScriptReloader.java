@@ -8,12 +8,16 @@ import com.botwithus.bot.core.runtime.ManagementScriptRuntime;
 import com.botwithus.bot.core.runtime.ScriptRunner;
 import com.botwithus.bot.core.runtime.ScriptRuntime;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 /**
@@ -29,19 +33,28 @@ import java.util.function.Supplier;
  *
  * <p>Every client gets its own instances: a script object holds per-run
  * state, so one instance registered on two clients would share it.</p>
+ *
+ * <p>A Store script that no new instance could be made of stays on a client that has
+ * it: the client keeps the instance it had, as a stop and start would, unless that
+ * instance's last run did not end.</p>
  */
 public final class ScriptReloader {
 
+    private static final Logger log = LoggerFactory.getLogger(ScriptReloader.class);
+
     private final Supplier<List<BotScript>> loadScripts;
+    private final Predicate<Class<?>> isStoreScript;
     private final Supplier<List<ManagementScript>> loadManagementScripts;
 
     /**
      * @param loadScripts           one load pass over {@code scripts/}; called once per client
+     * @param isStoreScript         whether a class is a script the host's Store shelf holds
      * @param loadManagementScripts one load pass over {@code scripts/management/}
      */
-    public ScriptReloader(Supplier<List<BotScript>> loadScripts,
+    public ScriptReloader(Supplier<List<BotScript>> loadScripts, Predicate<Class<?>> isStoreScript,
                           Supplier<List<ManagementScript>> loadManagementScripts) {
         this.loadScripts = loadScripts;
+        this.isStoreScript = isStoreScript;
         this.loadManagementScripts = loadManagementScripts;
     }
 
@@ -51,22 +64,91 @@ public final class ScriptReloader {
      */
     public ReloadSummary reload(List<ReloadTarget> targets, AfterReload after) {
         List<RunningPair> wasRunning = runningOn(targets);
-        targets.forEach(t -> t.runtime().stopAll());
+        List<Stopped> stopped = new ArrayList<>();
+        targets.forEach(target -> stopped.add(stop(target)));
         if (targets.isEmpty()) {
             loadScripts.get();
-            return new ReloadSummary(after, List.of(), List.of(), List.of());
+            return new ReloadSummary(after, List.of(), List.of(), List.of(), List.of(), List.of());
         }
         List<ReloadSummary.ClientReload> clients = new ArrayList<>();
         Map<String, Map<String, ScriptRunner>> registered = new HashMap<>();
-        for (ReloadTarget target : targets) {
-            List<BotScript> scripts = loadScripts.get();
+        List<RunningPair> kept = new ArrayList<>();
+        List<RunningPair> lost = new ArrayList<>();
+        for (Stopped client : stopped) {
+            ReloadTarget target = client.target();
+            List<BotScript> scripts = withKept(client, loadScripts.get(), kept, lost);
             clients.add(new ReloadSummary.ClientReload(target.connection(), scripts.size()));
             registered.put(target.connection(), install(target.runtime(), scripts, after));
         }
         if (after != AfterReload.RESTART_RUNNING) {
-            return new ReloadSummary(after, clients, List.of(), List.of());
+            return new ReloadSummary(after, clients, List.of(), List.of(), kept, lost);
         }
-        return restart(after, clients, wasRunning, registered);
+        Restarts restarts = restart(wasRunning, registered);
+        return new ReloadSummary(after, clients, restarts.restarted(), restarts.missing(), kept, lost);
+    }
+
+    /**
+     * A client after its scripts were stopped.
+     *
+     * @param had   the runners it had, in order; none is registered any more
+     * @param stuck those whose run did not end
+     */
+    private record Stopped(ReloadTarget target, List<ScriptRunner> had, List<ScriptRunner> stuck) {
+
+        /** Whether nothing runs {@code runner}'s script object, so another runner may. */
+        boolean hasEnded(ScriptRunner runner) {
+            return !stuck.contains(runner) && !runner.isRunning() && !runner.isThreadAlive();
+        }
+    }
+
+    private static Stopped stop(ReloadTarget target) {
+        ScriptRuntime runtime = target.runtime();
+        List<ScriptRunner> alreadyStuck = runtime.getQuarantined();
+        List<ScriptRunner> had = runtime.getRunners().stream().filter(r -> !alreadyStuck.contains(r)).toList();
+        runtime.stopAll();
+        return new Stopped(target, had, runtime.getQuarantined());
+    }
+
+    /**
+     * {@code fresh}, plus the instance {@code client} had of each Store script that is not
+     * among them, in the place it had. Adds what was kept and lost to the two lists.
+     */
+    private List<BotScript> withKept(Stopped client, List<BotScript> fresh,
+                                     List<RunningPair> kept, List<RunningPair> lost) {
+        List<BotScript> scripts = new ArrayList<>(fresh);
+        int next = 0;
+        for (ScriptRunner old : client.had()) {
+            int at = indexOf(scripts, old.getScriptName());
+            if (at >= 0) {
+                next = at + 1;
+            } else if (isNotRemade(old.getScript(), fresh)) {
+                RunningPair pair = new RunningPair(client.target().connection(), old.getScriptName());
+                if (client.hasEnded(old)) {
+                    scripts.add(next++, old.getScript());
+                    kept.add(pair);
+                    log.warn("{} keeps its loaded copy of Store script {}: a new one could not be made",
+                            pair.connection(), pair.script());
+                } else {
+                    lost.add(pair);
+                    log.warn("{} lost Store script {}: a new copy could not be made and its last run has not ended",
+                            pair.connection(), pair.script());
+                }
+            }
+        }
+        return scripts;
+    }
+
+    /** Whether {@code old} is a script the Store shelf holds, with no build of it in {@code fresh}. */
+    private boolean isNotRemade(BotScript old, List<BotScript> fresh) {
+        String className = old.getClass().getName();
+        return isStoreScript.test(old.getClass()) && fresh.stream().map(BotScript::getClass)
+                .noneMatch(made -> made.getName().equals(className) && isStoreScript.test(made));
+    }
+
+    /** Where the script called {@code name} is in {@code scripts}; -1 if it is not there. */
+    private static int indexOf(List<BotScript> scripts, String name) {
+        return scripts.stream().map(ScriptRuntime::resolveScriptName).map(ScriptReloader::key).toList()
+                .indexOf(key(name));
     }
 
     /** Reloads the management runtime, restarting as {@code after} says. */
@@ -131,9 +213,10 @@ public final class ScriptReloader {
         return byName;
     }
 
-    private static ReloadSummary restart(AfterReload after, List<ReloadSummary.ClientReload> clients,
-                                         List<RunningPair> wasRunning,
-                                         Map<String, Map<String, ScriptRunner>> registered) {
+    private record Restarts(List<RunningPair> restarted, List<RunningPair> missing) {}
+
+    private static Restarts restart(List<RunningPair> wasRunning,
+                                    Map<String, Map<String, ScriptRunner>> registered) {
         List<RunningPair> restarted = new ArrayList<>();
         List<RunningPair> missing = new ArrayList<>();
         for (RunningPair pair : wasRunning) {
@@ -146,7 +229,7 @@ public final class ScriptReloader {
                 }
             }
         }
-        return new ReloadSummary(after, clients, restarted, missing);
+        return new Restarts(restarted, missing);
     }
 
     /** Runtimes match script names case-insensitively; so does the restart. */

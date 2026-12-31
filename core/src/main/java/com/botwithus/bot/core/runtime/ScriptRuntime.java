@@ -519,7 +519,8 @@ public class ScriptRuntime {
         return new ScopedContext(scoped.withScriptContext(publisher), bus, messages, voice);
     }
 
-    private static String resolveScriptName(BotScript script) {
+    /** The name {@code script} is registered under: its manifest's, else its class's simple name. */
+    public static String resolveScriptName(BotScript script) {
         ScriptManifest manifest = script.getClass().getAnnotation(ScriptManifest.class);
         return manifest != null ? manifest.name() : script.getClass().getSimpleName();
     }
