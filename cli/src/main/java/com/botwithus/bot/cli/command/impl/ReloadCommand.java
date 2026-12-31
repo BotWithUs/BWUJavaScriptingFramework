@@ -88,6 +88,9 @@ public class ReloadCommand implements Command {
         for (var pair : summary.restarted()) {
             ctx.out().println(prefix(pair.connection(), isLabelled) + "Restarted " + pair.script() + ".");
         }
+        for (String line : summary.notRemadeLines()) {
+            ctx.out().println(AnsiCodes.colorize(line, AnsiCodes.YELLOW));
+        }
         for (String line : summary.missingLines()) {
             ctx.out().println(AnsiCodes.colorize(line, AnsiCodes.YELLOW));
         }

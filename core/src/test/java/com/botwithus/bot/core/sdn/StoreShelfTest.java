@@ -17,6 +17,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -153,6 +154,15 @@ class StoreShelfTest {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
+    }
+
+    @Test
+    void holds_onlyAClassThatWasDelivered() {
+        StoreShelf shelf = new StoreShelf();
+        shelf.stock(Optional.of(ID), jar(new Shelved(), Shelved::new));
+
+        assertTrue(shelf.holds(Shelved.class));
+        assertFalse(shelf.holds(Broken.class));
     }
 
     @Test

@@ -1258,7 +1258,7 @@ public class CliContext {
      */
     public List<BotScript> clientScripts() {
         List<BotScript> scripts = new ArrayList<>(loadScripts());
-        scripts.addAll(storeShelf.freshCopies());
+        scripts.addAll(storeShelf().freshCopies());
         return scripts;
     }
 
@@ -1628,7 +1628,7 @@ public class CliContext {
 
     /** Built per call so each load pass goes through this object's own load methods. */
     private ScriptReloader newReloader() {
-        return new ScriptReloader(this::clientScripts, this::loadManagementScripts);
+        return new ScriptReloader(this::clientScripts, storeShelf()::holds, this::loadManagementScripts);
     }
 
     /**
@@ -1668,6 +1668,7 @@ public class CliContext {
                     "[ScriptWatcher] Reloaded " + c.loaded() + " script(s) on " + c.connection()));
             summary.restarted().forEach(p -> out().println(
                     "[ScriptWatcher] Restarted " + p.script() + " on " + p.connection()));
+            summary.notRemadeLines().forEach(line -> out().println("[ScriptWatcher] " + line));
             summary.missingLines().forEach(line -> out().println("[ScriptWatcher] " + line));
         }
         if (folders.contains(ScriptFolder.MANAGEMENT)) {

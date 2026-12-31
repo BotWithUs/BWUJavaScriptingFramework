@@ -12,11 +12,13 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.WeakHashMap;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
@@ -55,6 +57,11 @@ public final class StoreShelf {
     private final Set<String> stalledCopies = new HashSet<>();
     /** Which of {@link #stalledCopies} have been warned about. Guarded by {@link #lock}. */
     private final Set<String> warnedStalled = new HashSet<>();
+    /**
+     * Every class ever delivered: an update is a new class of the same name, and a client may
+     * still have the earlier one. Weak, so an outdated delivery can unload. Guarded by {@link #lock}.
+     */
+    private final Set<Class<?>> delivered = Collections.newSetFromMap(new WeakHashMap<>());
 
     /** How long one new instance may take to construct. */
     private final Duration budget;
@@ -85,6 +92,7 @@ public final class StoreShelf {
                 stalledCopies.remove(cls);
                 warnedStalled.remove(cls);
                 classes.add(cls);
+                delivered.add(jar.scripts().get(i).getClass());
             }
         }
         return classes;
@@ -165,6 +173,17 @@ public final class StoreShelf {
                 yield Optional.empty();
             }
         };
+    }
+
+    /**
+     * Whether {@code scriptClass} is a build of a script on the shelf: the one held now or an
+     * earlier delivery of it. A script from {@code scripts/} is not, even if its class has the
+     * same name.
+     */
+    public boolean holds(Class<?> scriptClass) {
+        synchronized (lock) {
+            return delivered.contains(scriptClass) && byClass.containsKey(scriptClass.getName());
+        }
     }
 
     /** The class names on the shelf. */
