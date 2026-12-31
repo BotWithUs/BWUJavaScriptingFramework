@@ -78,6 +78,42 @@ class ScriptRuntimeTest {
         assertEquals(1, runtime.getRunners().size());
     }
 
+    @ScriptManifest(name = "TestScript", version = "2.0", author = "test")
+    private static final class RebuiltTestScript extends TestScript { }
+
+    @Test
+    void wasOffered_remembersAnUnloadedScript_andOneAnotherOfItsNameKeptOut() {
+        ScriptRuntime runtime = new ScriptRuntime(mock(ScriptContext.class));
+        assertFalse(runtime.wasOffered(TestScript.class));
+
+        runtime.registerScript(new TestScript());
+        assertTrue(runtime.wasOffered(TestScript.class));
+        assertFalse(runtime.wasOffered(RebuiltTestScript.class));
+
+        runtime.registerScript(new RebuiltTestScript());
+        runtime.stopAll();
+
+        assertTrue(runtime.wasOffered(TestScript.class));
+        assertTrue(runtime.wasOffered(RebuiltTestScript.class));
+    }
+
+    @Test
+    void registerIfNeverOffered_registersOnce_andNotAgainAfterAnUnload() {
+        ScriptRuntime runtime = new ScriptRuntime(mock(ScriptContext.class));
+        runtime.registerIfNeverOffered(new TestScript());
+        ScriptRunner first = runtime.findRunner("TestScript");
+        assertNotNull(first);
+
+        runtime.registerIfNeverOffered(new TestScript());
+        assertEquals(List.of(first), runtime.getRunners());
+
+        runtime.stopAll();
+        runtime.registerIfNeverOffered(new TestScript());
+        assertEquals(List.of(), runtime.getRunners());
+        runtime.registerScript(new TestScript());
+        assertEquals(1, runtime.getRunners().size(), "a plain registration still loads it");
+    }
+
     @Test
     void findRunner() {
         ScriptContext ctx = mock(ScriptContext.class);

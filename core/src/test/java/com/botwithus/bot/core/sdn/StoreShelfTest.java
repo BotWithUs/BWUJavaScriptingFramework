@@ -60,6 +60,23 @@ class StoreShelfTest {
     }
 
     @Test
+    void freshCopiesExcept_makesOnlyWhatIsNotKnown() {
+        StoreShelf shelf = new StoreShelf();
+        AtomicInteger known = new AtomicInteger();
+        shelf.stock(Optional.of(ID), jar(new Shelved(), () -> {
+            known.incrementAndGet();
+            return new Shelved();
+        }));
+        shelf.stock(Optional.of("43"), jar(new Broken(), Broken::new));
+
+        List<BotScript> copies = shelf.freshCopiesExcept(Shelved.class::equals);
+
+        assertEquals(1, copies.size());
+        assertInstanceOf(Broken.class, copies.getFirst());
+        assertEquals(0, known.get(), "a known script is not constructed");
+    }
+
+    @Test
     void aCopyWhoseConstructorThrows_isSkippedAndTheRestStillCome() {
         StoreShelf shelf = new StoreShelf();
         shelf.stock(Optional.of(ID), jar(new Shelved(), Shelved::new));

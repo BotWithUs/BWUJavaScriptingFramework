@@ -4,6 +4,7 @@ import com.botwithus.bot.api.BotScript;
 import com.botwithus.bot.api.config.ConfigField;
 import com.botwithus.bot.api.config.ScriptConfig;
 import com.botwithus.bot.api.diag.StubGuard;
+import com.botwithus.bot.api.runtime.ReconnectState;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -71,6 +72,7 @@ import com.botwithus.bot.core.pipe.PipeClient;
 import com.botwithus.bot.core.rpc.ReconnectController;
 import com.botwithus.bot.core.rpc.ReconnectPolicy;
 import com.botwithus.bot.core.rpc.RpcClient;
+import com.botwithus.bot.core.rpc.SamePidPipeResolver;
 import com.botwithus.bot.core.runlog.AgentInfoProbe;
 import com.botwithus.bot.core.runlog.HostIdentity;
 import com.botwithus.bot.core.runlog.RunLogs;
@@ -1003,12 +1005,35 @@ public class CliContext {
      * change applies to the next one.
      */
     private void armReconnect(Connection conn) {
-        ReconnectController reconnect = new ReconnectController(conn.getRpc(), conn.getPipe(),
-                conn.getName(), conn.getName(), this::reconnectPolicy,
-                conn::onReconnectState,
+        armReconnect(conn, new SamePidPipeResolver(conn.getName())::resolve);
+    }
+
+    /**
+     * As {@link #armReconnect(Connection)}, with {@code pipes} saying when the client's
+     * pipe is back. Package-private so a test can drop and recover a client whose pipe
+     * does not exist.
+     */
+    void armReconnect(Connection conn, ReconnectController.PipeResolver pipes) {
+        RpcClient rpc = conn.getRpc();
+        ReconnectController reconnect = new ReconnectController(rpc::setDisconnectHandler, rpc::reconnect,
+                pipes, conn.getName(), this::reconnectPolicy,
+                state -> onReconnectState(conn, state),
                 conn.getEventBus()::publish);
         conn.setReconnectController(reconnect);
         reconnect.arm();
+    }
+
+    /**
+     * Records {@code state} on {@code conn}. Once its pipe is back, the client is given the
+     * Store scripts it missed, in the background: making them runs their constructors, which
+     * must not hold up the recovery thread.
+     */
+    private void onReconnectState(Connection conn, ReconnectState state) {
+        conn.onReconnectState(state);
+        switch (state) {
+            case ReconnectState.Connected _ -> background.execute(() -> giveMissedStoreScripts(conn));
+            case ReconnectState.Disconnected _, ReconnectState.Reconnecting _, ReconnectState.GivingUp _ -> { }
+        }
     }
 
     /** The reconnect policy the settings describe now; the default when none are set. */
@@ -1079,6 +1104,24 @@ public class CliContext {
         StoreRestorer restorer = storeRestorer;
         if (restorer != null) {
             restorer.nudge();
+        }
+    }
+
+    /**
+     * Registers on a client whose pipe is back the Store scripts delivered while it was
+     * down, which went to live clients only. A delivery is shelved before anyone asks which
+     * clients are live, so one that found this client down is on the shelf by now; one that
+     * found it back up may be registering it too, and the runtime keeps the first.
+     *
+     * <p>Goes by what the client was offered rather than by what it has loaded, so scripts
+     * the user unloaded with a stop-all stay away, even if that happens while their new
+     * instances are being made. Does nothing if the client has left the
+     * host meanwhile.
+     */
+    private void giveMissedStoreScripts(Connection conn) {
+        ScriptRuntime runtime = conn.getRuntime();
+        if (runtime != null && getConnections().contains(conn)) {
+            storeShelf.freshCopiesExcept(runtime::wasOffered).forEach(runtime::registerIfNeverOffered);
         }
     }
 

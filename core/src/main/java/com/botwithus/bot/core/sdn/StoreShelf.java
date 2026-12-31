@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
@@ -44,9 +45,10 @@ public final class StoreShelf {
      *
      * @param catalogueId the catalogue entry it was delivered for; empty when the
      *                    delivery could not be paired with its request
+     * @param type        its class, which every delivery defines anew
      * @param factory     makes a new instance of it
      */
-    private record Copy(Optional<String> catalogueId, Supplier<BotScript> factory) {}
+    private record Copy(Optional<String> catalogueId, Class<?> type, Supplier<BotScript> factory) {}
 
     private final Object lock = new Object();
     /** Keyed by script class, in delivery order. Guarded by {@link #lock}. */
@@ -79,8 +81,9 @@ public final class StoreShelf {
         List<String> classes = new ArrayList<>();
         synchronized (lock) {
             for (int i = 0; i < jar.scripts().size(); i++) {
-                String cls = jar.scripts().get(i).getClass().getName();
-                byClass.put(cls, new Copy(catalogueId, jar.copies().get(i)));
+                Class<?> type = jar.scripts().get(i).getClass();
+                String cls = type.getName();
+                byClass.put(cls, new Copy(catalogueId, type, jar.copies().get(i)));
                 // A new delivery is a new loader: its instances get a fresh chance.
                 stalledCopies.remove(cls);
                 warnedStalled.remove(cls);
@@ -96,6 +99,19 @@ public final class StoreShelf {
     }
 
     /**
+     * A new instance of each shelved script whose class {@code isKnown} does not accept,
+     * skipping as {@link #freshCopiesOf} does. Makes nothing when it accepts them all.
+     */
+    public List<BotScript> freshCopiesExcept(Predicate<Class<?>> isKnown) {
+        List<Map.Entry<String, Copy>> shelved;
+        synchronized (lock) {
+            shelved = byClass.entrySet().stream().map(e -> Map.entry(e.getKey(), e.getValue())).toList();
+        }
+        // Outside the lock: the caller's test may take a lock of its own.
+        return copiesOf(shelved.stream().filter(e -> !isKnown.test(e.getValue().type())).toList());
+    }
+
+    /**
      * A new instance of each shelved script whose class is in {@code classes}. A
      * class not on the shelf is skipped, and so is one whose constructor throws,
      * which costs that script on this client and nothing else.
@@ -106,6 +122,10 @@ public final class StoreShelf {
             wanted = byClass.entrySet().stream().filter(e -> classes.contains(e.getKey()))
                     .map(e -> Map.entry(e.getKey(), e.getValue())).toList();
         }
+        return copiesOf(wanted);
+    }
+
+    private List<BotScript> copiesOf(List<Map.Entry<String, Copy>> wanted) {
         List<BotScript> copies = new ArrayList<>();
         for (Map.Entry<String, Copy> e : wanted) {
             if (Thread.currentThread().isInterrupted()) {
