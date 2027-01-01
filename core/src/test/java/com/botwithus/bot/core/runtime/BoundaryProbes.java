@@ -38,6 +38,10 @@ final class BoundaryProbes {
     static final String AUTOMATIC = "probe.automatic";
     /** Names no host type in its code; it looks one up by name when it runs. */
     static final String BY_NAME = "probe.byname";
+    /** Reads a file in its own JAR through its class loader, from a package it does not open. */
+    static final String READS_ITS_FILE = "probe.readsitsfile";
+    /** Uses a class of a library module in a JAR of its own. */
+    static final String USES_LIBRARY = "probe.useslibrary";
     /** The host front-end, the one module the host module exports to. */
     static final String FRONT_END = "com.botwithus.bot.cli";
     /** The host type every probe reaches for. */
@@ -54,6 +58,12 @@ final class BoundaryProbes {
     private static final String LOOKS_UP_TYPE = "try { Class.forName(\"" + HOST_TYPE + "\").getField(\""
             + HOST_FIELD + "\").get(null); } catch (ReflectiveOperationException e) {"
             + " throw new IllegalStateException(e); }";
+
+    private static final String FILE = "recipes.txt";
+    private static final String READS_FILE = "if (getClass().getClassLoader().getResource(getClass().getPackageName()"
+            + " + \"/" + FILE + "\") == null) { throw new IllegalStateException(\"its file is gone\"); }";
+    private static final String LIBRARY = "probe.library";
+    private static final String LIBRARY_PACKAGE = "probelibrary";
 
     private final Path work;
     private final List<Path> hostDeps;
@@ -87,6 +97,8 @@ final class BoundaryProbes {
                 modulePath(exportingHost, frontEnd));
         named(scriptsDir, BY_NAME, "", LOOKS_UP_TYPE, modulePath());
         automatic(scriptsDir, exportingHost);
+        withAFile(scriptsDir);
+        withALibrary(scriptsDir);
     }
 
     /** A script whose module has the front-end's name; it does nothing else. */
@@ -104,6 +116,27 @@ final class BoundaryProbes {
         Files.writeString(pkg.resolve("PipeClient.java"), "package " + HOST_PACKAGE
                 + "; public class PipeClient { public static final String " + HOST_FIELD + " = \"\"; }");
         return TestModules.jar(work.resolve("exporting-host.jar"), compile(src, List.of()));
+    }
+
+    private void withAFile(Path scriptsDir) throws IOException {
+        String pkg = READS_ITS_FILE.replace(".", "");
+        Path src = probeSource(pkg, pkg, READS_FILE);
+        moduleInfo(src, READS_ITS_FILE, "requires " + API + ";", pkg);
+        Path classes = compile(src, modulePath());
+        Files.writeString(classes.resolve(pkg).resolve(FILE), "soup");
+        TestModules.jar(scriptsDir.resolve(pkg + ".jar"), classes);
+    }
+
+    private void withALibrary(Path scriptsDir) throws IOException {
+        Path src = work.resolve("library-src");
+        Path pkg = Files.createDirectories(src.resolve(LIBRARY_PACKAGE));
+        Files.writeString(src.resolve("module-info.java"),
+                "module " + LIBRARY + " { exports " + LIBRARY_PACKAGE + "; }");
+        Files.writeString(pkg.resolve("Shelf.java"), "package " + LIBRARY_PACKAGE
+                + "; public class Shelf { public static void take() { } }");
+        Path library = TestModules.jar(scriptsDir.resolve("library.jar"), compile(src, List.of()));
+        named(scriptsDir, USES_LIBRARY, "requires " + LIBRARY + ";", LIBRARY_PACKAGE + ".Shelf.take();",
+                modulePath(library));
     }
 
     private void named(Path scriptsDir, String module, String requires, String body, List<String> options)

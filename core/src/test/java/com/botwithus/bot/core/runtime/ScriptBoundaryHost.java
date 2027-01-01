@@ -13,9 +13,10 @@ import java.util.TreeMap;
  * <p>The test patches this class into {@value HostInternalsCheck#HOST_MODULE}
  * and starts it from the module path, so scripts are loaded exactly as the
  * host loads them: by {@link LocalScriptLoader}, each in a child layer of the
- * boot layer that holds the real host module and its real descriptor. It then
- * runs one loop of every script it got, and of every script the boot layer
- * itself provides, and prints what happened.</p>
+ * boot layer that holds the real host module and its real descriptor. It loads
+ * the folder a second time, as for another client, then runs one loop of every
+ * script the first load gave and of every script the boot layer itself
+ * provides, and prints what happened.</p>
  *
  * <p>Standard output is this process's reply to the test, one line per module,
  * not logging: {@value #OUTCOME_PREFIX}{@code <layer> <module>=<outcome>}, and
@@ -41,6 +42,7 @@ public final class ScriptBoundaryHost {
     /** @param args the scripts directory */
     public static void main(String[] args) {
         LoadReport report = LocalScriptLoader.loadReport(Path.of(args[0]));
+        LocalScriptLoader.loadReport(Path.of(args[0]));
         Map<String, String> outcomes = new TreeMap<>();
         report.scripts().forEach(script -> record(outcomes, script));
         ServiceLoader.load(ModuleLayer.boot(), BotScript.class).forEach(script -> record(outcomes, script));

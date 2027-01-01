@@ -120,6 +120,18 @@ class ScriptModuleBoundaryTest {
                         () -> "a script named like the front-end must be reported" + REPLIED + reply));
     }
 
+    @Test
+    void aScript_afterALaterLoad_usesItsLibrary() {
+        assertScript(BoundaryProbes.USES_LIBRARY, ScriptBoundaryHost.ALLOWED,
+                "a script must be able to use its library after a later load");
+    }
+
+    @Test
+    void aScript_afterALaterLoad_readsAFileOfItsOwnJar() {
+        assertScript(BoundaryProbes.READS_ITS_FILE, ScriptBoundaryHost.ALLOWED,
+                "a script must be able to read its own file after a later load");
+    }
+
     private static void assertScript(String module, String expected, String rule) {
         assertEquals(expected, outcomes.get(ScriptBoundaryHost.SCRIPT_LAYER + " " + module),
                 () -> rule + " (" + module + ")" + REPLIED + reply);
