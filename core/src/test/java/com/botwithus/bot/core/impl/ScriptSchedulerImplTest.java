@@ -459,7 +459,7 @@ class ScriptSchedulerImplTest {
 
         List<String> notRun = logged.list.stream().filter(e -> !e.getFormattedMessage().startsWith("Scheduled"))
                 .map(e -> e.getLevel() + " " + e.getFormattedMessage().replaceAll("\\(id=\\w+\\)", "(id)")).toList();
-        assertEquals(List.of("INFO Did not run 'Closed Client' (id): its game client is closed",
+        assertEquals(List.of("INFO Did not run 'Closed Client' (id): its game client is closed or it was unloaded",
                 "ERROR Error running 'Marker' (id): no such script"), notRun);
     }
 

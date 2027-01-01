@@ -9,6 +9,7 @@ import com.botwithus.bot.core.runtime.ClientLoss;
 import com.botwithus.bot.core.runtime.PipeLink;
 import com.botwithus.bot.core.runtime.ScriptRunner;
 import com.botwithus.bot.core.runtime.ScriptRuntime;
+import com.botwithus.bot.core.runtime.StartOutcome;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -212,5 +213,36 @@ class StartWhenBackDrainTest {
 
         assertTrue(queue.all().isEmpty());
         assertEquals(List.of("[StartWhenBack] Woodcutter is already running on " + PIPE + "."), reports);
+    }
+
+    /** The scripts are unloaded between finding the runner and starting it. */
+    @Test
+    void aStartRefusedBecauseTheScriptWasJustUnloaded_staysQueued() {
+        ScriptRunner unloaded = mock(ScriptRunner.class);
+        when(unloaded.getScriptName()).thenReturn("Woodcutter");
+        when(unloaded.requestStart()).thenReturn(new StartOutcome.Removed(false));
+        ScriptRuntime reloading = mock(ScriptRuntime.class);
+        when(reloading.findRunner("Woodcutter")).thenReturn(unloaded);
+        StartWhenBackQueue queue = queue();
+        queue.enqueue(UUID_A, "Woodcutter", AT);
+
+        List<QueuedStart> started = new StartWhenBackDrain(queue, pipe -> Optional.of(reloading), List::of,
+                executed::add, reports::add).drain(PIPE, UUID_A);
+
+        assertTrue(started.isEmpty());
+        assertEquals(List.of(new QueuedStart(UUID_A, "Woodcutter", AT)), queue.all());
+        assertEquals(List.of("[StartWhenBack] Still waiting to start Woodcutter on " + PIPE
+                + ": its scripts were just unloaded."), reports);
+    }
+
+    @Test
+    void onlyTheQueuedScriptIsLoaded_howeverItsNameIsWritten() {
+        StartWhenBackQueue queue = queue();
+        queue.enqueue(UUID_A, "woodcutter", AT);
+
+        drain(queue, List.of(new Fletcher(), new Woodcutter())).drain(PIPE, UUID_A);
+
+        assertEquals(List.of("Woodcutter"), runtime.getRunners().stream().map(ScriptRunner::getScriptName).toList());
+        assertTrue(runtime.findRunner("Woodcutter").isRunning());
     }
 }

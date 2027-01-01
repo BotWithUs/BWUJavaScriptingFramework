@@ -31,6 +31,7 @@ import com.botwithus.bot.core.runtime.ScriptLoadResult;
 import com.botwithus.bot.core.runtime.ScriptProfiler;
 import com.botwithus.bot.core.runtime.ScriptRunner;
 import com.botwithus.bot.core.runtime.ScriptRuntime;
+import com.botwithus.bot.core.runtime.StartOutcome;
 import com.botwithus.bot.core.sdn.InstalledScriptsLedger;
 import com.botwithus.bot.core.sdn.SdnCatalogueEntry;
 import com.botwithus.bot.core.sdn.SdnCatalogueResult;
@@ -56,6 +57,7 @@ import java.util.Set;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -156,6 +158,7 @@ class LiveInstalledModelTest {
         when(r.getScript()).thenReturn(script);
         when(r.getScriptName()).thenReturn(script.getClass().getAnnotation(ScriptManifest.class).name());
         when(r.isRunning()).thenReturn(isRunning);
+        when(r.requestStart()).thenReturn(new StartOutcome.Started());
         when(r.liveness()).thenReturn(liveness);
         when(r.lastStartedAt()).thenReturn(startedAt);
         when(r.health()).thenReturn(ScriptHealth.HEALTHY);
@@ -167,6 +170,7 @@ class LiveInstalledModelTest {
         ScriptRuntime runtime = mock(ScriptRuntime.class);
         when(runtime.getRunners()).thenReturn(List.of(runners));
         when(runtime.getQuarantined()).thenReturn(List.of());
+        when(runtime.startScript(any())).thenReturn(new StartOutcome.Started());
         for (ScriptRunner r : runners) {
             when(runtime.findRunner(r.getScriptName())).thenReturn(r);
         }
@@ -363,12 +367,27 @@ class LiveInstalledModelTest {
         when(ctx.loadScripts()).thenReturn(List.of(new Divination(), fresh));
 
         model.startOn(WOODCUTTING, List.of("BotWithUs_1", "BotWithUs_2", "BotWithUs_3"));
-        verify(idle, never()).start();
+        verify(idle, never()).requestStart();
         drain();
 
-        verify(idle).start();
+        verify(idle).requestStart();
         verify(empty.getRuntime()).startScript(fresh);
-        verify(offlineRunner).start();
+        verify(offlineRunner).requestStart();
+    }
+
+    @Test
+    void startOn_aClientThatStillListsAnUnloadedCopy_startsAFreshOne() {
+        ScriptRunner unloaded = runner(new Woodcutting(), false, Liveness.LIVE, STARTED);
+        when(unloaded.needsNewCopy()).thenReturn(true);
+        Connection conn = client("BotWithUs_1", "Oakheart", true, unloaded);
+        Woodcutting fresh = new Woodcutting();
+        when(ctx.loadScripts()).thenReturn(List.of(fresh));
+
+        model.startOn(WOODCUTTING, List.of("BotWithUs_1"));
+        drain();
+
+        verify(unloaded, never()).requestStart();
+        verify(conn.getRuntime()).startScript(fresh);
     }
 
     // ── Start on clients that are not connected ───────────────────────────
@@ -405,7 +424,7 @@ class LiveInstalledModelTest {
 
         verify(ctx).startWhenBack(HOLLOWMERE_UUID, WOODCUTTING);
         verify(ctx).startWhenBack(DUSKWATER_UUID, WOODCUTTING);
-        verify(waiting, never()).start();
+        verify(waiting, never()).requestStart();
     }
 
     @Test

@@ -11,8 +11,10 @@ import com.botwithus.bot.cli.groups.ClientGroup;
 import com.botwithus.bot.cli.groups.GroupId;
 import com.botwithus.bot.cli.groups.ManagerSlot;
 import com.botwithus.bot.core.runtime.ManagementScriptRunner;
+import com.botwithus.bot.core.runtime.ManagementScriptRuntime;
 import com.botwithus.bot.core.runtime.ScriptRunner;
 import com.botwithus.bot.core.runtime.ScriptRuntime;
+import com.botwithus.bot.core.runtime.StartOutcome;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -33,6 +35,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /** Starting, stopping and restarting management scripts through the real {@link CliContext}. */
 class ManagementControlTest {
@@ -196,5 +200,19 @@ class ManagementControlTest {
                 // A long call does not end over a stop either.
             }
         }
+    }
+
+    /** A reload takes the runner out while the restart waits for the old run to end. */
+    @Test
+    void restartIfRunning_overtakenByAReload_doesNotClaimARestart() {
+        ManagementScriptRunner unloaded = mock(ManagementScriptRunner.class);
+        when(unloaded.isRunning()).thenReturn(true);
+        when(unloaded.requestStart()).thenReturn(new StartOutcome.Removed(false));
+        ManagementScriptRuntime runtime = mock(ManagementScriptRuntime.class);
+        when(runtime.findRunner(BREAKS)).thenReturn(unloaded);
+        ManagementControl control = new ManagementControl(() -> runtime, ctx.getManagementTargets(),
+                ctx.getGroupStore(), ctx.getClientManager());
+
+        assertFalse(control.restartIfRunning(BREAKS));
     }
 }

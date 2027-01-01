@@ -18,7 +18,8 @@ import java.util.function.Supplier;
  *
  * <p>Until then the previous run stays the runner's run in every respect: the watchdog looks
  * at its thread and its stop clock, and the runner does not count as running. If it is cut
- * off, the waiting start is dropped, since such a runner never starts again.</p>
+ * off, the waiting start is dropped, since such a runner never starts again. Nor does one
+ * that was disposed: its runtime no longer has it, so nothing would stop that run.</p>
  *
  * <p>Every decision is made under one lock, so a start is neither lost nor made twice. The
  * host's callbacks run outside it.</p>
@@ -94,6 +95,8 @@ final class RunTurns {
     private volatile Turn turn;
     /** The start that waits, told from later ones by identity; null when none does. Written under {@link #lock}. */
     private volatile Object waiting;
+    /** Never cleared. Written under {@link #lock}. */
+    private volatile boolean disposed;
 
     /**
      * @param body    one run of the script
@@ -116,7 +119,7 @@ final class RunTurns {
             if (running.get()) {
                 return new StartOutcome.AlreadyRunning();
             }
-            if (turn != null && !turn.isOver() && !liveness.get().isTerminal()) {
+            if (!disposed && isUnfinished() && !liveness.get().isTerminal()) {
                 waitFor(turn);
                 return new StartOutcome.Waiting();
             }
@@ -157,11 +160,17 @@ final class RunTurns {
     }
 
     /**
-     * Takes the next turn, unless the previous run was cut off or the gate is shut. Caller
-     * holds {@link #lock}; the previous run is over or was cut off.
+     * Takes the next turn, unless the previous run was cut off, the runner was disposed or
+     * the gate is shut. Caller holds {@link #lock}; the previous run is over, or no other
+     * may follow it.
      */
     private Taken take() {
         if (!liveness.get().isTerminal()) {
+            if (disposed) {
+                waiting = null;
+                log.warn("Refusing to start {}: this copy of it was unloaded", name.get());
+                return new Taken(null, new StartOutcome.Removed(isUnfinished()));
+            }
             Optional<ClientLoss> refusal = starter.gate().refusal().get();
             if (refusal.isPresent()) {
                 waiting = null;
@@ -200,7 +209,8 @@ final class RunTurns {
                 starter.gate().refused().accept(down.why());
                 yield false;
             }
-            case StartOutcome.CutOff _, StartOutcome.Waiting _, StartOutcome.AlreadyRunning _ -> false;
+            case StartOutcome.CutOff _, StartOutcome.Removed _, StartOutcome.Waiting _,
+                 StartOutcome.AlreadyRunning _ -> false;
         };
     }
 
@@ -228,6 +238,25 @@ final class RunTurns {
                 turn.thread().interrupt();
             }
         }
+    }
+
+    /** Stops the current run, takes back a waiting start and refuses every later one. */
+    void dispose() {
+        synchronized (lock) {
+            disposed = true;
+            waiting = null;
+            stopRun();
+        }
+    }
+
+    boolean isDisposed() {
+        return disposed;
+    }
+
+    /** Whether there is a run that has not ended yet, stopped or not. */
+    boolean isUnfinished() {
+        Turn current = turn;
+        return current != null && !current.isOver();
     }
 
     /** @return whether a start was waiting, which now is not made */

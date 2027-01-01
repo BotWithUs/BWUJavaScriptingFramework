@@ -35,7 +35,6 @@ public class ManagementScriptRunner implements Runnable, LivenessWatchdog.Subjec
     /** Where the script's defaults, the config {@code onConfigUpdate} receives, are kept. */
     private final ManagementSettingsStore settings;
     private final AtomicBoolean running = new AtomicBoolean(false);
-    private final AtomicBoolean disposed = new AtomicBoolean(false);
     private final AtomicReference<ScriptConfig> currentConfig = new AtomicReference<>();
     private final AtomicReference<ScriptHealth> healthRef =
             new AtomicReference<>(ScriptHealth.HEALTHY);
@@ -133,7 +132,12 @@ public class ManagementScriptRunner implements Runnable, LivenessWatchdog.Subjec
 
     /** Starts a run, or has it wait for the previous one to end; see {@link ScriptRunner#tryStart}. */
     public void start() {
-        turns.start();
+        requestStart();
+    }
+
+    /** As {@link #start()}, saying what became of the request. */
+    public StartOutcome requestStart() {
+        return turns.start();
     }
 
     /** As {@link ScriptRunner}: all of this belongs to the actual start, not to the request. */
@@ -252,13 +256,13 @@ public class ManagementScriptRunner implements Runnable, LivenessWatchdog.Subjec
         }
     }
 
+    /** Stops this runner as {@link #stop()} does; it never starts again. */
     public void dispose() {
-        disposed.set(true);
-        stop();
+        turns.dispose();
     }
 
     public boolean isDisposed() {
-        return disposed.get();
+        return turns.isDisposed();
     }
 
     public boolean awaitStop(long timeoutMs) {

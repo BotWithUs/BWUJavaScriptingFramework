@@ -10,6 +10,7 @@ import com.botwithus.bot.core.pipe.AgentPin;
 import com.botwithus.bot.core.rpc.RpcClient;
 import com.botwithus.bot.core.runtime.ScriptRuntime;
 import com.botwithus.bot.core.runtime.ScriptRunner;
+import com.botwithus.bot.core.runtime.StartOutcome;
 import com.botwithus.bot.core.shm.SharedRegion;
 
 import org.slf4j.Logger;
@@ -21,6 +22,7 @@ import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 import java.util.function.Predicate;
@@ -248,9 +250,9 @@ public class AutoStartManager {
         int started = 0;
         for (String targetName : scriptNames) {
             ScriptRunner existing = runtime.findRunner(targetName);
-            if (existing != null) {
+            if (existing != null && !existing.needsNewCopy()) {
                 if (!existing.isRunning()) {
-                    if (StartRefusal.of(existing.requestStart()).isEmpty()) {
+                    if (isAccepted(targetName, existing.requestStart())) {
                         started++;
                     }
                 }
@@ -261,7 +263,7 @@ public class AutoStartManager {
                 match = findScript(targetName, blueprints);
             }
             if (match != null) {
-                if (StartRefusal.of(runtime.startScript(match)).isEmpty()) {
+                if (isAccepted(targetName, runtime.startScript(match))) {
                     started++;
                 }
             } else {
@@ -272,6 +274,13 @@ public class AutoStartManager {
             out().println("[AutoStart] Started " + started + " script(s) for " + displayName + ".");
         }
         return missing;
+    }
+
+    /** Says why, if not. */
+    private boolean isAccepted(String script, StartOutcome outcome) {
+        Optional<String> refusal = StartRefusal.reasonOf(outcome);
+        refusal.ifPresent(why -> out().println("[AutoStart] Can't start " + script + ": " + why));
+        return refusal.isEmpty();
     }
 
     /**

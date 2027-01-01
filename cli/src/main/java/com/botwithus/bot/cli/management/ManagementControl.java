@@ -2,6 +2,7 @@ package com.botwithus.bot.cli.management;
 
 import com.botwithus.bot.api.script.ClientOrchestrator.OpResult;
 import com.botwithus.bot.cli.ClientManager;
+import com.botwithus.bot.cli.StartRefusal;
 import com.botwithus.bot.cli.groups.ClientGroup;
 import com.botwithus.bot.cli.groups.GroupId;
 import com.botwithus.bot.cli.groups.GroupStore;
@@ -81,8 +82,7 @@ public final class ManagementControl {
         }
         runner.get().stop();
         runner.get().awaitStop(ClientManager.RESTART_STOP_TIMEOUT_MS);
-        runner.get().start();
-        return true;
+        return StartRefusal.of(runner.get().requestStart()).isEmpty();
     }
 
     /**

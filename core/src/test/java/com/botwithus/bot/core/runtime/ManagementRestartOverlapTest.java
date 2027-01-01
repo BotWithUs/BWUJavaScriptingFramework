@@ -152,4 +152,20 @@ class ManagementRestartOverlapTest {
         assertFalse(runner.isRunning(), "a runner that was written off never starts again");
         assertEquals(1, script.runs.count());
     }
+
+    @Test
+    @DisplayName("a removed runner never starts again, whether its thread still lives or not")
+    void removedRunner_doesNotStart() throws Exception {
+        runner.start();
+        HeldRuns.Run first = script.runs.awaitLooping(0);
+        runtime.stopAll();
+
+        assertEquals(new StartOutcome.Removed(true), runner.requestStart());
+        assertFalse(runner.isStartWaiting());
+        first.end();
+        runner.start();
+
+        assertFalse(runner.isRunning());
+        assertEquals(1, script.runs.count());
+    }
 }

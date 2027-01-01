@@ -978,4 +978,36 @@ class SavedListOnCloseTest {
             letGo.countDown();
         }
     }
+
+    // ── An unloaded copy that is still listed ───────────────────────────────
+
+    /** A stop-all gave up on the script, which ended later: auto-start makes a new copy. */
+    @Test
+    void autoStart_passesOverACopyThatWasUnloaded_andStartsAFreshOne() {
+        CountDownLatch looping = new CountDownLatch(1);
+        CountDownLatch letGo = new CountDownLatch(1);
+        save(COOK);
+        cookLoop = context -> {
+            looping.countDown();
+            awaitThroughInterrupts(letGo);
+            return LOOP_MS;
+        };
+        Connection conn = connected(PIPE, FakeAgent.accountInfo(NAME, NAME, ACCOUNT, IN_GAME, true));
+        ctx.getStatusTracker().refresh(conn);
+        ctx.loadScripts().forEach(conn.getRuntime()::registerScript);
+        ScriptRunner unloaded = runner(conn, COOK);
+        // The real watchdog could cut the held run off on a busy PC.
+        unloaded.setWatchdogArmer(null);
+        unloaded.start();
+        awaitUnchecked(looping);
+        conn.getRuntime().stopAll();
+        letGo.countDown();
+        assertTrue(unloaded.awaitStop(STOP_TIMEOUT_MS));
+        save(COOK);
+
+        autoStart.onConnectionEstablished(conn, NAME);
+
+        assertEquals(List.of(COOK), running(conn));
+        assertFalse(unloaded.isRunning());
+    }
 }
