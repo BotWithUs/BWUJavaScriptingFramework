@@ -323,7 +323,8 @@ public final class LiveInstalledModel implements InstalledModel {
      * fresh copy from the scripts folder: each runtime gets its own instance. A
      * Store script reaches a client only by being installed there, so one with
      * no runner and no JAR is left alone. A runner that was unloaded and has ended
-     * but is still listed counts as none ({@link ScriptRunner#needsNewCopy}).
+     * but is still listed counts as none ({@link ScriptRunner#needsNewCopy}); with no
+     * JAR either, it is asked all the same, and its refusal tells the user to reload.
      */
     private void startOnClient(Connection conn, String key) {
         ScriptRunner runner = conn.getRuntime().findRunner(key);
@@ -336,14 +337,17 @@ public final class LiveInstalledModel implements InstalledModel {
         ctx.loadScripts().stream()
                 .filter(s -> JarLoadOutcome.nameOf(s).equals(key))
                 .findFirst()
-                .ifPresentOrElse(s -> sayIfRefused(conn, key, conn.getRuntime().startScript(s)), () -> log.info(
-                        "Not starting {} on {}: no JAR in the scripts folder declares it", key, conn.getName()));
+                .ifPresentOrElse(s -> sayIfRefused(conn, key, conn.getRuntime().startScript(s)), () -> {
+                    log.info("Not starting {} on {}: no JAR in the scripts folder declares it", key, conn.getName());
+                    if (runner != null) {
+                        sayIfRefused(conn, key, runner.requestStart());
+                    }
+                });
     }
 
     /** On the console: the page itself has no place for it. */
     private void sayIfRefused(Connection conn, String key, StartOutcome outcome) {
-        StartRefusal.reasonOf(outcome).ifPresent(why ->
-                ctx.out().println("Can't start " + key + " on " + conn.getName() + ": " + why));
+        StartRefusal.of(outcome, key, conn.getName()).ifPresent(refusal -> ctx.out().println(refusal));
     }
 
     @Override

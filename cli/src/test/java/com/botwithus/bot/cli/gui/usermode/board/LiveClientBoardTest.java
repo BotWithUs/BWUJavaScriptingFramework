@@ -20,6 +20,7 @@ import com.botwithus.bot.core.runtime.RunnerLiveness;
 import com.botwithus.bot.core.runtime.ScriptProfiler;
 import com.botwithus.bot.core.runtime.ScriptRunner;
 import com.botwithus.bot.core.runtime.ScriptRuntime;
+import com.botwithus.bot.core.runtime.StartOutcome;
 import com.botwithus.bot.core.sdn.InstalledScriptsLedger;
 import com.botwithus.bot.core.sdn.SdnCatalogueRefresher;
 import com.botwithus.bot.core.sdn.SdnCatalogueResult;
@@ -29,6 +30,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Instant;
@@ -179,8 +183,25 @@ class LiveClientBoardTest {
 
         verify(conn.getRuntime()).stopScript("Walk to Flag");
         verify(conn.getRuntime(), never()).stopScript("Location Probe");
-        verify(probe).start();
-        verify(walk, never()).start();
+        verify(probe).requestStart();
+        verify(walk, never()).requestStart();
+        verify(ctx, never()).out();
+    }
+
+    // Fails if the button does nothing and says nothing for a script that only a reload brings back.
+    @Test
+    void run_ofACopyThatWasUnloaded_saysWhyItDidNotStart() {
+        ByteArrayOutputStream said = new ByteArrayOutputStream();
+        when(ctx.out()).thenReturn(new PrintStream(said, true, StandardCharsets.UTF_8));
+        ScriptRunner unloaded = runner("Location Probe", false);
+        when(unloaded.requestStart()).thenReturn(new StartOutcome.Removed(false));
+        ClientKey account = registry.connect(connection(unloaded), UUID, "Kestrel Moor");
+
+        board.actions().runScript(account, "Location Probe");
+
+        assertEquals("Can't start Location Probe on " + PIPE
+                + ": this copy of the script was unloaded. Reload scripts, then start it again.",
+                said.toString(StandardCharsets.UTF_8).strip());
     }
 
     // Fails if each reader rebuilds the cards (3 readings), or if a frame keeps the last one's (still running).
@@ -351,6 +372,7 @@ class LiveClientBoardTest {
         RunnerLiveness liveness = new RunnerLiveness();
         when(r.getScriptName()).thenReturn(name);
         when(r.isRunning()).thenReturn(running);
+        when(r.requestStart()).thenReturn(new StartOutcome.Started());
         when(r.lastStartedAt()).thenReturn(running ? Instant.now() : null);
         when(r.livenessState()).thenReturn(liveness);
         when(r.liveness()).thenAnswer(call -> liveness.get());

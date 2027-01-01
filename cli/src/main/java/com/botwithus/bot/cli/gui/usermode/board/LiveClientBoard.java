@@ -9,6 +9,7 @@ import com.botwithus.bot.cli.AutoStartManager;
 import com.botwithus.bot.cli.CliContext;
 import com.botwithus.bot.cli.sdn.StoreRegistrar;
 import com.botwithus.bot.cli.Connection;
+import com.botwithus.bot.cli.StartRefusal;
 import com.botwithus.bot.cli.clients.ClientLifecycle;
 import com.botwithus.bot.cli.clients.ClientRecord;
 import com.botwithus.bot.cli.clients.ClientRegistry;
@@ -430,7 +431,10 @@ public final class LiveClientBoard implements ClientBoard {
 
         @Override
         public void runScript(ClientKey client, String scriptName) {
-            runnerOf(client, scriptName).filter(runner -> !runner.isRunning()).ifPresent(ScriptRunner::start);
+            runnerOf(client, scriptName).filter(runner -> !runner.isRunning())
+                    .map(ScriptRunner::requestStart)
+                    .flatMap(outcome -> StartRefusal.of(outcome, scriptName, pipeOf(client).orElse("its client")))
+                    .ifPresent(refusal -> ctx.out().println(refusal));
         }
 
         /** Returns at once: tearing down and reopening the pipe runs on the command executor. */

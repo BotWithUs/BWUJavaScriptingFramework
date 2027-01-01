@@ -2,6 +2,7 @@ package com.botwithus.bot.cli.groups;
 
 import com.botwithus.bot.api.BotScript;
 import com.botwithus.bot.cli.StartRefusal;
+import com.botwithus.bot.core.runtime.JarLoadOutcome;
 import com.botwithus.bot.core.runtime.ScriptRunner;
 import com.botwithus.bot.core.runtime.ScriptRuntime;
 import com.botwithus.bot.core.runtime.StartOutcome;
@@ -134,7 +135,10 @@ public final class StartWhenBackDrain {
         if (runner.isPresent()) {
             return runner;
         }
-        scripts.get().forEach(runtime::registerScript);
+        // Only this one: another may have a copy here that was unloaded and has not ended yet.
+        scripts.get().stream()
+                .filter(copy -> JarLoadOutcome.nameOf(copy).equalsIgnoreCase(script))
+                .forEach(runtime::registerScript);
         return loaded(runtime, script);
     }
 

@@ -234,4 +234,15 @@ class StartWhenBackDrainTest {
         assertEquals(List.of("[StartWhenBack] Still waiting to start Woodcutter on " + PIPE
                 + ": its scripts were just unloaded."), reports);
     }
+
+    @Test
+    void onlyTheQueuedScriptIsLoaded_howeverItsNameIsWritten() {
+        StartWhenBackQueue queue = queue();
+        queue.enqueue(UUID_A, "woodcutter", AT);
+
+        drain(queue, List.of(new Fletcher(), new Woodcutter())).drain(PIPE, UUID_A);
+
+        assertEquals(List.of("Woodcutter"), runtime.getRunners().stream().map(ScriptRunner::getScriptName).toList());
+        assertTrue(runtime.findRunner("Woodcutter").isRunning());
+    }
 }
