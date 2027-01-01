@@ -10,6 +10,7 @@ import com.botwithus.bot.api.script.ScriptInfo;
 import com.botwithus.bot.api.script.ScriptManager;
 import com.botwithus.bot.api.script.ScriptScheduler;
 import com.botwithus.bot.core.runtime.LocalScriptLoader;
+import com.botwithus.bot.core.runtime.ManifestCategory;
 import com.botwithus.bot.core.runtime.ScriptRunner;
 import com.botwithus.bot.core.runtime.ScriptRuntime;
 import com.botwithus.bot.core.runtime.StartOutcome;
@@ -210,7 +211,7 @@ public class ScriptManagerImpl implements ScriptManager {
                 m != null ? m.version() : "?",
                 m != null && !m.author().isEmpty() ? m.author() : "unknown",
                 m != null && !m.description().isEmpty() ? m.description() : "",
-                m != null ? m.category() : ScriptCategory.UNCATEGORIZED,
+                m != null ? ManifestCategory.of(m) : ScriptCategory.UNCATEGORIZED,
                 runner.isRunning(),
                 runner.getScript().getClass().getName()
         );

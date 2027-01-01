@@ -2,9 +2,7 @@ package com.botwithus.bot.cli.gui.usermode.board;
 
 import com.botwithus.bot.api.BotScript;
 import com.botwithus.bot.api.ScriptManifest;
-import com.botwithus.bot.api.config.ConfigField;
 import com.botwithus.bot.api.runtime.ReconnectState;
-import com.botwithus.bot.api.ui.ScriptUI;
 import com.botwithus.bot.cli.AutoStartManager;
 import com.botwithus.bot.cli.CliContext;
 import com.botwithus.bot.cli.sdn.StoreRegistrar;
@@ -15,6 +13,7 @@ import com.botwithus.bot.cli.clients.ClientRegistry;
 import com.botwithus.bot.cli.events.ClientKey;
 import com.botwithus.bot.cli.report.ReportSubject;
 import com.botwithus.bot.cli.management.ManagedLinks;
+import com.botwithus.bot.cli.gui.inspector.ScriptCode;
 import com.botwithus.bot.cli.settings.SettingKeys;
 import com.botwithus.bot.core.pipe.PipeClient;
 import com.botwithus.bot.core.rpc.ReconnectController;
@@ -29,6 +28,7 @@ import com.botwithus.bot.core.sdn.StoreCopies;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.lang.annotation.AnnotationFormatError;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -88,9 +88,14 @@ public final class LiveClientBoard implements ClientBoard {
     /** Opens the report dialog; a no-op until {@link #setReportOpener} is called. */
     private Consumer<ReportSubject> reportOpener = subject -> { };
 
-    /** One load of the installed scripts; the entry keys index {@code scripts}. */
-    private record Catalog(List<BotScript> scripts, List<ScriptEntry> entries, List<LocalScript> locals) {
-        static final Catalog EMPTY = new Catalog(List.of(), List.of(), List.of());
+    /**
+     * One load of the installed scripts.
+     *
+     * @param entries every script, as the picker lists it; an entry's key is its index
+     * @param locals  the ones that can be started, each under its entry's key
+     */
+    private record Catalog(List<ScriptEntry> entries, List<LocalScript> locals) {
+        static final Catalog EMPTY = new Catalog(List.of(), List.of());
     }
 
     /** What one frame reads once and every card shares. */
@@ -279,7 +284,7 @@ public final class LiveClientBoard implements ClientBoard {
         try {
             List<BotScript> all = new ArrayList<>(ctx.loadScripts());
             all.addAll(ctx.loadBlueprints());
-            loadedCatalog = catalogOf(List.copyOf(all));
+            loadedCatalog = catalogOf(all);
         } catch (RuntimeException e) {
             log.warn("Loading the script catalogue failed; keeping the previous one: {}", e.toString());
         }
@@ -289,29 +294,37 @@ public final class LiveClientBoard implements ClientBoard {
         List<ScriptEntry> entries = new ArrayList<>();
         List<LocalScript> locals = new ArrayList<>();
         for (int i = 0; i < scripts.size(); i++) {
-            ScriptInfo info = infoOf(scripts.get(i));
-            entries.add(new ScriptEntry(i, info));
-            locals.add(new LocalScript(i, scripts.get(i), info.name()));
+            BotScript script = scripts.get(i);
+            Optional<String> name = readableName(script);
+            entries.add(new ScriptEntry(i, infoOf(script, name)));
+            if (name.isPresent()) {
+                locals.add(new LocalScript(i, script, name.get()));
+            }
         }
-        return new Catalog(scripts, List.copyOf(entries), List.copyOf(locals));
+        return new Catalog(List.copyOf(entries), List.copyOf(locals));
     }
 
     /**
      * The script behind a picker row. A reload can land while the picker is open,
      * so the row's key is trusted only while it still names the same script; if
-     * the list shifted, the script is found by name instead.
+     * the list shifted, the script is found by name instead. Empty, and logged, for
+     * a script that is gone or whose name cannot be read: no runtime can register
+     * the latter.
      */
     private Optional<BotScript> scriptFor(ScriptEntry entry) {
         Catalog current = loadedCatalog;
         int key = entry.key();
-        if (key >= 0 && key < current.scripts().size()
-                && current.entries().get(key).info().name().equals(entry.info().name())) {
-            return Optional.of(current.scripts().get(key));
-        }
-        return current.locals().stream()
-                .filter(local -> local.name().equals(entry.info().name()))
+        String name = entry.info().name();
+        boolean isSameRow = key >= 0 && key < current.entries().size()
+                && current.entries().get(key).info().name().equals(name);
+        Optional<BotScript> found = current.locals().stream()
+                .filter(local -> isSameRow ? local.key() == key : local.name().equals(name))
                 .map(LocalScript::script)
                 .findFirst();
+        if (found.isEmpty()) {
+            log.warn("Did not start {}: it is no longer in the scripts folder, or its name cannot be read.", name);
+        }
+        return found;
     }
 
     @Override
@@ -347,9 +360,19 @@ public final class LiveClientBoard implements ClientBoard {
         return infoOf(runner.getScript(), runner.getManifest(), runner.getScriptName());
     }
 
-    private static ScriptInfo infoOf(BotScript script) {
-        ScriptManifest manifest = script.getClass().getAnnotation(ScriptManifest.class);
-        return infoOf(script, manifest, nameOf(script));
+    /** @param name the script's {@link #readableName}; without one, no other detail is read from its manifest */
+    private static ScriptInfo infoOf(BotScript script, Optional<String> name) {
+        return name.map(n -> infoOf(script, script.getClass().getAnnotation(ScriptManifest.class), n))
+                .orElseGet(() -> infoOf(script, null, script.getClass().getName()));
+    }
+
+    /** {@link #nameOf}, or empty when reading it fails, as it also does for a runtime asked to register the script. */
+    private static Optional<String> readableName(BotScript script) {
+        try {
+            return Optional.of(nameOf(script));
+        } catch (RuntimeException | LinkageError | AnnotationFormatError e) {
+            return Optional.empty();
+        }
     }
 
     /** The name the runtime registers {@code script} under: its manifest name, else its class name. */
@@ -359,35 +382,11 @@ public final class LiveClientBoard implements ClientBoard {
     }
 
     private static ScriptInfo infoOf(BotScript script, ScriptManifest manifest, String name) {
-        return ScriptInfo.of(manifest, name, safeFields(script).size(), safeHasUi(script));
-    }
-
-    /** Script code: a throwing {@code getConfigFields()} must not take the frame down. */
-    private static List<ConfigField> safeFields(BotScript script) {
         if (script == null) {
-            return List.of();
+            return ScriptInfo.of(manifest, name, 0, false);
         }
-        try {
-            List<ConfigField> fields = script.getConfigFields();
-            return fields != null ? fields : List.of();
-        } catch (RuntimeException e) {
-            log.debug("getConfigFields() threw for {}: {}", script.getClass().getName(), e.toString());
-            return List.of();
-        }
-    }
-
-    /** Script code: a throwing {@code getUI()} reads as "no UI" rather than escaping the frame. */
-    private static boolean safeHasUi(BotScript script) {
-        if (script == null) {
-            return false;
-        }
-        try {
-            ScriptUI ui = script.getUI();
-            return ui != null;
-        } catch (RuntimeException e) {
-            log.debug("getUI() threw for {}: {}", script.getClass().getName(), e.toString());
-            return false;
-        }
+        return ScriptInfo.of(manifest, name, ScriptCode.fields(script::getConfigFields, name).size(),
+                ScriptCode.ui(script::getUI, name) != null);
     }
 
     // ── Lookups ────────────────────────────────────────────────────────────

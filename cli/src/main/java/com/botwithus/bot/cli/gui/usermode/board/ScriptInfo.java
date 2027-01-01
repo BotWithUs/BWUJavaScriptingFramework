@@ -2,7 +2,9 @@ package com.botwithus.bot.cli.gui.usermode.board;
 
 import com.botwithus.bot.api.ScriptCategory;
 import com.botwithus.bot.api.ScriptManifest;
+import com.botwithus.bot.core.runtime.ManifestCategory;
 
+import java.lang.annotation.AnnotationFormatError;
 import java.util.Locale;
 
 /**
@@ -23,16 +25,23 @@ public record ScriptInfo(
         boolean hasCustomUi) {
 
     /**
-     * A script's details from its manifest, or blank ones when it has none.
+     * A script's details from its manifest, or blank ones when it has none or this host
+     * cannot read them. Never throws, so a script built for another version costs no more
+     * than its own details.
      *
      * @param name the name the runtime registers the script under
      */
     public static ScriptInfo of(ScriptManifest manifest, String name, int settingsCount, boolean hasCustomUi) {
+        ScriptInfo blank = new ScriptInfo(name, "", "", ScriptCategory.UNCATEGORIZED, "", settingsCount, hasCustomUi);
         if (manifest == null) {
-            return new ScriptInfo(name, "", "", ScriptCategory.UNCATEGORIZED, "", settingsCount, hasCustomUi);
+            return blank;
         }
-        return new ScriptInfo(name, manifest.author(), manifest.version(), manifest.category(),
-                manifest.description(), settingsCount, hasCustomUi);
+        try {
+            return new ScriptInfo(name, manifest.author(), manifest.version(), ManifestCategory.of(manifest),
+                    manifest.description(), settingsCount, hasCustomUi);
+        } catch (RuntimeException | LinkageError | AnnotationFormatError e) {
+            return blank;
+        }
     }
 
     /** "by Author · v1.0", skipping whichever half is blank. */

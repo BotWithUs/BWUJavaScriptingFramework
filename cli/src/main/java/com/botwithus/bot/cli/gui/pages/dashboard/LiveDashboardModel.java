@@ -1,7 +1,5 @@
 package com.botwithus.bot.cli.gui.pages.dashboard;
 
-import com.botwithus.bot.api.ScriptCategory;
-import com.botwithus.bot.api.ScriptManifest;
 import com.botwithus.bot.api.runtime.LastCrash;
 import com.botwithus.bot.api.runtime.ReconnectState;
 import com.botwithus.bot.cli.CliContext;
@@ -15,6 +13,7 @@ import com.botwithus.bot.cli.events.HostEvent;
 import com.botwithus.bot.cli.gui.runners.RunnerReading;
 import com.botwithus.bot.cli.gui.runners.RunnerStatus;
 import com.botwithus.bot.cli.gui.usermode.board.ClientActions;
+import com.botwithus.bot.cli.gui.usermode.board.ScriptInfo;
 import com.botwithus.bot.cli.log.LogEntry;
 import com.botwithus.bot.cli.output.AnsiCodes;
 import com.botwithus.bot.cli.settings.HostSettings;
@@ -190,13 +189,11 @@ public final class LiveDashboardModel implements DashboardModel {
     private RunnerRow row(ClientKey client, String label, ScriptRunner runner) {
         ScriptProfiler p = runner.getProfiler();
         RunnerStatus status = RunnerReading.of(runner).status();
-        ScriptManifest manifest = runner.getManifest();
-        String version = manifest != null ? manifest.version() : "";
-        ScriptCategory category = manifest != null ? manifest.category() : ScriptCategory.UNCATEGORIZED;
         String script = runner.getScriptName();
+        ScriptInfo info = ScriptInfo.of(runner.getManifest(), script, 0, false);
         Optional<Instant> stalledSince = status == RunnerStatus.STALLED
                 ? latest(client, e -> stalledAt(e, script)) : Optional.empty();
-        return new RunnerRow(new RunnerRef(client, script), label, version, category, status,
+        return new RunnerRow(new RunnerRef(client, script), label, info.version(), info.category(), status,
                 p.getLoopCount(), p.avgLoopMs(), ms(p.getLastLoopNanos()), ms(p.getMaxLoopNanos()),
                 p.recentLoopNanos(), runner.health().totalCrashes(), stalledSince, hasSettings(runner));
     }
