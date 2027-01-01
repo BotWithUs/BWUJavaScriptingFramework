@@ -4,10 +4,6 @@ import com.botwithus.bot.cli.CliContext;
 import com.botwithus.bot.cli.TestContexts;
 import com.botwithus.bot.cli.events.HostEvent.ScriptLoadFailed;
 import com.botwithus.bot.cli.groups.GroupId;
-import com.botwithus.bot.cli.gui.Controls;
-import com.botwithus.bot.cli.gui.HostIni;
-import com.botwithus.bot.cli.gui.Motion;
-import com.botwithus.bot.cli.gui.UiFonts;
 import com.botwithus.bot.cli.gui.usermode.board.LiveClientBoard;
 import com.botwithus.bot.cli.scripts.AfterReload;
 import com.botwithus.bot.core.sdn.InstalledScriptsLedger;
@@ -15,13 +11,8 @@ import com.botwithus.bot.core.sdn.SdnCatalogueRefresher;
 import com.botwithus.bot.core.sdn.SdnCatalogueResult;
 import com.botwithus.bot.core.sdn.SdnInstaller;
 
-import imgui.ImFont;
 import imgui.ImGui;
-import imgui.ImGuiIO;
-import imgui.flag.ImGuiBackendFlags;
 import imgui.flag.ImGuiPopupFlags;
-import imgui.internal.ImGuiContext;
-import imgui.type.ImInt;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -60,11 +51,6 @@ class GroupsPageScriptListTest {
     /** In the folder from the start. */
     private static final String COOK = "Cook";
     private static final String MINER = "Miner";
-    private static final float WIDTH = 1200f;
-    private static final float HEIGHT = 800f;
-    private static final float FRAME_SECONDS = 1f / 60f;
-    /** Any non-zero id: there is no renderer to bind it. */
-    private static final long FONT_TEXTURE = 7L;
     private static final double MID_JITTER = 0.5;
     private static final int FRAMES = 30;
 
@@ -75,7 +61,7 @@ class GroupsPageScriptListTest {
     /** Load passes over the scripts folder; every way to load it goes through the one counted here. */
     private final AtomicInteger loads = new AtomicInteger();
     private String previousScriptsDir;
-    private ImGuiContext imgui;
+    private HeadlessImGui imgui;
     private FolderScripts jars;
     private CliContext ctx;
     private LiveGroupsModel model;
@@ -97,14 +83,15 @@ class GroupsPageScriptListTest {
         group = TestContexts.createGroup(ctx, "Woodcutters");
         TestContexts.addMember(ctx, "Woodcutters", UUID);
         model = new LiveGroupsModel(ctx, board()::catalog, commands::add);
-        page = new GroupsPage(controls(), model);
+        imgui = new HeadlessImGui();
+        page = new GroupsPage(imgui.controls(), model);
         runCommands();
         loads.set(0);
     }
 
     @AfterEach
     void closeTheHost() {
-        ImGui.destroyContext(imgui);
+        imgui.close();
         if (previousScriptsDir == null) {
             System.clearProperty(SCRIPTS_DIR_PROPERTY);
         } else {
@@ -210,20 +197,48 @@ class GroupsPageScriptListTest {
         assertEquals(List.of("Cook 1.0", "Miner"), listed());
     }
 
+    @Test
+    void aScriptWhoseNameCannotBeRead_isListedByItsClass_andNotStarted() throws IOException {
+        jars.putWithoutName(MINER);
+
+        openDialog();
+        frames(2);
+
+        assertEquals(List.of("Cook 1.0", FolderScripts.CLASS_NAME + " 1.0"), listed());
+        assertNotStarted(FolderScripts.CLASS_NAME);
+    }
+
+    @Test
+    void aScriptWithAnAnnotationThatFailsToLoad_isListedByItsClass_andNotStarted() throws IOException {
+        jars.putWithFailingAnnotation(MINER);
+
+        openDialog();
+        frames(2);
+
+        assertEquals(List.of("Cook 1.0", FolderScripts.CLASS_NAME), listed());
+        assertNotStarted(FolderScripts.CLASS_NAME);
+    }
+
+    /** A start left waiting for a name no client can register would wait for ever. */
+    private void assertNotStarted(String script) {
+        model.startScript(group, script, BusyChoice.SWITCH);
+        frames(1);
+
+        assertEquals(List.of(), ctx.getStartWhenBackQueue().all());
+        assertTrue(model.notice().filter(Notice::isProblem).isPresent(), "the user is told");
+    }
+
     private void openDialog() {
+        int before = loads.get();
         page.startDialog().open(group);
+        assertEquals(before, loads.get(), "a load on the render thread");
     }
 
     /** Draws {@code count} frames, letting the command executor catch up after each. */
     private void frames(int count) {
         for (int i = 0; i < count; i++) {
             int before = loads.get();
-            ImGui.newFrame();
-            ImGui.setNextWindowSize(WIDTH, HEIGHT);
-            ImGui.begin("host");
-            page.render();
-            ImGui.end();
-            ImGui.render();
+            imgui.frame(page::render);
             assertEquals(before, loads.get(), "a load on the render thread");
             runCommands();
         }
@@ -233,7 +248,14 @@ class GroupsPageScriptListTest {
     private void runCommands() {
         List<Runnable> waiting = List.copyOf(commands);
         commands.clear();
-        waiting.forEach(Runnable::run);
+        for (Runnable command : waiting) {
+            try {
+                command.run();
+            } catch (LinkageError e) {
+                // A load that meets a script it cannot link ends this way, and the executor goes on.
+                assertTrue(loads.get() > 0, e::toString);
+            }
+        }
     }
 
     private static boolean isDialogOpen() {
@@ -255,19 +277,5 @@ class GroupsPageScriptListTest {
                 InstantSource.system(), () -> MID_JITTER);
         return new LiveClientBoard(ctx, id -> { }, Clock.systemUTC(), catalogue,
                 new SdnInstaller(dir, new InstalledScriptsLedger(dir, InstantSource.system())), commands::add);
-    }
-
-    private Controls controls() {
-        imgui = ImGui.createContext();
-        HostIni.attach(Path.of("build", "groups-page-script-list-never-written.ini"));
-        ImGuiIO io = ImGui.getIO();
-        io.setDisplaySize(WIDTH, HEIGHT);
-        io.setDeltaTime(FRAME_SECONDS);
-        io.setBackendFlags(ImGuiBackendFlags.RendererHasVtxOffset);
-        ImFont font = io.getFonts().addFontDefault();
-        io.getFonts().getTexDataAsRGBA32(new ImInt(), new ImInt());
-        io.getFonts().setTexID(FONT_TEXTURE);
-        return new Controls(new UiFonts(font, font, font, font, font, font, font, font, font),
-                Motion.full(Motion.FrameClock.imGui()));
     }
 }

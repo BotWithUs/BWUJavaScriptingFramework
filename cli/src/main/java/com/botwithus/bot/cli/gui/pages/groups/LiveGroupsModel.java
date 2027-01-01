@@ -98,12 +98,32 @@ public final class LiveGroupsModel implements GroupsModel {
 
     /** A manifest this host cannot read in full, such as one with a newer category, leaves just the name. */
     private static ScriptInfo infoOf(BotScript script) {
-        String name = JarLoadOutcome.nameOf(script);
+        String name = registeredName(script).orElseGet(() -> script.getClass().getSimpleName());
         try {
             return ScriptInfo.of(script.getClass().getAnnotation(ScriptManifest.class), name, 0, false);
-        } catch (RuntimeException e) {
+        } catch (RuntimeException | LinkageError e) {
             return ScriptInfo.of(null, name, 0, false);
         }
+    }
+
+    /**
+     * The name a client registers {@code script} under. Empty when reading it fails, which
+     * it also does for a client, so such a script can never be registered or started.
+     */
+    private static Optional<String> registeredName(BotScript script) {
+        try {
+            return Optional.of(JarLoadOutcome.nameOf(script));
+        } catch (RuntimeException | LinkageError e) {
+            return Optional.empty();
+        }
+    }
+
+    /** Whether {@code script} is only what {@link #catalog()} calls a script whose own name cannot be read. */
+    private boolean isUnreadable(String script) {
+        List<BotScript> scripts = ctx.getLastLoadReport().scripts();
+        return scripts.stream().noneMatch(s -> registeredName(s).filter(script::equals).isPresent())
+                && scripts.stream().anyMatch(s -> registeredName(s).isEmpty()
+                        && s.getClass().getSimpleName().equals(script));
     }
 
     @Override
@@ -190,6 +210,11 @@ public final class LiveGroupsModel implements GroupsModel {
     @Override
     public void startScript(GroupId id, String script, BusyChoice choice) {
         commands.execute(() -> store().get(id).ifPresent(group -> {
+            if (isUnreadable(script)) {
+                tell(Notice.problem("Could not start " + script + ": its script details cannot be read."
+                        + " Rebuild the script, then reload."));
+                return;
+            }
             StartPlan plan = StartPlan.of(group, reader.read(), script, choice);
             if (plan.stopsOthers()) {
                 plan.busy().forEach(member -> stopOthers(member, script));
