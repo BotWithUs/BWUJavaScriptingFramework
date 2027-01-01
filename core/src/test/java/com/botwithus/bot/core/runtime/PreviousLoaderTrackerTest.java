@@ -3,9 +3,13 @@ package com.botwithus.bot.core.runtime;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.CleanupMode;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
+import java.lang.module.Configuration;
+import java.lang.module.ModuleFinder;
+import java.lang.ref.WeakReference;
 import java.net.URL;
 import java.net.URLClassLoader;
 import java.nio.charset.StandardCharsets;
@@ -17,19 +21,19 @@ import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class PreviousLoaderTrackerTest {
 
     private static final String MARKER = "marker.txt";
 
-    @TempDir
+    /** A pinned layer keeps its JAR open for good, so what is in use is left behind. */
+    @TempDir(cleanup = CleanupMode.NEVER)
     Path tempDir;
 
     /**
-     * Every loader a test opened. A pinned loader deliberately survives
-     * {@code closeAll}, and on Windows a loader that has opened its JAR keeps a
+     * Every loader a test opened. A loader still in use deliberately survives
+     * {@code closeUnused}, and on Windows a loader that has opened its JAR keeps a
      * handle on it — which would then defeat {@code @TempDir}'s cleanup.
      * Closing them here is the test harness doing what production deliberately
      * does not.
@@ -41,6 +45,7 @@ class PreviousLoaderTrackerTest {
         for (URLClassLoader loader : opened) {
             loader.close();
         }
+        GcWaits.deleteUnused(tempDir);
     }
 
     /** A one-entry JAR, so a loader over it has something real to resolve. */
@@ -68,51 +73,58 @@ class PreviousLoaderTrackerTest {
         return loader.findResource(MARKER) != null;
     }
 
-    @Test
-    @DisplayName("an unpinned loader is closed on reload")
-    void closesUnpinnedLoaders() throws IOException {
-        PreviousLoaderTracker tracker = new PreviousLoaderTracker();
-        URLClassLoader loader = loaderOver("plain.jar");
-        assertTrue(canStillRead(loader), "sanity: the loader resolves before closeAll");
-        tracker.add(loader);
-
-        tracker.closeAll();
-
-        assertFalse(canStillRead(loader), "a loader with no live thread should be closed as before");
+    /** What a layer with no modules is defined from; only its reachability matters here. */
+    private static Configuration resolved() {
+        return ModuleLayer.boot().configuration().resolve(ModuleFinder.of(), ModuleFinder.of(), List.of());
     }
 
     @Test
-    @DisplayName("a pinned loader survives reload")
-    void keepsPinnedLoadersOpen() throws IOException {
-        // Deliberately leaking the loader is the lesser evil: closing it under a
-        // live script thread gives that thread NoClassDefFoundError on its next
-        // class load. What leaks with it is a staged copy, not the JAR the
-        // scripter rebuilds — see ScriptJarStaging.
+    @DisplayName("a loader stays open while its layer is in use, and is closed after")
+    void closesALoaderOnceItsLayerIsGone() throws IOException {
         PreviousLoaderTracker tracker = new PreviousLoaderTracker();
-        URLClassLoader loader = loaderOver("pinned.jar");
-        tracker.add(loader);
-        tracker.pin(loader);
+        URLClassLoader loader = loaderOver("used.jar");
+        List<Configuration> inUse = new ArrayList<>(List.of(resolved()));
+        WeakReference<Configuration> gone = new WeakReference<>(resolved());
+        tracker.add(loader, inUse.getFirst());
 
-        tracker.closeAll();
+        assertTrue(GcWaits.isCollected(gone));
+        tracker.closeUnused();
+        assertTrue(canStillRead(loader), "its layer is still in use");
 
-        assertTrue(canStillRead(loader),
-                "a loader whose script thread is still running must stay open");
+        inUse.clear();
+        assertTrue(GcWaits.until(() -> {
+            tracker.closeUnused();
+            return !canStillRead(loader);
+        }), "nothing uses it any more");
     }
 
     @Test
-    @DisplayName("pinning one loader doesn't spare the others")
-    void pinIsPerLoader() throws IOException {
+    @DisplayName("pinning a script's loader keeps that loader's parent open")
+    void pinKeepsTheParentOpen() throws Exception {
         PreviousLoaderTracker tracker = new PreviousLoaderTracker();
-        URLClassLoader pinned = loaderOver("keep.jar");
-        URLClassLoader ordinary = loaderOver("drop.jar");
-        tracker.add(pinned);
-        tracker.add(ordinary);
-        tracker.pin(pinned);
+        Path modules = Files.createDirectories(tempDir.resolve("modules"));
+        LibraryJars.library(modules, tempDir.resolve("work"), 1);
+        URLClassLoader pinned = loaderOver("pinned.jar");
+        URLClassLoader ordinary = loaderOver("ordinary.jar");
+        tracker.pin(scriptLoaderOver(modules, pinned, tracker));
+        scriptLoaderOver(modules, ordinary, tracker);
 
-        tracker.closeAll();
+        assertTrue(GcWaits.until(() -> {
+            tracker.closeUnused();
+            return !canStillRead(ordinary);
+        }), "nothing uses the ordinary one any more");
 
-        assertTrue(canStillRead(pinned));
-        assertFalse(canStillRead(ordinary));
+        assertTrue(canStillRead(pinned), "a script thread that cannot be killed may still use it");
+    }
+
+    /** The loader of a layer like a script's, with a class loaded, whose parent {@code tracker} holds. */
+    private static ClassLoader scriptLoaderOver(Path modules, URLClassLoader parent, PreviousLoaderTracker tracker)
+            throws ClassNotFoundException {
+        Configuration resolved = ModuleLayer.boot().configuration()
+                .resolve(ModuleFinder.of(modules), ModuleFinder.of(), List.of("pantry"));
+        tracker.add(parent, resolved);
+        return ModuleLayer.boot().defineModulesWithOneLoader(resolved, parent)
+                .findLoader("pantry").loadClass("pantry.Pantry").getClassLoader();
     }
 
     @Test

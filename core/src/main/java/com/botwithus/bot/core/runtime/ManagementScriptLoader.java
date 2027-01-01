@@ -39,8 +39,8 @@ public final class ManagementScriptLoader {
     private static final ScriptJarStaging staging = new ScriptJarStaging(MANAGEMENT_DIR);
 
     /**
-     * Pins the classloader that defined {@code script} so no later reload closes
-     * it. See {@link LocalScriptLoader#pinLoaderOf} — same contract, separate
+     * Pins the classloader that defined {@code script}, and with it the files it
+     * loads from. See {@link LocalScriptLoader#pinLoaderOf} — same contract, separate
      * tracker, because each loader owns its own.
      */
     static void pinLoaderOf(ManagementScript script) {
@@ -101,7 +101,7 @@ public final class ManagementScriptLoader {
             return ManagementLoadReport.EMPTY;
         }
 
-        previousLoaders.closeAll();
+        previousLoaders.closeUnused();
 
         List<Path> jars = listJars(managementDir);
         if (jars.isEmpty()) {
@@ -110,7 +110,13 @@ public final class ManagementScriptLoader {
         }
         log.info("Found {} JAR(s) in {}", jars.size(), managementDir.toAbsolutePath());
 
-        ScriptJarStaging.Staged staged = staging.stage(jars, managementDir);
+        try (ScriptJarStaging.Staged staged = staging.stage(jars, managementDir)) {
+            return loadStaged(staged, jars);
+        }
+    }
+
+    /** Loads every JAR that {@code staged} holds a loadable copy of, and reports the others. */
+    private static ManagementLoadReport loadStaged(ScriptJarStaging.Staged staged, List<Path> jars) {
         StagedModules.Probe probe = StagedModules.probe(staged, jars);
         List<ManagementLoadResult> results = new ArrayList<>();
         probe.rejected().forEach((jar, error) -> {
@@ -154,8 +160,8 @@ public final class ManagementScriptLoader {
         Path jar = staged.sourceOf(Path.of(location.get()));
         List<String> diagnostics = List.of();
         try {
-            Configuration cfg = bootLayer.configuration().resolve(
-                    finder, ModuleFinder.of(), Collections.singleton(name));
+            Configuration cfg = staged.keptFor(bootLayer.configuration().resolve(
+                    finder, ModuleFinder.of(), Collections.singleton(name)));
             diagnostics = HostInternalsCheck.inspect(cfg, name, HostInternalsCheck.stagedJarOf(staged), log::warn)
                     .map(HostInternalsCheck.Reach::message)
                     .stream()
@@ -171,7 +177,7 @@ public final class ManagementScriptLoader {
     private static List<ManagementLoadResult> defineAndLoad(URI location, String name, Configuration cfg,
                                                             ModuleLayer bootLayer, Path jar) throws IOException {
         URLClassLoader classLoader = new URLClassLoader(new URL[]{location.toURL()});
-        previousLoaders.add(classLoader);
+        previousLoaders.add(classLoader, cfg);
         ModuleLayer layer = bootLayer.defineModulesWithOneLoader(cfg, classLoader);
 
         List<ManagementLoadResult> results = new ArrayList<>();

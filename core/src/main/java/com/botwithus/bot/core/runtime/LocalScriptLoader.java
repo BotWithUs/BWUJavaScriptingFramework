@@ -38,7 +38,7 @@ public final class LocalScriptLoader {
     private static final String USER_CONFIG_DIR_NAME = ".botwithus";
 
     /**
-     * Track classloaders from previous loads so we can close them on reload.
+     * Track classloaders from previous loads so we can close them once unused.
      * The tracker is encapsulated in a typed helper so the mutable state is
      * not a raw list scattered across this class.
      */
@@ -54,8 +54,8 @@ public final class LocalScriptLoader {
     private LocalScriptLoader() {}
 
     /**
-     * Pins the classloader that defined {@code script} so no later reload
-     * closes it. Called by {@link ScriptRuntime} when a runner is abandoned:
+     * Pins the classloader that defined {@code script}, and with it the files
+     * it loads from. Called by {@link ScriptRuntime} when a runner is abandoned:
      * the script's thread is still alive and can't be killed, so its loader
      * must outlive it. The script instance is its own provenance — no separate
      * runner-to-loader bookkeeping is needed.
@@ -164,7 +164,7 @@ public final class LocalScriptLoader {
             return LoadReport.EMPTY;
         }
 
-        previousLoaders.closeAll();
+        previousLoaders.closeUnused();
 
         List<Path> jars = listJars(scriptsDir);
         if (jars.isEmpty()) {
@@ -173,7 +173,9 @@ public final class LocalScriptLoader {
         }
         log.info("Found {} JAR(s) in {}", jars.size(), scriptsDir.toAbsolutePath());
 
-        return loadStaged(staging.stage(jars, scriptsDir), jars);
+        try (ScriptJarStaging.Staged staged = staging.stage(jars, scriptsDir)) {
+            return loadStaged(staged, jars);
+        }
     }
 
     /**
@@ -248,8 +250,8 @@ public final class LocalScriptLoader {
 
         List<String> diagnostics = List.of();
         try {
-            Configuration cfg = bootLayer.configuration().resolve(
-                    finder, ModuleFinder.of(), Collections.singleton(name));
+            Configuration cfg = staged.keptFor(bootLayer.configuration().resolve(
+                    finder, ModuleFinder.of(), Collections.singleton(name)));
             diagnostics = HostInternalsCheck.inspect(cfg, name, HostInternalsCheck.stagedJarOf(staged), log::warn)
                     .map(HostInternalsCheck.Reach::message)
                     .stream()
@@ -281,7 +283,7 @@ public final class LocalScriptLoader {
         String name = ref.descriptor().name();
         URL jarURL = ref.location().orElseThrow().toURL();
         URLClassLoader classLoader = new URLClassLoader(new URL[]{jarURL});
-        previousLoaders.add(classLoader);
+        previousLoaders.add(classLoader, cfg);
         ModuleLayer layer = bootLayer.defineModulesWithOneLoader(cfg, classLoader);
 
         Optional<Module> module = layer.findModule(name);
