@@ -5,8 +5,10 @@ import com.botwithus.bot.api.ScriptContext;
 import com.botwithus.bot.api.script.ManagementContext;
 import com.botwithus.bot.api.script.ManagementScript;
 
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
+import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
@@ -33,6 +35,12 @@ public final class ScriptWaits {
             assertTrue(System.nanoTime() < deadline, failure);
             Thread.sleep(POLL_MS);
         }
+    }
+
+    /** The live threads called {@code name}. */
+    static Set<Thread> threadsNamed(String name) {
+        return Thread.getAllStackTraces().keySet().stream()
+                .filter(thread -> thread.getName().equals(name)).collect(Collectors.toSet());
     }
 
     /**

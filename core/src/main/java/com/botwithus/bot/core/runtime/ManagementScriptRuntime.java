@@ -39,6 +39,9 @@ public class ManagementScriptRuntime {
     private final List<ManagementScriptRunner> runners = new CopyOnWriteArrayList<>();
     /** Runners whose threads refused to drain; kept visible rather than dropped. */
     private final List<ManagementScriptRunner> quarantined = new CopyOnWriteArrayList<>();
+    /** Held to publish a runner, and while {@link #stopAll} decides whether the watchdog still
+     *  has anyone to watch. */
+    private final Object registrationLock = new Object();
     private volatile LongSupplier stallAfterMs = () -> ScriptRuntime.DEFAULT_STALL_AFTER_MS;
     private final LivenessWatchdog watchdog = new LivenessWatchdog(
             () -> "mgmt-script-watchdog", this::watchdogSubjects, () -> stallAfterMs.getAsLong());
@@ -138,7 +141,9 @@ public class ManagementScriptRuntime {
                 () -> gameUiLifecycle.runIds().getAsLong(),
                 (owner, run) -> gameUiLifecycle.opened().accept(owner, run),
                 (owner, run) -> gameUiLifecycle.released().accept(owner, run)));
-        runners.add(runner);
+        synchronized (registrationLock) {
+            runners.add(runner);
+        }
         return runner;
     }
 
@@ -207,26 +212,37 @@ public class ManagementScriptRuntime {
         return false;
     }
 
-    /** Stops all management scripts and clears the registry. */
+    /**
+     * Stops and unloads every management script registered when this is called. One registered
+     * while this waits for those to end is not part of it: it stays listed, and watched.
+     */
     public void stopAll() {
-        for (ManagementScriptRunner runner : runners) {
+        List<ManagementScriptRunner> stopped = List.copyOf(runners);
+        for (ManagementScriptRunner runner : stopped) {
             runner.dispose();
             log.info("Stopped: {}", runner.getScriptName());
         }
         // Drain threads before clearing references / any subsequent reload —
         // dispose() only interrupts cooperatively. Best-effort with a timeout.
-        for (ManagementScriptRunner runner : runners) {
+        for (ManagementScriptRunner runner : stopped) {
             if (!runner.awaitStop(STOP_AWAIT_MS)) {
                 log.warn("Management script {} did not stop within {} ms; quarantining it",
                         runner.getScriptName(), STOP_AWAIT_MS);
                 quarantined.add(runner);
             }
         }
-        runners.clear();
-        if (quarantined.isEmpty()) {
-            watchdog.close();
-        }
+        unload(stopped);
         fireStateChange();
+    }
+
+    /** As {@link ScriptRuntime}: one step for {@link #registerScript}, so no run is left unwatched. */
+    private void unload(List<ManagementScriptRunner> stopped) {
+        synchronized (registrationLock) {
+            runners.removeAll(stopped);
+            if (runners.isEmpty() && quarantined.isEmpty()) {
+                watchdog.close();
+            }
+        }
     }
 
     /** Returns all known runners — active first, then quarantined zombies. */
