@@ -6,9 +6,9 @@ import java.util.List;
 
 /**
  * Aggregate result of a load pass over a scripts directory: one
- * {@link ScriptLoadResult} per JAR encountered. {@link #scripts()} unwraps
+ * {@link ScriptLoadResult} per script, or per JAR that could not be read. {@link #scripts()} unwraps
  * the successful loads; {@link #failures()} extracts only the failures so
- * the GUI can render a single "Failed to load" card per JAR.
+ * the GUI can show what did not load.
  */
 public record LoadReport(List<ScriptLoadResult> results) {
 
@@ -23,7 +23,7 @@ public record LoadReport(List<ScriptLoadResult> results) {
                 .toList();
     }
 
-    /** All failed JARs, in encounter order. */
+    /** Everything that failed, in encounter order. A JAR can be here and in {@link #scripts()} too. */
     public List<ScriptLoadResult> failures() {
         return results.stream()
                 .filter(r -> r.error().isPresent())

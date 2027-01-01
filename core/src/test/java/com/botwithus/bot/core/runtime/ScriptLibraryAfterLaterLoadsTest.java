@@ -20,7 +20,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.ServiceConfigurationError;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.FutureTask;
@@ -31,7 +30,6 @@ import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -236,10 +234,10 @@ class ScriptLibraryAfterLaterLoadsTest {
     }
 
     @Test
-    void aListedScript_afterALoadThatThrew_usesItsLibrary() throws IOException {
+    void aListedScript_afterALoadWithAFailure_usesItsLibrary() throws IOException {
         BotScript listed = load().getFirst();
 
-        loadThatThrows();
+        loadWithAFailure();
 
         assertEquals(ANSWER, listed.onLoop());
     }
@@ -321,15 +319,16 @@ class ScriptLibraryAfterLaterLoadsTest {
     }
 
     @Test
-    void copiesOfALoadThatThrew_go() throws IOException {
+    void copiesOfALoadWithAFailure_go_whileTheFailureIsStillListed() throws IOException {
         load();
         List<Path> before = stagedDirs();
-        loadThatThrows();
+        List<ScriptLoadResult> listed = loadWithAFailure();
         List<Path> ofTheFailedLoad = stagedDirs().stream().filter(dir -> !before.contains(dir)).toList();
         assertFalse(ofTheFailedLoad.isEmpty());
 
         rebuildWith(LATER_ANSWER);
         assertTrue(GcWaits.until(() -> areGoneAfterALoad(ofTheFailedLoad)));
+        assertTrue(listed.getFirst().error().orElseThrow().getMessage().contains("made to throw"));
     }
 
     @Test
@@ -355,14 +354,16 @@ class ScriptLibraryAfterLaterLoadsTest {
                 .findFirst().orElseThrow();
     }
 
-    /** A load that staged its copies and then stopped on a script's constructor. */
-    private void loadThatThrows() throws IOException {
+    /** A load that staged its copies and could not create one script; returns only what it says of that one. */
+    private List<ScriptLoadResult> loadWithAFailure() throws IOException {
         LibraryJars.throwingScript(scriptsDir, work);
         LibraryJars.whenTheThrowerIsMade(() -> {
             throw new IllegalStateException("made to throw");
         });
-        assertThrows(ServiceConfigurationError.class, this::load);
+        List<ScriptLoadResult> failures = LocalScriptLoader.loadReport(scriptsDir, scripts).failures();
         LibraryJars.forgetHooks();
+        assertEquals(1, failures.size(), failures::toString);
+        return failures;
     }
 
     private void awaitLetGo() {

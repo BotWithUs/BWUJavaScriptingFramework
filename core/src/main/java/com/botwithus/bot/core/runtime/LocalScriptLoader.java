@@ -17,7 +17,6 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
-import java.util.ServiceLoader;
 import java.util.stream.Stream;
 
 /**
@@ -296,10 +295,14 @@ public final class LocalScriptLoader {
                 .anyMatch(p -> p.service().equals(BotScript.class.getName()));
 
         List<ScriptLoadResult> results = new ArrayList<>();
-        ServiceLoader<BotScript> loader = ServiceLoader.load(layer, BotScript.class);
-        for (BotScript script : loader) {
+        ScriptProviders.Created<BotScript> created = ScriptProviders.create(layer, name, BotScript.class);
+        for (BotScript script : created.scripts()) {
             log.info("Loaded: {}", script.getClass().getName());
             results.add(ScriptLoadResult.success(jar, script, List.of()));
+        }
+        for (ScriptLoadException failure : created.failures()) {
+            log.error("Skipped a script in {}: {}", jar.getFileName(), failure.getMessage(), failure);
+            results.add(ScriptLoadResult.failure(jar, failure, List.of()));
         }
 
         if (results.isEmpty() && providesBotScript) {

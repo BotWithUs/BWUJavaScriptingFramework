@@ -4,22 +4,16 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import java.io.File;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
-import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -39,10 +33,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class ScriptModuleBoundaryTest {
 
-    private static final String HOST_JAR = "botwithus.test.hostJar";
-    private static final String HOST_MODULE_PATH = "botwithus.test.hostModulePath";
-    private static final String HOST_PATCH = "botwithus.test.hostPatch";
-    private static final long HOST_TIMEOUT_SECONDS = 120;
     /** Joins a failed assertion's rule to the host's whole reply, which says why. */
     private static final String REPLIED = "; the host replied:" + System.lineSeparator();
     private static final String LINKAGE_REFUSED = IllegalAccessError.class.getName();
@@ -58,17 +48,15 @@ class ScriptModuleBoundaryTest {
 
     @BeforeAll
     static void runTheProbesInAHost() throws IOException, InterruptedException {
-        Path hostJar = Path.of(required(HOST_JAR));
-        List<Path> hostDeps = Arrays.stream(required(HOST_MODULE_PATH).split(File.pathSeparator))
-                .map(Path::of)
-                .toList();
-        BoundaryProbes probes = new BoundaryProbes(Files.createDirectories(tmp.resolve("work")), hostDeps);
-        Path frontEnd = probes.frontEnd(Files.createDirectories(tmp.resolve("host")), hostJar);
+        BoundaryProbes probes = new BoundaryProbes(Files.createDirectories(tmp.resolve("work")),
+                HostJvm.hostDependencies());
+        Path frontEnd = probes.frontEnd(Files.createDirectories(tmp.resolve("host")), HostJvm.hostJar());
         Path scriptsDir = Files.createDirectories(tmp.resolve("scripts"));
         probes.writeProbes(scriptsDir, frontEnd);
         probes.namedLikeTheFrontEnd(scriptsDir);
 
-        reply = runHost(hostJar, hostDeps, frontEnd, scriptsDir);
+        reply = HostJvm.run(ScriptBoundaryHost.class, tmp, List.of(frontEnd),
+                List.of("--add-modules", BoundaryProbes.FRONT_END), scriptsDir);
         outcomes = linesStarting(ScriptBoundaryHost.OUTCOME_PREFIX);
         failures = linesStarting(ScriptBoundaryHost.FAILURE_PREFIX);
     }
@@ -137,32 +125,6 @@ class ScriptModuleBoundaryTest {
                 () -> rule + " (" + module + ")" + REPLIED + reply);
     }
 
-    private static String runHost(Path hostJar, List<Path> hostDeps, Path frontEnd, Path scriptsDir)
-            throws IOException, InterruptedException {
-        List<Path> modulePath = new ArrayList<>(List.of(hostJar, frontEnd));
-        modulePath.addAll(hostDeps);
-        Path output = tmp.resolve("host-output.txt");
-        Process host = new ProcessBuilder(
-                Path.of(System.getProperty("java.home"), "bin", "java").toString(),
-                "-Duser.home=" + Files.createDirectories(tmp.resolve("home")),
-                "--patch-module", HostInternalsCheck.HOST_MODULE + "=" + required(HOST_PATCH),
-                "--module-path", String.join(File.pathSeparator, modulePath.stream().map(Path::toString).toList()),
-                "--add-modules", BoundaryProbes.FRONT_END,
-                "--module", HostInternalsCheck.HOST_MODULE + "/" + ScriptBoundaryHost.class.getName(),
-                scriptsDir.toString())
-                .redirectErrorStream(true)
-                .redirectOutput(output.toFile())
-                .start();
-        boolean exited = host.waitFor(HOST_TIMEOUT_SECONDS, TimeUnit.SECONDS);
-        if (!exited) {
-            host.destroyForcibly();
-        }
-        String text = Files.readString(output, StandardCharsets.UTF_8);
-        assertTrue(exited, () -> "the host did not exit: " + text);
-        assertEquals(0, host.exitValue(), () -> "the host failed: " + text);
-        return text;
-    }
-
     private static Map<String, String> linesStarting(String prefix) {
         Map<String, String> found = new TreeMap<>();
         reply.lines()
@@ -173,11 +135,5 @@ class ScriptModuleBoundaryTest {
                     found.put(line.substring(0, split), line.substring(split + 1));
                 });
         return found;
-    }
-
-    private static String required(String property) {
-        String value = System.getProperty(property);
-        assertNotNull(value, property + " is set by the Gradle test task; run this test through it");
-        return value;
     }
 }
