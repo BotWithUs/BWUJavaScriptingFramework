@@ -74,7 +74,7 @@ class RefusedRunToastTest {
             "its last run ignored Stop and was cut off. Restart BotWithUs to use it again.";
     private static final String STILL_ENDING = "its last run has not ended yet. Try again in a moment.";
     private static final String UNLOADED =
-            "this copy of the script was unloaded. Reload scripts, then start it again.";
+            "this copy of the script was unloaded. Pick it again under Start a script, or reload scripts.";
     private static final double MID_JITTER = 0.5;
     private static final long LIMIT_MS = 120_000;
 

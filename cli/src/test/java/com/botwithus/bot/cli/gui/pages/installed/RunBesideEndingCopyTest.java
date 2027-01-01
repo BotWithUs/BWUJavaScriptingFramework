@@ -262,6 +262,7 @@ class RunBesideEndingCopyTest {
 
         assertFalse(old.isRunning());
         assertEquals("Can't start " + HeldScript.NAME + " on " + PIPE
-                + ": this copy of the script was unloaded. Reload scripts, then start it again.", said());
+                + ": this copy of the script was unloaded. Pick it again under Start a script, or reload scripts.",
+                said());
     }
 }

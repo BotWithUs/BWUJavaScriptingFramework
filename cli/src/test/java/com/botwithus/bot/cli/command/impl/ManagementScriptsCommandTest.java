@@ -54,7 +54,8 @@ class ManagementScriptsCommandTest {
     void aCopyThatWasUnloaded_isNotSaidToHaveStarted(String command) {
         when(runner.requestStart()).thenReturn(new StartOutcome.Removed(false));
 
-        assertEquals("Can't start: this copy of the script was unloaded. Reload scripts, then start it again.",
+        assertEquals("Can't start: this copy of the script was unloaded. Pick it again"
+                + " under Start a script, or reload scripts.",
                 said(command));
     }
 }

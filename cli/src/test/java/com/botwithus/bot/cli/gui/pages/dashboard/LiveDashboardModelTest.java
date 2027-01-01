@@ -332,8 +332,8 @@ class LiveDashboardModelTest {
 
         List<String> printed = model.console().lines().stream().flatMap(line -> line.getSegments().stream())
                 .map(segment -> segment.text().strip()).toList();
-        assertEquals(List.of("Can't start: this copy of the script was unloaded. Reload scripts, then start it"
-                + " again."), printed);
+        assertEquals(List.of("Can't start: this copy of the script was unloaded. Pick it again"
+                + " under Start a script, or reload scripts."), printed);
     }
 
     @Test

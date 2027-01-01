@@ -149,8 +149,9 @@ class ReloadAfterLateFinishTest {
         first.letGo.countDown();
         assertTrue(old.awaitStop(LIMIT_MS));
 
-        assertEquals(Optional.of("Can't start: this copy of the script was unloaded. Reload scripts, then start it"
-                + " again."), StartRefusal.of(runtime.findRunner(NAME).requestStart()));
+        assertEquals(Optional.of("Can't start: this copy of the script was unloaded. Pick it again"
+                + " under Start a script, or reload scripts."),
+                StartRefusal.of(runtime.findRunner(NAME).requestStart()));
     }
 
     /** What the user asks for when the client is back is started, though an unloaded copy is still listed. */

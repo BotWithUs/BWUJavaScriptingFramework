@@ -203,7 +203,7 @@ class LiveClientBoardTest {
         board.actions().runScript(account, "Location Probe");
 
         assertEquals("Can't start Location Probe on " + PIPE
-                + ": this copy of the script was unloaded. Reload scripts, then start it again.",
+                + ": this copy of the script was unloaded. Pick it again under Start a script, or reload scripts.",
                 said.toString(StandardCharsets.UTF_8).strip());
     }
 
