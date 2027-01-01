@@ -233,6 +233,15 @@ class LateStoreScriptAutoStartTest {
             }
         }
 
+        /** As {@link #recover}, for a callback that may not throw. */
+        void recoverUnchecked() {
+            try {
+                recover();
+            } catch (InterruptedException e) {
+                throw new IllegalStateException(e);
+            }
+        }
+
         ScriptRunner runner(String name) {
             ScriptRunner runner = runtime().findRunner(name);
             assertNotNull(runner, name + " is not on " + conn.getName());
@@ -734,6 +743,60 @@ class LateStoreScriptAutoStartTest {
 
         runBackground();
 
+        assertLoadedButNeverStarted(client);
+    }
+
+    @Test
+    void aStopAllOnItsGroup_duringWhichItRecovers_holds() throws Exception {
+        assertHoldsForAMemberThatRecoversDuring(() -> ctx.getClientManager().stopAllScriptsOnGroup(GROUP));
+    }
+
+    @Test
+    void aStopAllThatLeavesScriptsLoaded_duringWhichItRecovers_holds() throws Exception {
+        assertHoldsForAMemberThatRecoversDuring(() -> ctx.getClientManager().stopRunningOnGroup(GROUP));
+    }
+
+    /** One member is down when the stop-all begins, and is back before the other's scripts are stopped. */
+    private void assertHoldsForAMemberThatRecoversDuring(Runnable stopAll) throws Exception {
+        TestContexts.createGroup(ctx, GROUP);
+        TestContexts.addMember(ctx, GROUP, ACCOUNT_1);
+        TestContexts.addMember(ctx, GROUP, ACCOUNT_2);
+        Client down = waitingThenDropped();
+        restore();
+        Client up = new Client(BOT_2, ACCOUNT_2);
+        up.runtime().registerScript(new Fisher()).start();
+        AtomicBoolean isBack = new AtomicBoolean();
+        up.runtime().setOnStateChange(() -> {
+            if (isBack.compareAndSet(false, true)) {
+                down.recoverUnchecked();
+            }
+        });
+
+        stopAll.run();
+        assertTrue(isBack.get(), "it recovered during the stop-all");
+        runBackground();
+
+        assertLoadedButNeverStarted(down);
+    }
+
+    /** It is found down, and is back with its script started before the stop-all goes on. */
+    @Test
+    void aStopAllOnEveryClient_duringWhichItRecovers_holds() throws Exception {
+        Client client = waitingThenDropped();
+        restore();
+        AtomicBoolean isAsked = new AtomicBoolean();
+        when(client.conn.getPipe().isOpen()).thenAnswer(ignored -> {
+            boolean isOpen = client.isOpen.get();
+            if (isAsked.compareAndSet(false, true)) {
+                client.recover();
+                runBackground();
+            }
+            return isOpen;
+        });
+
+        ctx.getClientManager().stopAllScriptsOnAll();
+
+        assertTrue(isAsked.get(), "it recovered during the stop-all");
         assertLoadedButNeverStarted(client);
     }
 

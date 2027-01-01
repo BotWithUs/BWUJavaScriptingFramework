@@ -308,13 +308,13 @@ public class ClientManager implements ClientOrchestrator {
         }
         ClientGroup group = found.get();
         group.members().forEach(queue()::dequeueAll);
+        noteStopAllOnMembers(group);
 
         List<OpResult> results = new ArrayList<>();
         for (Connection conn : getGroupClients(groupName)) {
             conn.getRuntime().stopAll();
             results.add(new OpResult(true, conn.getName(), "*", "stopped all"));
         }
-        noteStopAllOnDownMembers(group);
         addDisconnectedWarnings(group, results);
         return results;
     }
@@ -334,6 +334,7 @@ public class ClientManager implements ClientOrchestrator {
         }
         ClientGroup group = found.get();
         group.members().forEach(queue()::dequeueAll);
+        noteStopAllOnMembers(group);
         List<OpResult> results = new ArrayList<>();
         for (Connection conn : getGroupClients(groupName)) {
             conn.getRuntime().noteStopAll();
@@ -343,15 +344,18 @@ public class ClientManager implements ClientOrchestrator {
                 }
             }
         }
-        noteStopAllOnDownMembers(group);
         addDisconnectedWarnings(group, results);
         return results;
     }
 
-    /** A member whose pipe is down has nothing to stop now, but what auto-start still wants there must not start. */
-    private void noteStopAllOnDownMembers(ClientGroup group) {
+    /**
+     * Keeps what auto-start still wants on the group's members from starting. Called before
+     * looking which of them are connected: one whose pipe is down then may be back, and
+     * starting scripts, before the others have been stopped.
+     */
+    private void noteStopAllOnMembers(ClientGroup group) {
         for (Connection conn : getClients()) {
-            if (!conn.isAlive() && conn.getIdentifiedUuid().filter(group.members()::contains).isPresent()) {
+            if (conn.getIdentifiedUuid().filter(group.members()::contains).isPresent()) {
                 conn.getRuntime().noteStopAll();
             }
         }
@@ -381,10 +385,10 @@ public class ClientManager implements ClientOrchestrator {
     public void stopAllScriptsOnAll() {
         queue().clear();
         for (Connection conn : getClients()) {
+            // Noted before asking: a pipe found down may be back, and starting scripts, a moment later.
+            conn.getRuntime().noteStopAll();
             if (conn.isAlive()) {
                 conn.getRuntime().stopAll();
-            } else {
-                conn.getRuntime().noteStopAll();
             }
         }
     }
