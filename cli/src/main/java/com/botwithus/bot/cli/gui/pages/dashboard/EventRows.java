@@ -78,7 +78,7 @@ final class EventRows {
             case ReconnectStateChanged e -> reconnectDetail(e.state());
             case ScriptStarted e -> e.script();
             case ScriptStopped e -> e.script();
-            case ScriptStartRefused e -> e.script() + " · " + e.why().startText();
+            case ScriptStartRefused e -> e.script() + " · " + e.why();
             case ScriptStalled e -> e.script() + " · inside onLoop() past the stall limit";
             case ScriptCrashed e -> e.script() + " · " + crash(e.crash());
         };

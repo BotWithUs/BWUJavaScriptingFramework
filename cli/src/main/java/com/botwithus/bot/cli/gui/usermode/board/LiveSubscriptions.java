@@ -2,6 +2,7 @@ package com.botwithus.bot.cli.gui.usermode.board;
 
 import com.botwithus.bot.api.BotScript;
 import com.botwithus.bot.cli.Connection;
+import com.botwithus.bot.cli.gui.notify.ClickedStart;
 import com.botwithus.bot.cli.sdn.StoreRegistrar;
 import com.botwithus.bot.core.runtime.ScriptRunner;
 import com.botwithus.bot.core.sdn.SdnCatalogueEntry;
@@ -57,6 +58,7 @@ final class LiveSubscriptions {
     private final StoreRegistrar registrar;
     private final StoreCopies storeCopies;
     private final Supplier<List<LocalScript>> localScripts;
+    private final ClickedStart starts;
     private final Executor installExecutor;
     /** Only in-flight and failed installs live here; an absent id is decided from the runtime. */
     private final Map<String, SubscriptionState> installs = new ConcurrentHashMap<>();
@@ -69,17 +71,19 @@ final class LiveSubscriptions {
      * @param storeCopies   recognises a loaded Store copy and finds its install record,
      *                      which says whether a newer build is out
      * @param localScripts  the picker's local catalogue, as last loaded
+     * @param starts        starts a script, and tells the user if that is refused
      */
     LiveSubscriptions(Supplier<? extends Collection<Connection>> connections, SdnCatalogueRefresher refresher,
                       Function<List<SdnCatalogueEntry>, SdnInstallResult> installer,
                       StoreRegistrar registrar, StoreCopies storeCopies,
-                      Supplier<List<LocalScript>> localScripts, Executor installExecutor) {
+                      Supplier<List<LocalScript>> localScripts, ClickedStart starts, Executor installExecutor) {
         this.connections = connections;
         this.refresher = refresher;
         this.installer = installer;
         this.registrar = registrar;
         this.storeCopies = storeCopies;
         this.localScripts = localScripts;
+        this.starts = starts;
         this.installExecutor = installExecutor;
     }
 
@@ -109,7 +113,9 @@ final class LiveSubscriptions {
         Connection conn = find(clientId);
         Optional<BotScript> installed = installedCopy(conn, entry.get());
         if (installed.isPresent()) {
-            startOn(conn, installed.get());
+            if (conn != null) {
+                starts.start(conn, installed.get());
+            }
             return;
         }
         // Only this (render) thread ever marks an install in flight, and the worker
@@ -273,7 +279,7 @@ final class LiveSubscriptions {
             return;
         }
         installs.remove(entry.id());
-        conn.getRuntime().startScript(delivered);
+        starts.start(conn, delivered);
     }
 
     /**
@@ -299,12 +305,6 @@ final class LiveSubscriptions {
     private void fail(SdnCatalogueEntry entry, String message) {
         log.info("SDN: could not install {}: {}", entry.name(), message);
         installs.put(entry.id(), new SubscriptionState.Failed(message));
-    }
-
-    private static void startOn(Connection conn, BotScript script) {
-        if (conn != null) {
-            conn.getRuntime().startScript(script);
-        }
     }
 
     /** The name a registered runner of {@code script} would carry, without registering it anywhere. */

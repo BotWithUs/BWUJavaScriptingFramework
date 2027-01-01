@@ -3,20 +3,19 @@ package com.botwithus.bot.cli.gui.pages.installed;
 import com.botwithus.bot.api.BotScript;
 import com.botwithus.bot.cli.CliContext;
 import com.botwithus.bot.cli.Connection;
-import com.botwithus.bot.cli.StartRefusal;
 import com.botwithus.bot.cli.report.ReportSubject;
 import com.botwithus.bot.cli.clients.ClientLifecycle;
 import com.botwithus.bot.cli.clients.ClientRecord;
 import com.botwithus.bot.cli.events.ClientKey;
 import com.botwithus.bot.cli.gui.inspector.InspectorRequest;
 import com.botwithus.bot.cli.gui.inspector.InspectorSubject;
+import com.botwithus.bot.cli.gui.notify.ClickedStart;
 import com.botwithus.bot.cli.management.ManagedLinks;
 import com.botwithus.bot.cli.settings.HostSettings;
 import com.botwithus.bot.cli.settings.SettingKeys;
 import com.botwithus.bot.core.runtime.JarLoadOutcome;
 import com.botwithus.bot.core.runtime.ScriptFolder;
 import com.botwithus.bot.core.runtime.ScriptRunner;
-import com.botwithus.bot.core.runtime.StartOutcome;
 import com.botwithus.bot.core.sdn.InstalledScriptsLedger;
 import com.botwithus.bot.core.sdn.SdnCatalogueEntry;
 import com.botwithus.bot.core.sdn.SdnCatalogueResult;
@@ -78,6 +77,7 @@ public final class LiveInstalledModel implements InstalledModel {
 
     private final Deps deps;
     private final CliContext ctx;
+    private final ClickedStart starts;
     private final AtomicBoolean isReloading = new AtomicBoolean();
     /** Written by the executor when a reload finishes; {@code null} until one has. */
     private volatile Instant reloadedAt;
@@ -91,6 +91,7 @@ public final class LiveInstalledModel implements InstalledModel {
     public LiveInstalledModel(Deps deps) {
         this.deps = deps;
         this.ctx = deps.ctx();
+        this.starts = new ClickedStart(ctx, deps.clock());
     }
 
     /**
@@ -330,24 +331,19 @@ public final class LiveInstalledModel implements InstalledModel {
         ScriptRunner runner = conn.getRuntime().findRunner(key);
         if (runner != null && !runner.needsNewCopy()) {
             if (!runner.isRunning()) {
-                sayIfRefused(conn, key, runner.requestStart());
+                starts.run(conn, runner);
             }
             return;
         }
         ctx.loadScripts().stream()
                 .filter(s -> JarLoadOutcome.nameOf(s).equals(key))
                 .findFirst()
-                .ifPresentOrElse(s -> sayIfRefused(conn, key, conn.getRuntime().startScript(s)), () -> {
+                .ifPresentOrElse(s -> starts.start(conn, s), () -> {
                     log.info("Not starting {} on {}: no JAR in the scripts folder declares it", key, conn.getName());
                     if (runner != null) {
-                        sayIfRefused(conn, key, runner.requestStart());
+                        starts.run(conn, runner);
                     }
                 });
-    }
-
-    /** On the console: the page itself has no place for it. */
-    private void sayIfRefused(Connection conn, String key, StartOutcome outcome) {
-        StartRefusal.of(outcome, key, conn.getName()).ifPresent(refusal -> ctx.out().println(refusal));
     }
 
     @Override

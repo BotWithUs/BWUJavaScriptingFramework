@@ -4,7 +4,9 @@ import com.botwithus.bot.cli.sdn.StoreRegistrar;
 import com.botwithus.bot.api.BotScript;
 import com.botwithus.bot.api.ScriptContext;
 import com.botwithus.bot.api.ScriptManifest;
+import com.botwithus.bot.cli.CliContext;
 import com.botwithus.bot.cli.Connection;
+import com.botwithus.bot.cli.gui.notify.ClickedStart;
 import com.botwithus.bot.cli.gui.pages.store.LiveStoreModel;
 import com.botwithus.bot.cli.gui.pages.store.RowState;
 import com.botwithus.bot.cli.gui.pages.store.StoreQuery;
@@ -29,6 +31,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
 import java.nio.file.Path;
+import java.time.Clock;
 import java.time.Instant;
 import java.time.InstantSource;
 import java.util.List;
@@ -130,7 +133,8 @@ class SdnInstallScreensAgreeTest {
                 installer::isDeliveryEnabled, new FavouritesStore(home, Runnable::run), () -> List.of(conn),
                 List::of, Runnable::run, InstantSource.fixed(NOW));
         LiveSubscriptions picker = new LiveSubscriptions(() -> List.of(conn), catalogue, installer::install,
-                new StoreRegistrar(installer.shelf()), StoreCopies.of(ledger), List::of, Runnable::run);
+                new StoreRegistrar(installer.shelf()), StoreCopies.of(ledger), List::of,
+                new ClickedStart(mock(CliContext.class), Clock.systemUTC()), Runnable::run);
         return new Screens(store, picker);
     }
 

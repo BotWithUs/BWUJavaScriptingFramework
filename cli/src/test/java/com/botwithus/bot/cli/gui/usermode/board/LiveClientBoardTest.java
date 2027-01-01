@@ -8,6 +8,7 @@ import com.botwithus.bot.api.ui.ScriptUI;
 import com.botwithus.bot.cli.CliContext;
 import com.botwithus.bot.cli.Connection;
 import com.botwithus.bot.cli.events.ClientKey;
+import com.botwithus.bot.cli.events.HostEventBus;
 import com.botwithus.bot.cli.groups.GroupId;
 import com.botwithus.bot.cli.groups.GroupStore;
 import com.botwithus.bot.cli.groups.GroupsFile;
@@ -193,6 +194,8 @@ class LiveClientBoardTest {
     void run_ofACopyThatWasUnloaded_saysWhyItDidNotStart() {
         ByteArrayOutputStream said = new ByteArrayOutputStream();
         when(ctx.out()).thenReturn(new PrintStream(said, true, StandardCharsets.UTF_8));
+        when(ctx.getHostEvents()).thenReturn(mock(HostEventBus.class));
+        when(ctx.clientKeyOf(PIPE)).thenReturn(ClientKey.account(UUID));
         ScriptRunner unloaded = runner("Location Probe", false);
         when(unloaded.requestStart()).thenReturn(new StartOutcome.Removed(false));
         ClientKey account = registry.connect(connection(unloaded), UUID, "Kestrel Moor");
@@ -200,7 +203,7 @@ class LiveClientBoardTest {
         board.actions().runScript(account, "Location Probe");
 
         assertEquals("Can't start Location Probe on " + PIPE
-                + ": this copy of the script was unloaded. Reload scripts, then start it again.",
+                + ": this copy of the script was unloaded. Pick it again under Start a script, or reload scripts.",
                 said.toString(StandardCharsets.UTF_8).strip());
     }
 

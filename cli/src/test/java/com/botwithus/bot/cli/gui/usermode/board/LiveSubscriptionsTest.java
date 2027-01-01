@@ -6,6 +6,8 @@ import com.botwithus.bot.api.BotScript;
 import com.botwithus.bot.api.ScriptContext;
 import com.botwithus.bot.api.ScriptManifest;
 import com.botwithus.bot.cli.Connection;
+import com.botwithus.bot.cli.TestContexts;
+import com.botwithus.bot.cli.gui.notify.ClickedStart;
 import com.botwithus.bot.core.impl.ScriptManagerImpl;
 import com.botwithus.bot.core.pipe.PipeClient;
 import com.botwithus.bot.core.rpc.RpcClient;
@@ -27,7 +29,10 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
+import java.io.OutputStream;
+import java.io.PrintStream;
 import java.nio.file.Path;
+import java.time.Clock;
 import java.time.Instant;
 import java.time.InstantSource;
 import java.util.Collection;
@@ -85,6 +90,7 @@ class LiveSubscriptionsTest {
     private ScriptRuntime runtime;
     private Connection conn;
     private InstalledScriptsLedger ledger;
+    private ClickedStart starts;
 
     @BeforeEach
     void setUp() {
@@ -93,6 +99,8 @@ class LiveSubscriptionsTest {
         runtime = new ScriptRuntime(mock(ScriptContext.class));
         conn = new Connection(CLIENT, pipe, mock(RpcClient.class), runtime, new ScriptManagerImpl(runtime));
         ledger = new InstalledScriptsLedger(home, InstantSource.fixed(INSTALLED_AT));
+        starts = new ClickedStart(TestContexts.inDirInLine(home, new PrintStream(OutputStream.nullOutputStream())),
+                Clock.systemUTC());
     }
 
     @AfterEach
@@ -128,7 +136,7 @@ class LiveSubscriptionsTest {
                                             List<LocalScript> locals) {
         return new LiveSubscriptions(connections, catalogue(entry), delivers(delivery),
                 new StoreRegistrar(new StoreShelf()), StoreCopies.of(ledger),
-                () -> locals, Runnable::run);
+                () -> locals, starts, Runnable::run);
     }
 
     private static SubscriptionEntry onlyRow(LiveSubscriptions subs) {
@@ -290,7 +298,7 @@ class LiveSubscriptionsTest {
                     installs.incrementAndGet();
                     return new SdnInstallResult.Installed(List.of(), Map.of());
                 },
-                new StoreRegistrar(new StoreShelf()), StoreCopies.of(ledger), List::of, Runnable::run);
+                new StoreRegistrar(new StoreShelf()), StoreCopies.of(ledger), List::of, starts, Runnable::run);
 
         subs.start(CLIENT, SCRIPT_ID);
 
@@ -306,7 +314,7 @@ class LiveSubscriptionsTest {
         LiveSubscriptions subs = new LiveSubscriptions(() -> List.of(conn),
                 catalogue(entry(DeliveredWoodcutting.class.getName())), entries -> {
                     throw new NoClassDefFoundError("com/example/Missing");
-                }, new StoreRegistrar(new StoreShelf()), StoreCopies.of(ledger), List::of, Runnable::run);
+                }, new StoreRegistrar(new StoreShelf()), StoreCopies.of(ledger), List::of, starts, Runnable::run);
 
         subs.start(CLIENT, SCRIPT_ID);
 
@@ -319,7 +327,7 @@ class LiveSubscriptionsTest {
     void start_installThatReturnsNull_stillLeavesInstalling() {
         LiveSubscriptions subs = new LiveSubscriptions(() -> List.of(conn),
                 catalogue(entry(DeliveredWoodcutting.class.getName())), entries -> null,
-                new StoreRegistrar(new StoreShelf()), StoreCopies.of(ledger), List::of, Runnable::run);
+                new StoreRegistrar(new StoreShelf()), StoreCopies.of(ledger), List::of, starts, Runnable::run);
 
         subs.start(CLIENT, SCRIPT_ID);
 
@@ -334,7 +342,7 @@ class LiveSubscriptionsTest {
                 entries -> new SdnInstallResult.Installed(List.of(), Map.of(), List.of(
                         new SdnInstallResult.ScriptRefusal(Optional.of(SCRIPT_ID),
                                 Optional.of(SdnReasonText.NOT_ENTITLED), text))),
-                new StoreRegistrar(new StoreShelf()), StoreCopies.of(ledger), List::of, Runnable::run);
+                new StoreRegistrar(new StoreShelf()), StoreCopies.of(ledger), List::of, starts, Runnable::run);
 
         subs.start(CLIENT, SCRIPT_ID);
 

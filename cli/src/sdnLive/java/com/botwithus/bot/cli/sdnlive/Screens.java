@@ -1,6 +1,7 @@
 package com.botwithus.bot.cli.sdnlive;
 
 import com.botwithus.bot.cli.sdn.StoreRegistrar;
+import com.botwithus.bot.cli.gui.notify.ClickedStart;
 import com.botwithus.bot.cli.gui.pages.store.InstallActivity;
 import com.botwithus.bot.cli.gui.pages.store.LiveStoreModel;
 import com.botwithus.bot.cli.gui.pages.store.RowState;
@@ -20,6 +21,7 @@ import com.botwithus.bot.core.sdn.SdnInstallResult;
 import com.botwithus.bot.core.sdn.SdnInstaller;
 import com.botwithus.bot.core.sdn.StoreCopies;
 
+import java.time.Clock;
 import java.time.Duration;
 import java.time.InstantSource;
 import java.util.Collection;
@@ -64,7 +66,8 @@ final class Screens {
         this.store = new LiveStoreModel(catalogue, counted, registrar, copies, installer::isDeliveryEnabled,
                 FavouritesStore.inUserHome(), host.context()::getConnections, List::of,
                 task -> Thread.ofVirtual().name("sdn-store-install").start(task), InstantSource.system());
-        this.picker = new PickerScreen(host.context()::getConnections, catalogue, counted, registrar, copies);
+        this.picker = new PickerScreen(host.context()::getConnections, catalogue, counted, registrar, copies,
+                new ClickedStart(host.context(), Clock.systemUTC()));
     }
 
     /** Asks for the catalogue and waits until both screens list every one of {@code ids}. */
