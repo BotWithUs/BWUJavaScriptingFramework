@@ -90,7 +90,7 @@ class LiveGroupsManagerTest {
         woodcutters = TestContexts.createGroup(ctx, "Woodcutters");
         TestContexts.addMember(ctx, "Woodcutters", UUID_A);
         TestContexts.addMember(ctx, "Woodcutters", UUID_B);
-        model = new LiveGroupsModel(ctx, List::of, Runnable::run, inspected::add, openedManagement::add,
+        model = new LiveGroupsModel(ctx, () -> { }, Runnable::run, inspected::add, openedManagement::add,
                 Clock.systemUTC());
     }
 

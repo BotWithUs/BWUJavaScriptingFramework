@@ -57,7 +57,9 @@ final class StartScriptDialog {
         this.model = model;
     }
 
+    /** Opens the dialog on the group {@code id}, and has the scripts folder loaded so that new JARs show in it. */
     void open(GroupId id) {
+        model.refreshCatalog();
         group = id;
         query.set("");
         highlighted = 0;
@@ -174,7 +176,7 @@ final class StartScriptDialog {
     private void emptyList(boolean isCatalogEmpty, float width, float height) {
         Controls ui = w.ui();
         String text = isCatalogEmpty
-                ? "No scripts installed yet. Put a script JAR in the scripts folder and it shows up here."
+                ? "No scripts installed yet. Put a script JAR in the scripts folder, then open this again."
                 : "No installed scripts match.";
         float cx = ImGui.getCursorScreenPosX() + width * 0.5f;
         ui.centredParagraph(ImGui.getWindowDrawList(), ui.fonts().small(), cx,

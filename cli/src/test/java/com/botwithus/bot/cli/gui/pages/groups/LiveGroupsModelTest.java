@@ -81,7 +81,7 @@ class LiveGroupsModelTest {
     }
 
     private static LiveGroupsModel model(CliContext ctx) {
-        return new LiveGroupsModel(ctx, List::of, Runnable::run);
+        return new LiveGroupsModel(ctx, () -> { }, Runnable::run);
     }
 
     /** A client runtime with both scripts installed and none running. */
