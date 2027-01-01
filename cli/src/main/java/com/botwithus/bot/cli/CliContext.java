@@ -83,6 +83,7 @@ import com.botwithus.bot.core.runtime.LoadIssues;
 import com.botwithus.bot.core.runtime.LoadReport;
 import com.botwithus.bot.core.runtime.LocalScriptLoader;
 import com.botwithus.bot.core.runtime.SDNScriptLoader;
+import com.botwithus.bot.core.runtime.ScriptCopies;
 import com.botwithus.bot.core.runtime.ScriptFolder;
 import com.botwithus.bot.core.runtime.ManagementCallerTag;
 import com.botwithus.bot.core.runtime.ScriptGate;
@@ -129,6 +130,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalLong;
+import java.util.ServiceConfigurationError;
 import java.util.Set;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -174,6 +176,14 @@ public class CliContext {
     private StreamManager streamManager;
     private Consumer<ScriptRunner> configPanelOpener;
     private volatile LoadReport lastLoadReport = LoadReport.EMPTY;
+    /** Whether a load pass has finished, even over an empty folder. Guarded by {@link #loadPassLock}. */
+    private boolean hasLoadedScripts;
+    /**
+     * Held for a load pass over {@code scripts/} and while its scripts are made again for
+     * another client: a pass deletes the files the other reads. Taken after
+     * {@link #reloadLock}, never before it.
+     */
+    private final Object loadPassLock = new Object();
     /**
      * The failed-load list across load passes and both script folders. Kept
      * apart from the host bus on purpose: the bus reports each failure once as
@@ -757,26 +767,65 @@ public class CliContext {
      * someone's own game. Scanning and choosing belong to the caller.
      *
      * @param pipeName the agent pipe's name, never {@code null}
+     * @return the connection this call opened; empty when it opened none, also because the
+     *         client was connected already
      */
-    public void connect(String pipeName) {
+    public Optional<Connection> connect(String pipeName) {
         String resolvedName = Objects.requireNonNull(pipeName, "pipeName: name the pipe to connect to");
         if (connections.containsKey(resolvedName)) {
             out().println("Already connected to '" + resolvedName + "'. Use 'use " + resolvedName + "' to switch.");
-            return;
+            return Optional.empty();
         }
         long pid = SharedRegion.parsePid(resolvedName).orElseThrow(() ->
                 new IllegalStateException("Pipe '" + resolvedName + "' has no embedded pid"));
         if (!pidClaims.tryClaim(pid)) {
             out().println("Already connecting to '" + resolvedName + "'.");
-            return;
+            return Optional.empty();
         }
         try {
             OpenedConnection opened = openConnection(resolvedName, pid);
-            publishConnection(opened.conn(), opened.client());
+            return publishConnection(opened.conn(), opened.client())
+                    ? Optional.of(opened.conn()) : Optional.empty();
         } catch (Exception e) {
             out().println("Connection failed: " + e.getMessage());
+            return Optional.empty();
         } finally {
             pidClaims.release(pid);
+        }
+    }
+
+    /**
+     * Lists the scripts folder on {@code opened}, a client someone just connected by hand,
+     * without starting anything. The scanner lists it in its own way, and so does a reload.
+     *
+     * <p>Only the host's first listing runs a load pass. A later one makes new instances of
+     * what the last pass loaded, because another pass would delete files that scripts on
+     * other clients may still need ({@link ScriptCopies}). So a JAR added or rebuilt since
+     * then needs a reload, as it does on the clients already connected.</p>
+     *
+     * <p>Waits for a reload under way, whose scripts it then lists. A listing that fails is
+     * reported here and leaves the client connected. Blocks while scripts load; call it off
+     * the render thread.</p>
+     */
+    public void listScriptsOn(Connection opened) {
+        try {
+            synchronized (reloadLock) {
+                if (connections.get(opened.getName()) != opened) {
+                    return;
+                }
+                copiesOfLastPass().orElseGet(this::loadScripts).forEach(opened.getRuntime()::registerScript);
+            }
+        } catch (RuntimeException | LinkageError | ServiceConfigurationError e) {
+            log.warn("Could not list the scripts folder on {}", opened.getName(), e);
+            out().println("'" + opened.getName() + "' is connected, but its scripts could not be listed: "
+                    + e.getMessage() + ". Use 'reload' to try again.");
+        }
+    }
+
+    /** New instances of what the last load pass loaded, once it is done; empty before the first pass. */
+    private Optional<List<BotScript>> copiesOfLastPass() {
+        synchronized (loadPassLock) {
+            return hasLoadedScripts ? Optional.of(ScriptCopies.of(lastLoadReport)) : Optional.empty();
         }
     }
 
@@ -1021,13 +1070,15 @@ public class CliContext {
      * Makes a built connection visible to the rest of the host. Two threads (the
      * pipe scanner and a command) can race to connect the same pipe; the loser
      * closes what it built rather than replacing the winner's connection.
+     *
+     * @return whether {@code conn} is now the host's connection to that pipe
      */
-    private void publishConnection(Connection conn, ClientImpl client) {
+    private boolean publishConnection(Connection conn, ClientImpl client) {
         String name = conn.getName();
         if (!registerConnection(conn)) {
             conn.close();
             out().println("Already connected to '" + name + "'. Use 'use " + name + "' to switch.");
-            return;
+            return false;
         }
         clientProvider.putClient(name, client);
         // Reads the account right away, whatever connected the pipe, so the
@@ -1038,6 +1089,7 @@ public class CliContext {
         if (connections.values().size() > 1) {
             out().println("Active connection set to '" + name + "'.");
         }
+        return true;
     }
 
     /**
@@ -1296,7 +1348,12 @@ public class CliContext {
      * with no client connected.
      */
     public LoadReport loadScriptReport() {
-        return recordLoadReport(SDNScriptLoader.loadLocalReport());
+        LoadReport report;
+        synchronized (loadPassLock) {
+            report = SDNScriptLoader.loadLocalReport();
+            keepLoadReport(report);
+        }
+        return publishFailures(report);
     }
 
     /**
@@ -1304,7 +1361,19 @@ public class CliContext {
      * so tests can report a failure without loading JARs from disk.
      */
     LoadReport recordLoadReport(LoadReport report) {
-        this.lastLoadReport = report;
+        keepLoadReport(report);
+        return publishFailures(report);
+    }
+
+    private void keepLoadReport(LoadReport report) {
+        synchronized (loadPassLock) {
+            lastLoadReport = report;
+            hasLoadedScripts = true;
+        }
+    }
+
+    /** With no lock held: this runs the scripts' own event handlers. */
+    private LoadReport publishFailures(LoadReport report) {
         loadIssues.record(ScriptFolder.SCRIPTS, report.results());
         for (ScriptLoadResult failure : report.failures()) {
             Throwable cause = failure.error().orElse(new IllegalStateException("unknown"));

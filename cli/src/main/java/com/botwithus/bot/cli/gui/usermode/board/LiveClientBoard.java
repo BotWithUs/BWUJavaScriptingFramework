@@ -439,7 +439,7 @@ public final class LiveClientBoard implements ClientBoard {
             silentSince.remove(client);
             pipeOf(client).ifPresent(pipe -> commandExecutor.execute(() -> {
                 ctx.disconnect(pipe, true);
-                ctx.connect(pipe);
+                ctx.connect(pipe).ifPresent(ctx::listScriptsOn);
             }));
         }
 
