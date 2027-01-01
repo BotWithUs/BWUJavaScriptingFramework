@@ -13,6 +13,9 @@ public final class StartRefusal {
     private static final String REMOVED =
             "this copy of the script was unloaded. Reload scripts, then start it again.";
 
+    private static final String STILL_ENDING =
+            "its last run has not ended yet. Try again in a moment.";
+
     private StartRefusal() {}
 
     /** Why {@code outcome} is no start; empty when the script runs or is about to. */
@@ -25,7 +28,7 @@ public final class StartRefusal {
         return switch (outcome) {
             case StartOutcome.ClientDown down -> Optional.of(down.why().startReason());
             case StartOutcome.CutOff _ -> Optional.of(CUT_OFF);
-            case StartOutcome.Removed _ -> Optional.of(REMOVED);
+            case StartOutcome.Removed removed -> Optional.of(removed.isStillEnding() ? STILL_ENDING : REMOVED);
             case StartOutcome.Started _, StartOutcome.Waiting _, StartOutcome.AlreadyRunning _ -> Optional.empty();
         };
     }

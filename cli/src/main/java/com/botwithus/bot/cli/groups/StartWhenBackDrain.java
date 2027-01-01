@@ -25,8 +25,8 @@ import java.util.function.Supplier;
  * <p>A start is dequeued once the script has been started on the client, was already
  * running there, or waits there for its last run to end. A script that is not installed,
  * or that cannot start because the client has gone again, stays queued. So does one that was
- * unloaded at that very moment: the next read finds or loads another copy. One that was cut
- * off is dequeued, since it cannot start again.</p>
+ * unloaded: a later read finds or loads another copy, once the last run of this one has
+ * ended. One that was cut off is dequeued, since it cannot start again.</p>
  */
 public final class StartWhenBackDrain {
 
@@ -101,7 +101,7 @@ public final class StartWhenBackDrain {
     }
 
     /**
-     * Only while the client is gone or its scripts are being reloaded. A start that waits
+     * Only while the client is gone or the script was unloaded. A start that waits
      * for the last run is left to the runner: were it queued as well, a stop meanwhile
      * would be undone by the next drain.
      */
@@ -120,8 +120,9 @@ public final class StartWhenBackDrain {
             case StartOutcome.AlreadyRunning _ -> script + " is already running on " + pipe + ".";
             case StartOutcome.ClientDown down -> "Still waiting to start " + script + " on " + pipe + ": "
                     + down.why().whyDown() + ".";
-            case StartOutcome.Removed _ -> "Still waiting to start " + script + " on " + pipe
-                    + ": its scripts were just unloaded.";
+            case StartOutcome.Removed removed -> "Still waiting to start " + script + " on " + pipe
+                    + (removed.isStillEnding() ? ": its last run has not ended yet."
+                            : ": its scripts were just unloaded.");
             case StartOutcome.CutOff _ -> "Not starting " + script + " on " + pipe + ": "
                     + StartRefusal.reasonOf(outcome).orElseThrow();
         };
@@ -137,7 +138,7 @@ public final class StartWhenBackDrain {
         return loaded(runtime, script);
     }
 
-    /** Passes over a copy that was unloaded but is still listed. */
+    /** Passes over a copy that was unloaded and has ended but is still listed. */
     private static Optional<ScriptRunner> loaded(ScriptRuntime runtime, String script) {
         return Optional.ofNullable(runtime.findRunner(script)).filter(runner -> !runner.needsNewCopy());
     }

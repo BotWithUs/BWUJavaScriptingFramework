@@ -156,6 +156,8 @@ class ReloadAfterLateFinishTest {
     /** What the user asks for when the client is back is started, though an unloaded copy is still listed. */
     @Test
     void aStartQueuedForTheClientsReturn_startsAFreshCopy() {
+        first.letGo.countDown();
+        assertTrue(old.awaitStop(LIMIT_MS));
         StartWhenBackQueue queue = new StartWhenBackQueue(dir.resolve(StartWhenBackQueue.FILE_NAME));
         queue.enqueue(ACCOUNT, NAME, Instant.EPOCH);
         List<String> reports = new ArrayList<>();
@@ -173,6 +175,8 @@ class ReloadAfterLateFinishTest {
     @Test
     void aStartQueuedForACutOffScript_makesNoNewCopy() {
         old.livenessState().markRevoked();
+        first.letGo.countDown();
+        assertTrue(old.awaitStop(LIMIT_MS));
         StartWhenBackQueue queue = new StartWhenBackQueue(dir.resolve(StartWhenBackQueue.FILE_NAME));
         queue.enqueue(ACCOUNT, NAME, Instant.EPOCH);
         List<String> reports = new ArrayList<>();

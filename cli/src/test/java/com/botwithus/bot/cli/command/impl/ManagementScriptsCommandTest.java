@@ -52,7 +52,7 @@ class ManagementScriptsCommandTest {
     @ParameterizedTest
     @CsvSource({"mgmt start", "mgmt restart"})
     void aCopyThatWasUnloaded_isNotSaidToHaveStarted(String command) {
-        when(runner.requestStart()).thenReturn(new StartOutcome.Removed());
+        when(runner.requestStart()).thenReturn(new StartOutcome.Removed(false));
 
         assertEquals("Can't start: this copy of the script was unloaded. Reload scripts, then start it again.",
                 said(command));

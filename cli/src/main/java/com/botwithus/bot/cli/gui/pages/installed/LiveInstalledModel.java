@@ -3,6 +3,7 @@ package com.botwithus.bot.cli.gui.pages.installed;
 import com.botwithus.bot.api.BotScript;
 import com.botwithus.bot.cli.CliContext;
 import com.botwithus.bot.cli.Connection;
+import com.botwithus.bot.cli.StartRefusal;
 import com.botwithus.bot.cli.report.ReportSubject;
 import com.botwithus.bot.cli.clients.ClientLifecycle;
 import com.botwithus.bot.cli.clients.ClientRecord;
@@ -15,6 +16,7 @@ import com.botwithus.bot.cli.settings.SettingKeys;
 import com.botwithus.bot.core.runtime.JarLoadOutcome;
 import com.botwithus.bot.core.runtime.ScriptFolder;
 import com.botwithus.bot.core.runtime.ScriptRunner;
+import com.botwithus.bot.core.runtime.StartOutcome;
 import com.botwithus.bot.core.sdn.InstalledScriptsLedger;
 import com.botwithus.bot.core.sdn.SdnCatalogueEntry;
 import com.botwithus.bot.core.sdn.SdnCatalogueResult;
@@ -320,22 +322,28 @@ public final class LiveInstalledModel implements InstalledModel {
      * Starts the client's own runner of {@code key}, or, when it has none, a
      * fresh copy from the scripts folder: each runtime gets its own instance. A
      * Store script reaches a client only by being installed there, so one with
-     * no runner and no JAR is left alone. A runner that was unloaded but is still
-     * listed counts as none ({@link ScriptRunner#needsNewCopy}).
+     * no runner and no JAR is left alone. A runner that was unloaded and has ended
+     * but is still listed counts as none ({@link ScriptRunner#needsNewCopy}).
      */
     private void startOnClient(Connection conn, String key) {
         ScriptRunner runner = conn.getRuntime().findRunner(key);
         if (runner != null && !runner.needsNewCopy()) {
             if (!runner.isRunning()) {
-                runner.start();
+                sayIfRefused(conn, key, runner.requestStart());
             }
             return;
         }
         ctx.loadScripts().stream()
                 .filter(s -> JarLoadOutcome.nameOf(s).equals(key))
                 .findFirst()
-                .ifPresentOrElse(conn.getRuntime()::startScript, () -> log.info(
+                .ifPresentOrElse(s -> sayIfRefused(conn, key, conn.getRuntime().startScript(s)), () -> log.info(
                         "Not starting {} on {}: no JAR in the scripts folder declares it", key, conn.getName()));
+    }
+
+    /** On the console: the page itself has no place for it. */
+    private void sayIfRefused(Connection conn, String key, StartOutcome outcome) {
+        StartRefusal.reasonOf(outcome).ifPresent(why ->
+                ctx.out().println("Can't start " + key + " on " + conn.getName() + ": " + why));
     }
 
     @Override

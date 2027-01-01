@@ -171,7 +171,7 @@ class RemovedRunnerStartTest {
     void quarantinedRunner_refusesWhileItsThreadLives() throws Exception {
         ScriptRunner old = quarantined();
 
-        assertEquals(new StartOutcome.Removed(), old.requestStart());
+        assertEquals(new StartOutcome.Removed(true), old.requestStart());
 
         assertFalse(old.isStartWaiting());
         assertTrue(old.isThreadAlive());
@@ -183,7 +183,7 @@ class RemovedRunnerStartTest {
         ScriptRunner old = quarantined();
         runtime.setPipeLink(() -> new PipeLink(false, 0));
 
-        assertEquals(new StartOutcome.Removed(), old.requestStart());
+        assertEquals(new StartOutcome.Removed(true), old.requestStart());
         assertFalse(old.isCutOff());
     }
 
@@ -211,5 +211,16 @@ class RemovedRunnerStartTest {
                 () -> assertFalse(manager.start(NAME)),
                 () -> assertFalse(manager.start(NAME, Map.of())));
         manager.shutdown();
+    }
+
+    @Test
+    @DisplayName("a new copy is wanted only once the removed copy's run has ended")
+    void removedRunner_needsANewCopy_onlyOnceItsRunEnded() throws Exception {
+        ScriptRunner old = quarantined();
+        assertFalse(old.needsNewCopy());
+
+        endFirstRunOf(0);
+
+        assertTrue(old.needsNewCopy());
     }
 }

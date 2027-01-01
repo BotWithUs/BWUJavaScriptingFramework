@@ -220,7 +220,7 @@ class StartWhenBackDrainTest {
     void aStartRefusedBecauseTheScriptWasJustUnloaded_staysQueued() {
         ScriptRunner unloaded = mock(ScriptRunner.class);
         when(unloaded.getScriptName()).thenReturn("Woodcutter");
-        when(unloaded.requestStart()).thenReturn(new StartOutcome.Removed());
+        when(unloaded.requestStart()).thenReturn(new StartOutcome.Removed(false));
         ScriptRuntime reloading = mock(ScriptRuntime.class);
         when(reloading.findRunner("Woodcutter")).thenReturn(unloaded);
         StartWhenBackQueue queue = queue();

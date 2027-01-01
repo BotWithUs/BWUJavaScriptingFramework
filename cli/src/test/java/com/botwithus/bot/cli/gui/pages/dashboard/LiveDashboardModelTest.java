@@ -324,7 +324,7 @@ class LiveDashboardModelTest {
     @Test
     void run_ofACopyThatWasUnloaded_saysWhyInTheConsole() {
         ScriptRunner unloaded = runner("Woodcutting", Liveness.LIVE, false, ScriptHealth.HEALTHY);
-        when(unloaded.requestStart()).thenReturn(new StartOutcome.Removed());
+        when(unloaded.requestStart()).thenReturn(new StartOutcome.Removed(false));
         Connection conn = connect(OAKHEART, new RpcMetrics(), List.of(unloaded));
         when(conn.getRuntime().findRunner("Woodcutting")).thenReturn(unloaded);
 

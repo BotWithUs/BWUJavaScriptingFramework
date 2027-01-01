@@ -605,11 +605,12 @@ public class ScriptRunner implements Runnable, LivenessWatchdog.Subject {
 
     /**
      * Whether a new copy of the script has to be loaded for it to run again: this one was
-     * disposed. Not so for one that was cut off, although that never starts either: its name
-     * stays barred from the game on this connection, so a new copy could do nothing.
+     * disposed and its last run has ended. Until then a new copy would run beside that run.
+     * Nor for one that was cut off, although that never starts either: its name stays barred
+     * from the game on this connection, so a new copy could do nothing.
      */
     public boolean needsNewCopy() {
-        return isDisposed() && !liveness().isTerminal();
+        return isDisposed() && !turns.isUnfinished() && !liveness().isTerminal();
     }
 
     /**

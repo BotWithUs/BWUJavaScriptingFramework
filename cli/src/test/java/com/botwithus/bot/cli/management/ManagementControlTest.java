@@ -207,7 +207,7 @@ class ManagementControlTest {
     void restartIfRunning_overtakenByAReload_doesNotClaimARestart() {
         ManagementScriptRunner unloaded = mock(ManagementScriptRunner.class);
         when(unloaded.isRunning()).thenReturn(true);
-        when(unloaded.requestStart()).thenReturn(new StartOutcome.Removed());
+        when(unloaded.requestStart()).thenReturn(new StartOutcome.Removed(false));
         ManagementScriptRuntime runtime = mock(ManagementScriptRuntime.class);
         when(runtime.findRunner(BREAKS)).thenReturn(unloaded);
         ManagementControl control = new ManagementControl(() -> runtime, ctx.getManagementTargets(),

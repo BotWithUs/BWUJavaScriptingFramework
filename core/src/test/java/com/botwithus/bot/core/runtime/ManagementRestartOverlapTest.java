@@ -160,7 +160,7 @@ class ManagementRestartOverlapTest {
         HeldRuns.Run first = script.runs.awaitLooping(0);
         runtime.stopAll();
 
-        assertEquals(new StartOutcome.Removed(), runner.requestStart());
+        assertEquals(new StartOutcome.Removed(true), runner.requestStart());
         assertFalse(runner.isStartWaiting());
         first.end();
         runner.start();

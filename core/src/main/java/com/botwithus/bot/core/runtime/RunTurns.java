@@ -119,7 +119,7 @@ final class RunTurns {
             if (running.get()) {
                 return new StartOutcome.AlreadyRunning();
             }
-            if (!disposed && turn != null && !turn.isOver() && !liveness.get().isTerminal()) {
+            if (!disposed && isUnfinished() && !liveness.get().isTerminal()) {
                 waitFor(turn);
                 return new StartOutcome.Waiting();
             }
@@ -169,7 +169,7 @@ final class RunTurns {
             if (disposed) {
                 waiting = null;
                 log.warn("Refusing to start {}: this copy of it was unloaded", name.get());
-                return new Taken(null, new StartOutcome.Removed());
+                return new Taken(null, new StartOutcome.Removed(isUnfinished()));
             }
             Optional<ClientLoss> refusal = starter.gate().refusal().get();
             if (refusal.isPresent()) {
@@ -251,6 +251,12 @@ final class RunTurns {
 
     boolean isDisposed() {
         return disposed;
+    }
+
+    /** Whether there is a run that has not ended yet, stopped or not. */
+    boolean isUnfinished() {
+        Turn current = turn;
+        return current != null && !current.isOver();
     }
 
     /** @return whether a start was waiting, which now is not made */

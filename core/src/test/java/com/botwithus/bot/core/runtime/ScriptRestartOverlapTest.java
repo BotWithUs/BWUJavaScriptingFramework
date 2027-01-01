@@ -380,7 +380,7 @@ class ScriptRestartOverlapTest {
         assertEquals(path == StopPath.RUNTIME_STOP ? List.of(NAME) : List.of(), stopAsked);
         first.end();
         if (runner.isDisposed()) {
-            assertEquals(new StartOutcome.Removed(), runner.requestStart());
+            assertEquals(new StartOutcome.Removed(false), runner.requestStart());
             assertEquals(1, script.runs.count());
             return;
         }

@@ -223,9 +223,9 @@ class RunTurnsTest {
         made.getFirst().join();
 
         assertAll(
-                () -> assertEquals(new StartOutcome.Removed(), whileAlive),
+                () -> assertEquals(new StartOutcome.Removed(true), whileAlive),
                 () -> assertFalse(isKeptForLater),
-                () -> assertEquals(new StartOutcome.Removed(), turns.start()),
+                () -> assertEquals(new StartOutcome.Removed(false), turns.start()),
                 () -> assertEquals(1, made.size()),
                 () -> assertFalse(running.get()));
     }
@@ -235,7 +235,7 @@ class RunTurnsTest {
     void firstStartOnceDisposed_isRefused() {
         turns.dispose();
 
-        assertEquals(new StartOutcome.Removed(), turns.start());
+        assertEquals(new StartOutcome.Removed(false), turns.start());
         assertEquals(0, made.size());
     }
 
@@ -251,7 +251,7 @@ class RunTurnsTest {
         assertFalse(turns.isWaiting(), "the start was not taken back");
         end.countDown();
         made.getFirst().join();
-        assertEquals(new StartOutcome.Removed(), turns.start());
+        assertEquals(new StartOutcome.Removed(false), turns.start());
         assertEquals(1, made.size());
     }
 
@@ -294,7 +294,7 @@ class RunTurnsTest {
 
         turns.dispose();
 
-        assertEquals(List.of(new StartOutcome.Removed()), meanwhile);
+        assertEquals(List.of(new StartOutcome.Removed(true)), meanwhile);
     }
 
     @RepeatedTest(200)
@@ -314,7 +314,8 @@ class RunTurnsTest {
         assertAll(
                 () -> assertFalse(running.get(), "a run outlived the dispose"),
                 () -> assertFalse(turns.isWaiting()),
-                () -> assertEquals(isMade ? new StartOutcome.Started() : new StartOutcome.Removed(), outcome.get()),
+                () -> assertEquals(isMade ? new StartOutcome.Started() : new StartOutcome.Removed(false),
+                        outcome.get()),
                 () -> assertEquals(isMade, liveness.isStopRequested() && turns.thread() != null));
     }
 
