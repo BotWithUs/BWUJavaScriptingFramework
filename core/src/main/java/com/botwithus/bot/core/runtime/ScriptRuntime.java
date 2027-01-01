@@ -56,7 +56,8 @@ public class ScriptRuntime {
      */
     private final List<ScriptRunner> quarantined = new CopyOnWriteArrayList<>();
     /** Guards the check-then-add in {@link #registerScript} so two concurrent
-     *  registrations of the same script name can't both append a runner. */
+     *  registrations of the same script name can't both append a runner. {@link #stopAll}
+     *  also holds it while it decides whether the watchdog still has anyone to watch. */
     private final Object registrationLock = new Object();
     private volatile LongSupplier stallAfterMs = () -> DEFAULT_STALL_AFTER_MS;
     private final LivenessWatchdog watchdog = new LivenessWatchdog(
@@ -571,8 +572,13 @@ public class ScriptRuntime {
         }
     }
 
+    /**
+     * Stops and unloads every script registered when this is called. One registered while
+     * this waits for those to end is not part of it: it stays listed, and watched.
+     */
     public void stopAll() {
-        for (ScriptRunner runner : runners) {
+        List<ScriptRunner> stopped = List.copyOf(runners);
+        for (ScriptRunner runner : stopped) {
             runner.dispose();
             log.info("Stopped script: {}", runner.getScriptName());
         }
@@ -585,18 +591,29 @@ public class ScriptRuntime {
         // kill it, so it is kept visible and left to the watchdog to revoke and
         // abandon. Dropping the reference here is what used to make a runaway
         // script invisible while it carried on playing the game.
-        for (ScriptRunner runner : runners) {
+        for (ScriptRunner runner : stopped) {
             if (!runner.awaitStop(STOP_AWAIT_MS)) {
                 log.warn("Script {} did not stop within {} ms; quarantining it",
                         runner.getScriptName(), STOP_AWAIT_MS);
                 quarantined.add(runner);
             }
         }
-        runners.clear();
-        if (quarantined.isEmpty()) {
-            watchdog.close();
-        }
+        unload(stopped);
         fireStateChange();
+    }
+
+    /**
+     * Takes {@code stopped} off the list, and ends the watchdog if no runner is left. One step
+     * for {@link #registerScript}: a script published before it keeps the watchdog, and one
+     * published after it arms a new one when it starts.
+     */
+    private void unload(List<ScriptRunner> stopped) {
+        synchronized (registrationLock) {
+            runners.removeAll(stopped);
+            if (runners.isEmpty() && quarantined.isEmpty()) {
+                watchdog.close();
+            }
+        }
     }
 
     /**
