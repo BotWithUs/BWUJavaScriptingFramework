@@ -2,9 +2,7 @@ package com.botwithus.bot.cli.gui.usermode.board;
 
 import com.botwithus.bot.api.BotScript;
 import com.botwithus.bot.api.ScriptManifest;
-import com.botwithus.bot.api.config.ConfigField;
 import com.botwithus.bot.api.runtime.ReconnectState;
-import com.botwithus.bot.api.ui.ScriptUI;
 import com.botwithus.bot.cli.AutoStartManager;
 import com.botwithus.bot.cli.CliContext;
 import com.botwithus.bot.cli.sdn.StoreRegistrar;
@@ -15,6 +13,7 @@ import com.botwithus.bot.cli.clients.ClientRegistry;
 import com.botwithus.bot.cli.events.ClientKey;
 import com.botwithus.bot.cli.report.ReportSubject;
 import com.botwithus.bot.cli.management.ManagedLinks;
+import com.botwithus.bot.cli.gui.inspector.ScriptCode;
 import com.botwithus.bot.cli.settings.SettingKeys;
 import com.botwithus.bot.core.pipe.PipeClient;
 import com.botwithus.bot.core.rpc.ReconnectController;
@@ -383,35 +382,11 @@ public final class LiveClientBoard implements ClientBoard {
     }
 
     private static ScriptInfo infoOf(BotScript script, ScriptManifest manifest, String name) {
-        return ScriptInfo.of(manifest, name, safeFields(script).size(), safeHasUi(script));
-    }
-
-    /** Script code: a throwing {@code getConfigFields()} must not take the frame down. */
-    private static List<ConfigField> safeFields(BotScript script) {
         if (script == null) {
-            return List.of();
+            return ScriptInfo.of(manifest, name, 0, false);
         }
-        try {
-            List<ConfigField> fields = script.getConfigFields();
-            return fields != null ? fields : List.of();
-        } catch (RuntimeException | LinkageError e) {
-            log.debug("getConfigFields() threw for {}: {}", script.getClass().getName(), e.toString());
-            return List.of();
-        }
-    }
-
-    /** Script code: a throwing {@code getUI()} reads as "no UI" rather than escaping the frame. */
-    private static boolean safeHasUi(BotScript script) {
-        if (script == null) {
-            return false;
-        }
-        try {
-            ScriptUI ui = script.getUI();
-            return ui != null;
-        } catch (RuntimeException | LinkageError e) {
-            log.debug("getUI() threw for {}: {}", script.getClass().getName(), e.toString());
-            return false;
-        }
+        return ScriptInfo.of(manifest, name, ScriptCode.fields(script::getConfigFields, name).size(),
+                ScriptCode.ui(script::getUI, name) != null);
     }
 
     // ── Lookups ────────────────────────────────────────────────────────────

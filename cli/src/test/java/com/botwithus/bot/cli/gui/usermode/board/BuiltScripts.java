@@ -71,7 +71,7 @@ final class BuiltScripts {
 
     /** Puts a script in the folder that this host can read in full. */
     void put(String name) throws IOException {
-        jar(name, compiled(name, manifest(name, "MINING"), "", CLASS_PATH));
+        putWith(name, "");
     }
 
     /** As {@link #put}, with a category that only a later API has. */
@@ -90,6 +90,11 @@ final class BuiltScripts {
                 public java.util.List<ConfigField> getConfigFields() { return java.util.List.of(ConfigField.later()); }
                 public ScriptUI getUI() { return LaterUi.create(); }
                 """, later));
+    }
+
+    /** As {@link #put}, with {@code members} in the body of its class. */
+    void putWith(String name, String members) throws IOException {
+        jar(name, compiled(name, manifest(name, "MINING"), members, CLASS_PATH));
     }
 
     /** As {@link #put}, with an author that is a number, which the host's manifest does not allow. */

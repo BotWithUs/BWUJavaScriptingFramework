@@ -26,6 +26,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import java.io.IOException;
 import java.io.OutputStream;
@@ -42,6 +44,7 @@ import java.util.concurrent.Executors;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.spy;
@@ -49,7 +52,8 @@ import static org.mockito.Mockito.when;
 
 /**
  * A script this host cannot read in full, such as one built for a later version, costs
- * only its own details: the picker lists it beside the others, and it starts like them.
+ * only its own details: the picker lists it beside the others. One with an unknown category, or
+ * with settings or a UI that fail, also starts like them.
  * Over the real board, context and script runtime, with real JARs in a folder of the test's own.
  */
 class UnreadableScriptDetailsTest {
@@ -61,6 +65,43 @@ class UnreadableScriptDetailsTest {
     private static final String MINER = "Miner";
     private static final String ODD = "Odd";
     private static final double MID_JITTER = 0.5;
+
+    /** A way for a script's own code to fail when it is asked for its settings or its UI. */
+    private enum Failure {
+        AN_ERROR("""
+                public java.util.List<ConfigField> getConfigFields() { throw new AssertionError("never"); }
+                public ScriptUI getUI() { throw new AssertionError("never"); }
+                """),
+        A_CHECKED_EXCEPTION_IT_DOES_NOT_DECLARE("""
+                public java.util.List<ConfigField> getConfigFields() {
+                    return Script.<RuntimeException, java.util.List<ConfigField>>fail();
+                }
+                public ScriptUI getUI() { return Script.<RuntimeException, ScriptUI>fail(); }
+                @SuppressWarnings("unchecked")
+                private static <E extends Throwable, T> T fail() throws E {
+                    throw (E) new java.io.IOException("never");
+                }
+                """),
+        A_LIST_THAT_CANNOT_BE_READ("""
+                public java.util.List<ConfigField> getConfigFields() {
+                    return new java.util.AbstractList<ConfigField>() {
+                        public ConfigField get(int index) { throw new IllegalStateException("never"); }
+                        public int size() { throw new IllegalStateException("never"); }
+                    };
+                }
+                """);
+
+        private final String members;
+
+        Failure(String members) {
+            this.members = members;
+        }
+    }
+
+    /** Not an {@link OutOfMemoryError}, which JUnit does not let a test expect. */
+    private static final String FAILS_WITH_THE_JVM = """
+            public java.util.List<ConfigField> getConfigFields() { throw new InternalError("never"); }
+            """;
 
     @TempDir
     Path dir;
@@ -166,6 +207,44 @@ class UnreadableScriptDetailsTest {
                 () -> assertEquals(ODD, onTheDashboard().ref().script()));
     }
 
+    // ── Settings or a UI that fail in the script's own code ──
+
+    @ParameterizedTest
+    @EnumSource(Failure.class)
+    void settingsOrAUiThatFail_readAsNone_inThePicker(Failure failure) throws IOException {
+        built.putWith(ODD, failure.members);
+
+        assertEquals(List.of(readable(COOK, ScriptCategory.MINING), readable(ODD, ScriptCategory.MINING)), listed());
+    }
+
+    @ParameterizedTest
+    @EnumSource(Failure.class)
+    void aScriptWhoseSettingsOrUiFail_showsOnItsClient(Failure failure) throws IOException {
+        built.putWith(ODD, failure.members);
+
+        ScriptRunner runner = registered(ODD);
+
+        assertAll(
+                () -> assertEquals(List.of(readable(ODD, ScriptCategory.MINING)), clientRows()),
+                () -> assertEquals(readable(ODD, ScriptCategory.MINING), inspected(ODD)),
+                () -> assertDoesNotThrow(() -> InspectorRequest.forClientScript(runner)),
+                () -> assertTrue(onTheDashboard().hasSettings(), "its Settings button stays enabled"));
+    }
+
+    @Test
+    void anErrorOfTheJvm_isLetThroughEverywhere() throws IOException {
+        built.putWith(ODD, FAILS_WITH_THE_JVM);
+
+        ScriptRunner runner = registered(ODD);
+
+        assertAll(
+                () -> assertThrows(InternalError.class, this::load),
+                () -> assertThrows(InternalError.class, this::clientRows),
+                () -> assertThrows(InternalError.class, () -> inspected(ODD)),
+                () -> assertThrows(InternalError.class, () -> InspectorRequest.forClientScript(runner)),
+                () -> assertThrows(InternalError.class, this::onTheDashboard));
+    }
+
     // ── A name that cannot be read: such a script can never be registered ──
 
     @Test
@@ -251,6 +330,11 @@ class UnreadableScriptDetailsTest {
 
     private ScriptEntry row(String name) {
         return board.catalog().stream().filter(entry -> entry.info().name().equals(name)).findFirst().orElseThrow();
+    }
+
+    /** Registered as on connecting, without the picker, and not started. */
+    private ScriptRunner registered(String name) {
+        return conn.getRuntime().registerScript(scriptOf(ctx.loadScripts(), name));
     }
 
     private ScriptRunner started(String name) {
