@@ -27,7 +27,7 @@ final class RunnerFacts {
             List<ConfigField> fields = runner.getConfigFields();
             BotScript script = runner.getScript();
             return (fields != null && !fields.isEmpty()) || (script != null && script.getUI() != null);
-        } catch (RuntimeException e) {
+        } catch (RuntimeException | LinkageError e) {
             log.debug("{} failed to say whether it has settings: {}", runner.getScriptName(), e.toString());
             return true;
         }

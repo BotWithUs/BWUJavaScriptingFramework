@@ -11,7 +11,8 @@ import java.util.function.Supplier;
 
 /**
  * Calls into script code on the render thread. A script's {@code getConfigFields()}
- * or {@code getUI()} that throws reads as "none" instead of taking the frame down.
+ * or {@code getUI()} that throws, or that calls what this host's API does not have,
+ * reads as "none" instead of taking the frame down.
  */
 public final class ScriptCode {
 
@@ -24,7 +25,7 @@ public final class ScriptCode {
         try {
             List<ConfigField> fields = call.get();
             return fields != null ? fields : List.of();
-        } catch (RuntimeException e) {
+        } catch (RuntimeException | LinkageError e) {
             log.debug("getConfigFields() threw for {}: {}", scriptName, e.toString());
             return List.of();
         }
@@ -34,7 +35,7 @@ public final class ScriptCode {
     public static ScriptUI ui(Supplier<ScriptUI> call, String scriptName) {
         try {
             return call.get();
-        } catch (RuntimeException e) {
+        } catch (RuntimeException | LinkageError e) {
             log.debug("getUI() threw for {}: {}", scriptName, e.toString());
             return null;
         }
