@@ -48,7 +48,7 @@ final class StartScriptDialog {
     private final GroupsModel model;
     private final ImString query = new ImString(QUERY_CAPACITY);
     private GroupId group;
-    private int highlighted;
+    private final ScriptHighlight highlight = new ScriptHighlight();
     private BusyChoice choice = BusyChoice.SWITCH;
     private boolean isOpening;
 
@@ -57,17 +57,19 @@ final class StartScriptDialog {
         this.model = model;
     }
 
+    /** Opens the dialog on the group {@code id}, and has the scripts folder loaded so that new JARs show in it. */
     void open(GroupId id) {
+        model.refreshCatalog();
         group = id;
         query.set("");
-        highlighted = 0;
+        highlight.startAt(0);
         choice = BusyChoice.SWITCH;
         isOpening = true;
     }
 
     /** Package-private: the dev preview's seam for highlighting a script and choosing, as a user would. */
     void choose(int row, BusyChoice busyChoice) {
-        highlighted = row;
+        highlight.startAt(row);
         choice = busyChoice;
     }
 
@@ -92,9 +94,10 @@ final class StartScriptDialog {
         float y = ImGui.getWindowPosY();
         float width = ImGui.getWindowWidth();
         float height = ImGui.getWindowHeight();
-        List<ScriptEntry> visible = filtered(catalog);
-        highlighted = Math.max(0, Math.min(highlighted, visible.size() - 1));
-        Optional<ScriptEntry> current = visible.isEmpty() ? Optional.empty() : Optional.of(visible.get(highlighted));
+        String search = query.get().strip().toLowerCase(Locale.ROOT);
+        List<ScriptEntry> visible = filtered(catalog, search);
+        highlight.follow(visible, search);
+        Optional<ScriptEntry> current = highlight.in(visible);
         Optional<StartPlan> plan = current.map(e -> StartPlan.of(shown, snapshot, e.info().name(), choice));
         if (ImGui.isKeyPressed(ImGuiKey.Escape, false)) {
             return true;
@@ -105,9 +108,10 @@ final class StartScriptDialog {
         float planH = plan.map(p -> planHeight(p, width)).orElse(0f);
         boolean isStartRow = list(catalog.isEmpty(), visible, x, y + headerH, width, height - headerH - footerH - planH);
         plan.ifPresent(p -> planBlock(p, x, y + height - footerH - planH, width));
+        highlight.drawn(visible);
         Footer footer = footer(current, plan, x, y + height - footerH, width);
-        boolean isStart = (isStartKey || isStartRow || footer == Footer.START) && plan.filter(StartPlan::canStart)
-                .isPresent();
+        boolean isAsked = isStartKey || isStartRow || footer == Footer.START;
+        boolean isStart = isAsked && highlight.isShown() && plan.filter(StartPlan::canStart).isPresent();
         if (isStart) {
             model.startScript(shown.id(), plan.get().script(), choice);
         }
@@ -116,8 +120,7 @@ final class StartScriptDialog {
 
     private enum Footer { NONE, START, CANCEL }
 
-    private List<ScriptEntry> filtered(List<ScriptEntry> catalog) {
-        String q = query.get().strip().toLowerCase(Locale.ROOT);
+    private static List<ScriptEntry> filtered(List<ScriptEntry> catalog, String q) {
         return catalog.stream().filter(entry -> q.isEmpty() || matches(entry.info(), q)).toList();
     }
 
@@ -129,10 +132,10 @@ final class StartScriptDialog {
     /** ↑↓ move the highlight; returns true when Enter was pressed. */
     private boolean keys(int count) {
         if (ImGui.isKeyPressed(ImGuiKey.DownArrow)) {
-            highlighted = Math.min(count - 1, highlighted + 1);
+            highlight.down(count);
         }
         if (ImGui.isKeyPressed(ImGuiKey.UpArrow)) {
-            highlighted = Math.max(0, highlighted - 1);
+            highlight.up(count);
         }
         return ImGui.isKeyPressed(ImGuiKey.Enter, false) || ImGui.isKeyPressed(ImGuiKey.KeypadEnter, false);
     }
@@ -174,7 +177,7 @@ final class StartScriptDialog {
     private void emptyList(boolean isCatalogEmpty, float width, float height) {
         Controls ui = w.ui();
         String text = isCatalogEmpty
-                ? "No scripts installed yet. Put a script JAR in the scripts folder and it shows up here."
+                ? "No scripts installed yet. Put a script JAR in the scripts folder, then open this again."
                 : "No installed scripts match.";
         float cx = ImGui.getCursorScreenPosX() + width * 0.5f;
         ui.centredParagraph(ImGui.getWindowDrawList(), ui.fonts().small(), cx,
@@ -191,9 +194,9 @@ final class StartScriptDialog {
         boolean isClicked = ImGui.invisibleButton("##start-opt-" + index, width, h);
         boolean isDouble = isClicked && ImGui.isMouseDoubleClicked(ImGuiMouseButton.Left);
         if (isClicked) {
-            highlighted = index;
+            highlight.moveTo(index);
         }
-        boolean isOn = index == highlighted;
+        boolean isOn = highlight.isOn(index);
         ImDrawList draw = ImGui.getWindowDrawList();
         if (isOn || ImGui.isItemHovered()) {
             draw.addRectFilled(x, y, x + width, y + h, isOn ? ImGuiTheme.COL_BG : ImGuiTheme.COL_SURFACE);

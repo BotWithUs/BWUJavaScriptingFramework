@@ -1,5 +1,7 @@
 package com.botwithus.bot.cli.gui.pages.groups;
 
+import com.botwithus.bot.api.BotScript;
+import com.botwithus.bot.api.ScriptManifest;
 import com.botwithus.bot.api.script.ClientOrchestrator.OpResult;
 import com.botwithus.bot.cli.CliContext;
 import com.botwithus.bot.cli.ClientManager;
@@ -12,9 +14,12 @@ import com.botwithus.bot.cli.groups.ManagerSlot;
 import com.botwithus.bot.cli.groups.MemberChange;
 import com.botwithus.bot.cli.gui.inspector.InspectorRequest;
 import com.botwithus.bot.cli.gui.usermode.board.ScriptEntry;
+import com.botwithus.bot.cli.gui.usermode.board.ScriptInfo;
 import com.botwithus.bot.cli.management.Target;
+import com.botwithus.bot.core.runtime.JarLoadOutcome;
 import com.botwithus.bot.core.runtime.ManagementScriptRunner;
 
+import java.lang.annotation.AnnotationFormatError;
 import java.time.Clock;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -23,7 +28,6 @@ import java.util.Optional;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
-import java.util.function.Supplier;
 
 /**
  * {@link GroupsModel} over the live host.
@@ -40,7 +44,7 @@ public final class LiveGroupsModel implements GroupsModel {
     private final CliContext ctx;
     private final LiveGroupsReader reader;
     private final LiveGroupManagers managers;
-    private final Supplier<List<ScriptEntry>> catalog;
+    private final Runnable scriptsLoad;
     private final Executor commands;
     private final Consumer<InspectorRequest> inspector;
     private final Consumer<String> openManagement;
@@ -48,26 +52,26 @@ public final class LiveGroupsModel implements GroupsModel {
     private final AtomicReference<GroupId> created = new AtomicReference<>();
 
     /**
-     * @param catalog  the installed scripts, from the last completed load; never loads on the calling thread
-     * @param commands runs every change, off the render thread
+     * @param scriptsLoad asks for a load of the scripts folder; never loads on the calling thread
+     * @param commands    runs every change, off the render thread
      */
-    public LiveGroupsModel(CliContext ctx, Supplier<List<ScriptEntry>> catalog, Executor commands) {
-        this(ctx, catalog, commands, request -> { }, script -> { }, Clock.systemDefaultZone());
+    public LiveGroupsModel(CliContext ctx, Runnable scriptsLoad, Executor commands) {
+        this(ctx, scriptsLoad, commands, request -> { }, script -> { }, Clock.systemDefaultZone());
     }
 
     /**
-     * @param catalog        the installed scripts, from the last completed load; never loads on the calling thread
+     * @param scriptsLoad    asks for a load of the scripts folder; never loads on the calling thread
      * @param commands       runs every change, off the render thread
      * @param inspector      opens the shared config inspector, for the manager's Settings
      * @param openManagement opens the Management page on a management script, for a robot link
      * @param clock          measures how long the manager has run
      */
-    public LiveGroupsModel(CliContext ctx, Supplier<List<ScriptEntry>> catalog, Executor commands,
+    public LiveGroupsModel(CliContext ctx, Runnable scriptsLoad, Executor commands,
                            Consumer<InspectorRequest> inspector, Consumer<String> openManagement, Clock clock) {
         this.ctx = ctx;
         this.reader = new LiveGroupsReader(ctx);
         this.managers = new LiveGroupManagers(ctx, clock);
-        this.catalog = catalog;
+        this.scriptsLoad = scriptsLoad;
         this.commands = commands;
         this.inspector = inspector;
         this.openManagement = openManagement;
@@ -85,7 +89,47 @@ public final class LiveGroupsModel implements GroupsModel {
 
     @Override
     public List<ScriptEntry> catalog() {
-        return catalog.get();
+        List<BotScript> scripts = ctx.getLastLoadReport().scripts();
+        List<ScriptEntry> entries = new ArrayList<>();
+        for (int i = 0; i < scripts.size(); i++) {
+            entries.add(new ScriptEntry(i, infoOf(scripts.get(i))));
+        }
+        return entries;
+    }
+
+    /** A manifest this host cannot read in full, such as one with a newer category, leaves just the name. */
+    private static ScriptInfo infoOf(BotScript script) {
+        String name = registeredName(script).orElseGet(() -> script.getClass().getName());
+        try {
+            return ScriptInfo.of(script.getClass().getAnnotation(ScriptManifest.class), name, 0, false);
+        } catch (RuntimeException | LinkageError | AnnotationFormatError e) {
+            return ScriptInfo.of(null, name, 0, false);
+        }
+    }
+
+    /**
+     * The name a client registers {@code script} under. Empty when reading it fails, which
+     * it also does for a client, so such a script can never be registered or started.
+     */
+    private static Optional<String> registeredName(BotScript script) {
+        try {
+            return Optional.of(JarLoadOutcome.nameOf(script));
+        } catch (RuntimeException | LinkageError | AnnotationFormatError e) {
+            return Optional.empty();
+        }
+    }
+
+    /** Whether {@code script} is only what {@link #catalog()} calls a script whose own name cannot be read. */
+    private boolean isUnreadable(String script) {
+        List<BotScript> scripts = ctx.getLastLoadReport().scripts();
+        return scripts.stream().noneMatch(s -> registeredName(s).filter(script::equals).isPresent())
+                && scripts.stream().anyMatch(s -> registeredName(s).isEmpty()
+                        && s.getClass().getName().equals(script));
+    }
+
+    @Override
+    public void refreshCatalog() {
+        scriptsLoad.run();
     }
 
     @Override
@@ -167,6 +211,11 @@ public final class LiveGroupsModel implements GroupsModel {
     @Override
     public void startScript(GroupId id, String script, BusyChoice choice) {
         commands.execute(() -> store().get(id).ifPresent(group -> {
+            if (isUnreadable(script)) {
+                tell(Notice.problem("Could not start " + script + ": its script details cannot be read."
+                        + " Rebuild the script, then reload."));
+                return;
+            }
             StartPlan plan = StartPlan.of(group, reader.read(), script, choice);
             if (plan.stopsOthers()) {
                 plan.busy().forEach(member -> stopOthers(member, script));

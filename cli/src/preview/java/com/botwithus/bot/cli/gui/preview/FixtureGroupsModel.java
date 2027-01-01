@@ -146,6 +146,9 @@ final class FixtureGroupsModel implements GroupsModel {
     }
 
     @Override
+    public void refreshCatalog() { }
+
+    @Override
     public Optional<Notice> notice() {
         return notice;
     }

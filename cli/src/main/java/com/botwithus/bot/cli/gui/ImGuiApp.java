@@ -532,9 +532,9 @@ public class ImGuiApp extends Application {
     }
 
     /**
-     * Groups over the live host. Its Start script dialog lists the scripts the
-     * Clients board last loaded, off the render thread; every change runs on the
-     * console's queue. A member's robot link opens Management.
+     * Groups over the live host. Opening its Start script dialog has the Clients
+     * board load the scripts folder, off the render thread; every change runs on
+     * the console's queue. A member's robot link opens Management.
      */
     private GroupsPage groupsPage() {
         return new GroupsPage(ui, new LiveGroupsModel(ctx, board::catalog, executor, inspector.state()::request,

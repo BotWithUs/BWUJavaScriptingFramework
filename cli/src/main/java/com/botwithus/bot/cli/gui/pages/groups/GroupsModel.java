@@ -28,8 +28,16 @@ public interface GroupsModel {
      */
     int groupCount();
 
-    /** The installed scripts the Start script dialog offers, from the last completed load. */
+    /**
+     * The installed scripts the Start script dialog offers, from the host's last
+     * completed load, whatever asked for it. Read every frame, so it never causes
+     * one. Says what each script's manifest does, not how many settings it has or
+     * whether it draws its own UI, which only the script's own code could tell.
+     */
     List<ScriptEntry> catalog();
+
+    /** Has the scripts folder loaded again, for a later {@link #catalog()}. For when a dialog opens, not per frame. */
+    void refreshCatalog();
 
     /** What the last action did, until it is dismissed or replaced. */
     Optional<Notice> notice();
