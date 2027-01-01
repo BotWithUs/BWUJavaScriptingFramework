@@ -10,6 +10,7 @@ import com.botwithus.bot.core.pipe.AgentPin;
 import com.botwithus.bot.core.rpc.RpcClient;
 import com.botwithus.bot.core.runtime.ScriptRuntime;
 import com.botwithus.bot.core.runtime.ScriptRunner;
+import com.botwithus.bot.core.runtime.StartOutcome;
 import com.botwithus.bot.core.shm.SharedRegion;
 
 import org.slf4j.Logger;
@@ -207,7 +208,13 @@ public class AutoStartManager {
             storeWaits.drop(conn, name);
             addStarted(conn, name);
         });
-        conn.getRuntime().setOnStopAsked(name -> removeStopped(conn, name));
+        conn.getRuntime().setOnStopAsked(name -> {
+            // The script can still be wanted here: a start by hand or after a recovery that the
+            // closed pipe refused leaves it so. Stopping it ends that.
+            storeWaits.drop(conn, name);
+            removeStopped(conn, name);
+        });
+        conn.getRuntime().setOnStopAll(() -> onStopAll(conn));
 
         boolean isAutoStart;
         List<String> scriptNames;
@@ -247,6 +254,10 @@ public class AutoStartManager {
         List<String> missing = new ArrayList<>();
         int started = 0;
         for (String targetName : scriptNames) {
+            if (!storeWaits.isWanted(conn, targetName)) {
+                // Started by someone else, or taken off the list, while the scripts above were made.
+                continue;
+            }
             ScriptRunner existing = runtime.findRunner(targetName);
             if (existing != null) {
                 if (!existing.isRunning()) {
@@ -268,10 +279,68 @@ public class AutoStartManager {
                 missing.add(targetName);
             }
         }
+        reportStarted(started, displayName);
+        return missing;
+    }
+
+    /**
+     * {@code conn}'s pipe is back and the Store scripts it missed are loaded. Starts those
+     * auto-start still waits for: a restore that settled while the pipe was down passed
+     * this client over, and there may be no other.
+     *
+     * <p>Only a loaded copy that has never run is started; none is made, and a name that
+     * is still missing is left waiting without a word. After a stop-all nothing is started.
+     */
+    void onPipeRecovered(Connection conn) {
+        int started = 0;
+        for (String name : storeWaits.wanted(conn)) {
+            try {
+                if (startLoaded(conn, name)) {
+                    started++;
+                }
+            } catch (RuntimeException e) {
+                log.warn("Auto-start of {} failed on {} after its pipe came back", name, conn.getName(), e);
+            }
+        }
+        reportStarted(started, conn.getAccountName());
+    }
+
+    private boolean startLoaded(Connection conn, String name) {
+        ScriptRunner runner = conn.getRuntime().findRunner(name);
+        // Asked after finding the runner: a stop-all this does not see yet will find that runner too.
+        boolean isDue = runner != null && conn.isAlive()
+                && conn.getIdentifiedUuid().filter(profileStore::isAutoStart).isPresent()
+                && storeWaits.isStartable(conn, name);
+        return isDue && runner.requestFirstStart().filter(new StartOutcome.Started()::equals).isPresent()
+                && !stopIfStoppedAll(conn, name);
+    }
+
+    /**
+     * Stops {@code name}, just started here, if a stop-all came meanwhile. One that leaves
+     * scripts loaded is noted first and looks for running ones second, while this start made
+     * the script running first and asks second: whichever way they fall, one sees the other.
+     */
+    private boolean stopIfStoppedAll(Connection conn, String name) {
+        boolean isStoppedAll = storeWaits.isStoppedAll(conn);
+        if (isStoppedAll) {
+            conn.getRuntime().stopScript(name);
+        }
+        return isStoppedAll;
+    }
+
+    /** A reload stops everything too, but only to load it again: that ends no wait. */
+    private void onStopAll(Connection conn) {
+        synchronized (savedListLock) {
+            if (!reloading.containsKey(conn)) {
+                storeWaits.noteStopAll(conn);
+            }
+        }
+    }
+
+    private void reportStarted(int started, String displayName) {
         if (started > 0) {
             out().println("[AutoStart] Started " + started + " script(s) for " + displayName + ".");
         }
-        return missing;
     }
 
     /**

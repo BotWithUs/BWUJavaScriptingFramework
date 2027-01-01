@@ -308,6 +308,7 @@ public class ClientManager implements ClientOrchestrator {
         }
         ClientGroup group = found.get();
         group.members().forEach(queue()::dequeueAll);
+        noteStopAllOnMembers(group);
 
         List<OpResult> results = new ArrayList<>();
         for (Connection conn : getGroupClients(groupName)) {
@@ -333,8 +334,10 @@ public class ClientManager implements ClientOrchestrator {
         }
         ClientGroup group = found.get();
         group.members().forEach(queue()::dequeueAll);
+        noteStopAllOnMembers(group);
         List<OpResult> results = new ArrayList<>();
         for (Connection conn : getGroupClients(groupName)) {
+            conn.getRuntime().noteStopAll();
             for (ScriptRunner runner : conn.getRuntime().getRunners()) {
                 if (runner.isStartWaiting() || runner.isRunning()) {
                     results.add(stopScript(conn.getName(), runner.getScriptName()));
@@ -343,6 +346,19 @@ public class ClientManager implements ClientOrchestrator {
         }
         addDisconnectedWarnings(group, results);
         return results;
+    }
+
+    /**
+     * Keeps what auto-start still wants on the group's members from starting. Called before
+     * looking which of them are connected: one whose pipe is down then may be back, and
+     * starting scripts, before the others have been stopped.
+     */
+    private void noteStopAllOnMembers(ClientGroup group) {
+        for (Connection conn : getClients()) {
+            if (conn.getIdentifiedUuid().filter(group.members()::contains).isPresent()) {
+                conn.getRuntime().noteStopAll();
+            }
+        }
     }
 
     // ── All-client script operations ────────────────────────────────────────
@@ -369,6 +385,8 @@ public class ClientManager implements ClientOrchestrator {
     public void stopAllScriptsOnAll() {
         queue().clear();
         for (Connection conn : getClients()) {
+            // Noted before asking: a pipe found down may be back, and starting scripts, a moment later.
+            conn.getRuntime().noteStopAll();
             if (conn.isAlive()) {
                 conn.getRuntime().stopAll();
             }

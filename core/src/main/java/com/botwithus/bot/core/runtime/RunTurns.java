@@ -7,6 +7,7 @@ import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -124,6 +125,26 @@ final class RunTurns {
         }
         launch(next);
         return next.outcome();
+    }
+
+    /**
+     * As {@link #start()}, but only for a runner that has never run, and only while
+     * {@code isAllowed} says so. Both are decided with the start itself, so of two callers
+     * one starts it.
+     *
+     * @param isAllowed under the lock: quick, no host code
+     * @return empty, with nothing done or told, when it may not start
+     */
+    Optional<StartOutcome> startFirst(BooleanSupplier isAllowed) {
+        Taken next;
+        synchronized (lock) {
+            if (turn != null || !isAllowed.getAsBoolean()) {
+                return Optional.empty();
+            }
+            next = take();
+        }
+        launch(next);
+        return Optional.of(next.outcome());
     }
 
     /** Caller holds {@link #lock}. */

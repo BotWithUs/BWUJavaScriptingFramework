@@ -1025,14 +1025,22 @@ public class CliContext {
 
     /**
      * Records {@code state} on {@code conn}. Once its pipe is back, the client is given the
-     * Store scripts it missed, in the background: making them runs their constructors, which
-     * must not hold up the recovery thread.
+     * Store scripts it missed, and auto-start then starts those it was waiting for. In the
+     * background: making them runs their constructors, which must not hold up the recovery
+     * thread.
      */
     private void onReconnectState(Connection conn, ReconnectState state) {
         conn.onReconnectState(state);
         switch (state) {
-            case ReconnectState.Connected _ -> background.execute(() -> giveMissedStoreScripts(conn));
+            case ReconnectState.Connected _ -> background.execute(() -> catchUpAfterRecovery(conn));
             case ReconnectState.Disconnected _, ReconnectState.Reconnecting _, ReconnectState.GivingUp _ -> { }
+        }
+    }
+
+    private void catchUpAfterRecovery(Connection conn) {
+        giveMissedStoreScripts(conn);
+        if (autoStartManager != null) {
+            autoStartManager.onPipeRecovered(conn);
         }
     }
 

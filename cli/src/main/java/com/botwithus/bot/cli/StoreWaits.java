@@ -86,6 +86,35 @@ final class StoreWaits {
         removed.ifPresent(StoreWait::clear);
     }
 
+    /** Every script on {@code conn} was asked to stop; see {@link #isStartable}. */
+    void noteStopAll(Connection conn) {
+        find(conn).ifPresent(StoreWait::noteStopAll);
+    }
+
+    /** The names {@code conn} wants now. */
+    List<String> wanted(Connection conn) {
+        return find(conn).map(StoreWait::wanted).orElse(List.of());
+    }
+
+    /** Whether {@code conn} wants {@code name} now. */
+    boolean isWanted(Connection conn, String name) {
+        return find(conn).filter(wait -> wait.isWanted(name)).isPresent();
+    }
+
+    /**
+     * Whether {@code conn} wants {@code name} now and nobody has stopped all its scripts
+     * since it did. Asked after its pipe recovered; a look after a restore goes by
+     * {@link #isWanted} alone.
+     */
+    boolean isStartable(Connection conn, String name) {
+        return find(conn).filter(wait -> wait.isStartable(name)).isPresent();
+    }
+
+    /** Whether all scripts on {@code conn} were stopped since auto-start last began there. */
+    boolean isStoppedAll(Connection conn) {
+        return find(conn).filter(StoreWait::isStoppedAll).isPresent();
+    }
+
     /** The names {@code conn} wants that the Store may still bring. */
     List<String> awaited(Connection conn) {
         return find(conn).map(StoreWait::awaited).orElse(List.of());
@@ -100,7 +129,8 @@ final class StoreWaits {
     /**
      * A restore settled. One that delivered something is worth another look on every
      * waiting connection; after any other, the user is told why. A connection whose
-     * pipe is down at the moment keeps its wait for the next one.
+     * pipe is down at the moment keeps its wait, for its recovery
+     * ({@link AutoStartManager#onPipeRecovered}) or the next restore.
      */
     private void storeSettled(boolean isAnyRestored) {
         Map<Connection, StoreWait> waiting;

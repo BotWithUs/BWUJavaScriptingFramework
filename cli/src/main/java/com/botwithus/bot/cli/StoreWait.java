@@ -42,12 +42,17 @@ final class StoreWait {
     private boolean isHopeful;
     private boolean isClaimed;
     private boolean isAnotherRoundDue;
+    private boolean isStoppedAll;
 
-    /** Wants {@code names} from now on, in place of whatever an earlier call wanted. */
+    /**
+     * Wants {@code names} from now on, in place of whatever an earlier call wanted, and
+     * whatever was stopped before.
+     */
     void replace(List<String> names, String displayName) {
         synchronized (lock) {
             this.names = List.copyOf(names);
             this.displayName = displayName;
+            isStoppedAll = false;
             generation++;
         }
     }
@@ -132,6 +137,41 @@ final class StoreWait {
                     .filter(names::contains)
                     .filter(name -> told.add(new Told(notice, name)))
                     .toList();
+        }
+    }
+
+    /** Every script on the connection was asked to stop; see {@link #isStartable}. */
+    void noteStopAll() {
+        synchronized (lock) {
+            isStoppedAll = true;
+        }
+    }
+
+    /** The names wanted now, whether or not the Store may still bring them. */
+    List<String> wanted() {
+        synchronized (lock) {
+            return names;
+        }
+    }
+
+    /** Whether {@code name} is wanted now, in any letter case. */
+    boolean isWanted(String name) {
+        synchronized (lock) {
+            return names.stream().anyMatch(name::equalsIgnoreCase);
+        }
+    }
+
+    /** Whether {@code name} is wanted now and nobody has stopped all scripts since it was. */
+    boolean isStartable(String name) {
+        synchronized (lock) {
+            return !isStoppedAll && isWanted(name);
+        }
+    }
+
+    /** Whether all scripts were stopped since names were last wanted, also once none is wanted any more. */
+    boolean isStoppedAll() {
+        synchronized (lock) {
+            return isStoppedAll;
         }
     }
 
