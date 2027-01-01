@@ -1,11 +1,14 @@
 package com.botwithus.bot.cli.gui.pages.groups;
 
+import com.botwithus.bot.api.BotScript;
 import com.botwithus.bot.cli.CliContext;
 import com.botwithus.bot.cli.TestContexts;
 import com.botwithus.bot.cli.events.HostEvent.ScriptLoadFailed;
 import com.botwithus.bot.cli.groups.GroupId;
 import com.botwithus.bot.cli.gui.usermode.board.LiveClientBoard;
 import com.botwithus.bot.cli.scripts.AfterReload;
+import com.botwithus.bot.core.runtime.LoadReport;
+import com.botwithus.bot.core.runtime.ScriptLoadResult;
 import com.botwithus.bot.core.sdn.InstalledScriptsLedger;
 import com.botwithus.bot.core.sdn.SdnCatalogueRefresher;
 import com.botwithus.bot.core.sdn.SdnCatalogueResult;
@@ -34,6 +37,7 @@ import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.spy;
 
 /**
@@ -198,30 +202,46 @@ class GroupsPageScriptListTest {
     }
 
     @Test
-    void aScriptWhoseNameCannotBeRead_isListedByItsClass_andNotStarted() throws IOException {
-        jars.putWithoutName(MINER);
+    void aScriptWithNoNameInItsManifest_isListedByItsClass_andNotStarted() throws IOException {
+        aLoadFound(jars.unreadableWithoutName(MINER));
 
-        openDialog();
-        frames(2);
-
-        assertEquals(List.of("Cook 1.0", FolderScripts.CLASS_NAME + " 1.0"), listed());
-        assertNotStarted(FolderScripts.CLASS_NAME);
+        assertListedByClass_andNotStarted("miner.Script", "miner.Script 1.0");
     }
 
     @Test
     void aScriptWithAnAnnotationThatFailsToLoad_isListedByItsClass_andNotStarted() throws IOException {
-        jars.putWithFailingAnnotation(MINER);
+        aLoadFound(jars.unreadableWithFailingAnnotation(MINER));
 
-        openDialog();
-        frames(2);
+        assertListedByClass_andNotStarted("miner.Script", "miner.Script");
+    }
 
-        assertEquals(List.of("Cook 1.0", FolderScripts.CLASS_NAME), listed());
-        assertNotStarted(FolderScripts.CLASS_NAME);
+    @Test
+    void aScriptWithTwoManifests_isListedByItsClass_andNotStarted() throws IOException {
+        aLoadFound(jars.unreadableWithTwoManifests(MINER));
+
+        assertListedByClass_andNotStarted("miner.Script", "miner.Script");
+    }
+
+    @Test
+    void aScriptInAClassThatIsMissing_isListedByItsClass_andNotStarted() throws IOException {
+        aLoadFound(jars.unreadableNested(MINER));
+
+        assertListedByClass_andNotStarted("miner.Outer$Script", "miner.Outer$Script");
+    }
+
+    /** Makes {@code script} all that the last load found, whether or not the loader would let it through. */
+    private void aLoadFound(BotScript script) {
+        ScriptLoadResult result = ScriptLoadResult.success(dir.resolve("miner.jar"), script, List.of());
+        doReturn(new LoadReport(List.of(result))).when(ctx).getLastLoadReport();
     }
 
     /** A start left waiting for a name no client can register would wait for ever. */
-    private void assertNotStarted(String script) {
-        model.startScript(group, script, BusyChoice.SWITCH);
+    private void assertListedByClass_andNotStarted(String className, String listed) {
+        openDialog();
+        frames(2);
+        assertEquals(List.of(listed), listed());
+
+        model.startScript(group, className, BusyChoice.SWITCH);
         frames(1);
 
         assertEquals(List.of(), ctx.getStartWhenBackQueue().all());
@@ -248,14 +268,7 @@ class GroupsPageScriptListTest {
     private void runCommands() {
         List<Runnable> waiting = List.copyOf(commands);
         commands.clear();
-        for (Runnable command : waiting) {
-            try {
-                command.run();
-            } catch (LinkageError e) {
-                // A load that meets a script it cannot link ends this way, and the executor goes on.
-                assertTrue(loads.get() > 0, e::toString);
-            }
-        }
+        waiting.forEach(Runnable::run);
     }
 
     private static boolean isDialogOpen() {

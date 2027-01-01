@@ -121,6 +121,31 @@ class StartScriptDialogTest {
     }
 
     @Test
+    void whenALoadAddsTheFirstMatch_itIsHighlighted_andEnterStartsItOnceShown() {
+        show(COOK);
+        type("mi");
+
+        list(COOK, MINER);
+        press(ImGuiKey.Enter);
+        verifyNothingStarted();
+
+        press(ImGuiKey.Enter);
+        verifyStarted(MINER);
+    }
+
+    @Test
+    void whenALoadTakesTheSearchedScriptAway_anotherMatchIsNotHighlighted() {
+        show(COOK, MINER);
+        type("mi");
+
+        show(COOK);
+        show(COOK, SMITH);
+        press(ImGuiKey.Enter);
+
+        verifyNothingStarted();
+    }
+
+    @Test
     void enterInTheFrameTheSearchMovesTheHighlight_startsNothing() {
         show(COOK, MINER);
 

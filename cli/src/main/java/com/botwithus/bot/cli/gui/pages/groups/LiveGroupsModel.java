@@ -19,6 +19,7 @@ import com.botwithus.bot.cli.management.Target;
 import com.botwithus.bot.core.runtime.JarLoadOutcome;
 import com.botwithus.bot.core.runtime.ManagementScriptRunner;
 
+import java.lang.annotation.AnnotationFormatError;
 import java.time.Clock;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -98,10 +99,10 @@ public final class LiveGroupsModel implements GroupsModel {
 
     /** A manifest this host cannot read in full, such as one with a newer category, leaves just the name. */
     private static ScriptInfo infoOf(BotScript script) {
-        String name = registeredName(script).orElseGet(() -> script.getClass().getSimpleName());
+        String name = registeredName(script).orElseGet(() -> script.getClass().getName());
         try {
             return ScriptInfo.of(script.getClass().getAnnotation(ScriptManifest.class), name, 0, false);
-        } catch (RuntimeException | LinkageError e) {
+        } catch (RuntimeException | LinkageError | AnnotationFormatError e) {
             return ScriptInfo.of(null, name, 0, false);
         }
     }
@@ -113,7 +114,7 @@ public final class LiveGroupsModel implements GroupsModel {
     private static Optional<String> registeredName(BotScript script) {
         try {
             return Optional.of(JarLoadOutcome.nameOf(script));
-        } catch (RuntimeException | LinkageError e) {
+        } catch (RuntimeException | LinkageError | AnnotationFormatError e) {
             return Optional.empty();
         }
     }
@@ -123,7 +124,7 @@ public final class LiveGroupsModel implements GroupsModel {
         List<BotScript> scripts = ctx.getLastLoadReport().scripts();
         return scripts.stream().noneMatch(s -> registeredName(s).filter(script::equals).isPresent())
                 && scripts.stream().anyMatch(s -> registeredName(s).isEmpty()
-                        && s.getClass().getSimpleName().equals(script));
+                        && s.getClass().getName().equals(script));
     }
 
     @Override
