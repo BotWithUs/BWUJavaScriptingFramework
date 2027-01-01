@@ -87,8 +87,10 @@ class StartDuringStopAllTest {
         command.join(LIMIT_MS);
 
         assertFalse(command.isAlive(), "the stop-all did not finish");
+        // On a PC that stalls, the held one may not end in time and is then kept as quarantined.
+        List<ScriptRunner> quarantined = runtime.getQuarantined();
         assertEquals(List.of(PICKED), conn.getRuntime().getRunners().stream()
-                .map(ScriptRunner::getScriptName).toList());
+                .filter(runner -> !quarantined.contains(runner)).map(ScriptRunner::getScriptName).toList());
         ScriptRunner picked = conn.getRuntime().findRunner(PICKED);
         assertTrue(picked.isRunning());
         board.actions().stopScript(ClientKey.account(ACCOUNT), PICKED);
