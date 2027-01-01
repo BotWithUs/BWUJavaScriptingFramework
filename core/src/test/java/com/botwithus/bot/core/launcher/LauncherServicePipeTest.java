@@ -100,7 +100,6 @@ class LauncherServicePipeTest {
 
     private void assertSentNothingUntilTheRealServiceIsBack(String security, Creator creator, String reason)
             throws Throwable {
-        service.start();
         assertSentNothing(security, creator);
         List<String> warnings = warnings();
         assertEquals(1, warnings.size(), () -> "one line for " + ATTEMPTS + " refusals: " + warnings);
@@ -111,14 +110,20 @@ class LauncherServicePipeTest {
         }
     }
 
-    /** Lets the host reach {@link #ATTEMPTS} instances of such a pipe; it must leave each without a byte. */
+    /**
+     * Lets the host reach {@link #ATTEMPTS} instances of such a pipe; it must leave each without a byte.
+     * All of them exist before the host starts: one that finds none free in between forgets the refusal
+     * and warns again. Starting a host that is already running does nothing.
+     */
     private void assertSentNothing(String security, Creator creator) throws Throwable {
         List<TestLauncherPipe> instances = new ArrayList<>();
         try {
             for (int i = 0; i < ATTEMPTS; i++) {
-                TestLauncherPipe instance = TestLauncherPipe.with(name, security, creator);
-                instances.add(instance);
-                assertEquals(Client.LEFT_SENDING_NOTHING, outcome(instance), "attempt " + i);
+                instances.add(TestLauncherPipe.with(name, security, creator));
+            }
+            service.start();
+            for (int i = 0; i < ATTEMPTS; i++) {
+                assertEquals(Client.LEFT_SENDING_NOTHING, outcome(instances.get(i)), "attempt " + i);
             }
             assertFalse(service.isConnected());
             assertEquals(LauncherException.SERVICE_UNAVAILABLE, assertThrows(LauncherException.class,
