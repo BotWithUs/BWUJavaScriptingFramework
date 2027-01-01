@@ -11,6 +11,7 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
+import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -27,7 +28,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * A script that cannot be created is reported, and every other script in the folder loads.
+ * A script that cannot be loaded is reported, and every other script in the folder loads.
  *
  * <p>The host is on the class path here and the scripts have no module descriptor.
  * {@link BadScriptModuleTest} covers scripts and a host that are named modules.</p>
@@ -51,9 +52,14 @@ class BadScriptLoadTest {
     }
 
     private BadScripts writer(ScriptKind kind) throws IOException {
-        dir = Files.createDirectories(tmp.resolve("scripts"));
+        writerDir();
         staging = new ScriptJarStaging("test", tmp.resolve("staged"));
         return BadScripts.withoutDescriptor(kind, tmp.resolve("work"));
+    }
+
+    private Path writerDir() throws IOException {
+        dir = Files.createDirectories(tmp.resolve("scripts"));
+        return dir;
     }
 
     private void modified(String jar, Instant when) throws IOException {
@@ -62,8 +68,7 @@ class BadScriptLoadTest {
 
     /** All but a method's missing type, which the JDK looks at while loading only in a named module. */
     static Stream<Arguments> faultsOfBothKinds() {
-        return Arrays.stream(ScriptKind.values()).flatMap(kind -> Arrays.stream(Fault.values())
-                .filter(fault -> fault != Fault.NONE && fault != Fault.A_METHOD_HAS_A_MISSING_TYPE)
+        return Arrays.stream(ScriptKind.values()).flatMap(kind -> Fault.ofScripts(false).stream()
                 .map(fault -> Arguments.of(kind, fault)));
     }
 
@@ -125,9 +130,97 @@ class BadScriptLoadTest {
                 result -> result.jar().getFileName().toString(), result -> result.error().orElseThrow().getMessage()));
 
         assertEquals(Map.of(
-                "thrower.jar", "thrower.Bad could not be created: java.lang.IllegalStateException: no config",
-                "initialiser.jar", "initialiser.Bad could not be created: "
+                "thrower.jar", "thrower.Bad could not be loaded: java.lang.IllegalStateException: no config",
+                "initialiser.jar", "initialiser.Bad could not be loaded: "
                         + "java.lang.NumberFormatException: For input string: \"soup\""), messages);
+    }
+
+    /** What the console prints, in the host's own log format. */
+    @ParameterizedTest
+    @EnumSource(ScriptKind.class)
+    void theLog_showsTheTypeAndMessageOfTheErrorAndEveryCause_andTheScriptsStack(ScriptKind kind)
+            throws IOException {
+        BadScripts writer = writer(kind);
+        writer.write(dir.resolve("bad.jar"), new Script("bad.Bad", Fault.CONSTRUCTOR_THROWS_WITH_CAUSES));
+
+        String log;
+        try (LoaderLog loaderLog = new LoaderLog()) {
+            kind.load(dir, staging);
+            log = loaderLog.text();
+        }
+
+        assertAll(Stream.of("in bad.jar: bad.Bad could not be loaded",
+                "java.lang.IllegalStateException: could not start",
+                "java.lang.IllegalArgumentException: bad settings",
+                "java.io.FileNotFoundException: settings.json",
+                "bad.Bad.<init>(Bad.java:").map(text -> () -> assertTrue(log.contains(text), () -> text + " in " + log)));
+        assertEquals(3, log.lines().filter(line -> line.startsWith("Caused by: ")).count(), log);
+    }
+
+    @ParameterizedTest
+    @EnumSource(ScriptKind.class)
+    void everyScript_isCreatedOnce(ScriptKind kind) throws IOException {
+        BadScripts writer = writer(kind);
+        writer.write(dir.resolve("two.jar"), new Script("two.First", Fault.NONE_BUT_COUNTED),
+                new Script("two.Bad", Fault.CONSTRUCTOR_THROWS), new Script("two.Second", Fault.NONE_BUT_COUNTED));
+        System.clearProperty(BadScripts.MADE_KEY);
+        try {
+            kind.load(dir, staging);
+            assertEquals("First Second ", System.getProperty(BadScripts.MADE_KEY));
+        } finally {
+            System.clearProperty(BadScripts.MADE_KEY);
+        }
+    }
+
+    /** The two JARs share a layer, so here the JDK's message has to tell which script it is about. */
+    @ParameterizedTest
+    @EnumSource(ScriptKind.class)
+    void aScriptWhoseNameStartsWithAnothers_isTheOneNamed(ScriptKind kind) throws IOException {
+        BadScripts writer = writer(kind);
+        writer.write(dir.resolve("good.jar"), new Script("good.Good", Fault.NONE));
+        writer.write(dir.resolve("names.jar"), new Script("names.Bad", Fault.NONE),
+                new Script("names.BadScript", Fault.CLASS_IS_NOT_IN_THE_JAR));
+
+        List<String> results = kind.describeLoad(dir, staging);
+
+        assertEquals(1, results.stream().filter(line -> line.contains(" failed ")).count(), results::toString);
+        assertTrue(results.stream().anyMatch(line -> line.startsWith("names.jar failed ")
+                && line.contains(": names.BadScript could not be loaded")), results::toString);
+    }
+
+    @ParameterizedTest
+    @EnumSource(ScriptKind.class)
+    void aJarWithSignatureFilesOfAnotherManifest_isReportedAlone(ScriptKind kind) throws Exception {
+        BadScripts.withDescriptor(kind, tmp.resolve("work"), HostJvm.hostDependencies().stream().map(Path::toString)
+                .collect(Collectors.joining(File.pathSeparator)))
+                .write(writerDir().resolve("merged.jar"), new Script("merged.Script", Fault.NONE));
+        SignedJars.signThenReplaceManifest(dir.resolve("merged.jar"), tmp.resolve("work"));
+        writer(kind).write(dir.resolve("good.jar"), new Script("good.Good", Fault.NONE));
+
+        List<String> results = kind.describeLoad(dir, staging);
+
+        assertEquals(2, results.size(), results::toString);
+        assertTrue(results.contains(GOOD_LOADED), results::toString);
+        assertTrue(results.stream().anyMatch(line -> line.startsWith("merged.jar failed ")
+                && line.contains("SecurityException: Invalid signature file digest")), results::toString);
+    }
+
+    @ParameterizedTest
+    @EnumSource(ScriptKind.class)
+    void aSignedScriptThatWasChanged_isReportedAlone(ScriptKind kind) throws Exception {
+        BadScripts writer = writer(kind);
+        writer.write(dir.resolve("good.jar"), new Script("good.Good", Fault.NONE));
+        writer.write(dir.resolve("changed.jar"), new Script("changed.Script", Fault.NONE));
+        SignedJars.signThenChangeClass(dir.resolve("changed.jar"), tmp.resolve("work"), "changed/Script.class");
+
+        List<String> results = kind.describeLoad(dir, staging);
+        List<String> failures = results.stream().filter(line -> line.contains(" failed ")).toList();
+
+        assertTrue(results.contains(GOOD_LOADED), results::toString);
+        assertEquals(1, failures.size(), results::toString);
+        assertTrue(failures.getFirst().startsWith("changed.jar failed ")
+                && failures.getFirst().contains("changed.Script could not be loaded: java.lang.SecurityException: "),
+                results::toString);
     }
 
     @ParameterizedTest

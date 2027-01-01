@@ -98,7 +98,8 @@ final class StagedModules {
         Set<ModuleReference> found;
         try {
             found = ModuleFinder.of(copy).findAll();
-        } catch (FindException e) {
+        } catch (FindException | SecurityException e) {
+            // A signature that does not match the JAR's manifest is a SecurityException, which the JDK lets through.
             rejected.put(source, e);
             return Optional.empty();
         }

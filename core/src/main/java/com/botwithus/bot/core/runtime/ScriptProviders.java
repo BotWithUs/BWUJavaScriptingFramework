@@ -3,14 +3,17 @@ package com.botwithus.bot.core.runtime;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.lang.annotation.AnnotationFormatError;
 import java.util.ArrayList;
-import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.ServiceConfigurationError;
 import java.util.ServiceLoader;
 import java.util.Set;
 import java.util.Spliterator;
+import java.util.function.Predicate;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -20,9 +23,9 @@ import java.util.stream.Stream;
  *
  * <p>Whatever a script's own code throws while it is created is that script's failure, an
  * {@link OutOfMemoryError} or a {@link StackOverflowError} too: by the time it gets here
- * the constructor has been left and what it held is garbage, and giving up would take
- * every other script from every client without ending the process. The same errors thrown
- * by the lookup itself are the host's trouble, not one script's, and are not caught.</p>
+ * the constructor has been left, and giving up would take every other script from every
+ * client without ending the process. The same errors thrown by the lookup itself are the
+ * host's trouble, not one script's, and are not caught.</p>
  */
 final class ScriptProviders {
 
@@ -31,28 +34,39 @@ final class ScriptProviders {
     private ScriptProviders() {}
 
     /**
-     * @param scripts  one instance of every script that could be created
+     * @param scripts  one instance of every script that could be loaded
      * @param failures one for every script of the JAR being loaded that could not
      */
     record Created<S>(List<S> scripts, List<ScriptLoadException> failures) {
     }
 
     /**
-     * What the JDK said of one script.
+     * What went wrong with one script.
      *
-     * @param message its message, which mostly names the script's class
+     * @param place   how many providers the JDK had looked at before this one
+     * @param message text that mostly names the script's class
      * @param why     what went wrong
      */
-    private record Problem(String message, Throwable why) {
+    private record Problem(int place, String message, Throwable why) {
 
-        static Problem of(ServiceConfigurationError error) {
-            return new Problem(error.getMessage(), Optional.ofNullable(error.getCause()).orElse(error));
+        static Problem of(int place, ServiceConfigurationError error) {
+            return new Problem(place, error.getMessage(), Optional.ofNullable(error.getCause()).orElse(error));
         }
 
-        /** The class among {@code names} that the message names; the longest, as one name can start another. */
-        Optional<String> scriptIn(Set<String> names) {
-            return names.stream().filter(message::contains).max(Comparator.comparingInt(String::length));
+        /** Whether the message has {@code script} in it as a whole name, and not as part of a longer one. */
+        boolean names(String script) {
+            return Pattern.compile("(?<![\\w$.])" + Pattern.quote(script) + "(?![\\w$])").matcher(message).find();
         }
+    }
+
+    /**
+     * What the JDK gave for the scripts of a layer.
+     *
+     * @param scripts  the ones that could be loaded
+     * @param found    the classes of the ones it could look up
+     * @param problems one for each of the others
+     */
+    private record Attempts<S>(List<S> scripts, Set<String> found, List<Problem> problems) {
     }
 
     /**
@@ -65,73 +79,90 @@ final class ScriptProviders {
      * @param module the module of the JAR being loaded
      */
     static <S> Created<S> create(ModuleLayer layer, String module, Class<S> service) {
-        List<Problem> problems = new ArrayList<>();
-        List<ServiceLoader.Provider<S>> providers = lookUp(layer, service, problems);
-        List<S> scripts = new ArrayList<>();
-        for (ServiceLoader.Provider<S> provider : providers) {
-            try {
-                scripts.add(provider.get());
-            } catch (ServiceConfigurationError e) {
-                problems.add(Problem.of(e));
-            }
-        }
-        Set<String> own = declared(layer.findModule(module).stream(), service);
-        Set<String> all = declared(layer.modules().stream(), service);
-        Set<String> found = providers.stream().map(provider -> provider.type().getName()).collect(Collectors.toSet());
-        return new Created<>(scripts, failuresOf(own, all, found, problems));
+        Attempts<S> attempts = attemptAll(layer, service);
+        List<String> own = declared(layer.findModule(module).stream(), service);
+        List<String> all = declared(layer.modules().stream(), service);
+        return new Created<>(attempts.scripts(), failuresOf(own, all, attempts));
     }
 
     /**
-     * Finds the providers and adds a problem for each that cannot be used. The JDK moves on
-     * to the next provider before it looks at one, so going on after an error ends.
+     * Looks up and creates the scripts one by one. The JDK moves on to the next provider
+     * before it looks at one, so going on after an error ends.
      */
-    private static <S> List<ServiceLoader.Provider<S>> lookUp(ModuleLayer layer, Class<S> service,
-                                                              List<Problem> problems) {
-        List<ServiceLoader.Provider<S>> providers = new ArrayList<>();
+    private static <S> Attempts<S> attemptAll(ModuleLayer layer, Class<S> service) {
+        Attempts<S> attempts = new Attempts<>(new ArrayList<>(), new HashSet<>(), new ArrayList<>());
         Spliterator<ServiceLoader.Provider<S>> lookup = ServiceLoader.load(layer, service).stream().spliterator();
         boolean hasMore = true;
-        while (hasMore) {
+        for (int place = 0; hasMore; place++) {
+            int current = place;
             try {
-                hasMore = lookup.tryAdvance(providers::add);
+                hasMore = lookup.tryAdvance(provider -> attempt(provider, current, attempts));
             } catch (ServiceConfigurationError e) {
-                problems.add(Problem.of(e));
-            } catch (LinkageError e) {
-                // A class that a constructor of the script names is missing; the JDK lets it through.
-                problems.add(new Problem("", e));
+                attempts.problems().add(Problem.of(place, e));
+            } catch (LinkageError | SecurityException e) {
+                // A class that a constructor of the script names is missing, or the script's own
+                // does not match its signature; the JDK lets both through.
+                attempts.problems().add(new Problem(place, "", e));
             }
         }
-        return providers;
+        return attempts;
     }
 
-    /** The script classes {@code modules} say they provide. */
-    private static Set<String> declared(Stream<Module> modules, Class<?> service) {
+    private static <S> void attempt(ServiceLoader.Provider<S> provider, int place, Attempts<S> attempts) {
+        String type = provider.type().getName();
+        attempts.found().add(type);
+        try {
+            S script = provider.get();
+            // Every runtime asks for the name when it registers the script, and one that throws would stop it there.
+            JarLoadOutcome.nameOf(script);
+            attempts.scripts().add(script);
+        } catch (ServiceConfigurationError e) {
+            attempts.problems().add(Problem.of(place, e));
+        } catch (RuntimeException | LinkageError | AnnotationFormatError e) {
+            attempts.problems().add(new Problem(place, type, e));
+        }
+    }
+
+    /** The script classes {@code modules} say they provide, each module's in the order the JDK looks at them. */
+    private static List<String> declared(Stream<Module> modules, Class<?> service) {
         return modules.flatMap(module -> module.getDescriptor().provides().stream())
                 .filter(provides -> provides.service().equals(service.getName()))
                 .flatMap(provides -> provides.providers().stream())
-                .collect(Collectors.toSet());
+                .toList();
     }
 
-    /**
-     * The problems with the scripts {@code own}, out of {@code all} of the layer's. Some
-     * lookup errors do not name the script; those are about the scripts that were neither
-     * {@code found} nor named by another problem.
-     */
-    private static List<ScriptLoadException> failuresOf(Set<String> own, Set<String> all, Set<String> found,
-                                                        List<Problem> problems) {
-        Set<String> named = problems.stream().flatMap(problem -> problem.scriptIn(all).stream())
-                .collect(Collectors.toSet());
-        String unnamed = own.stream().filter(name -> !found.contains(name) && !named.contains(name))
-                .sorted().collect(Collectors.joining(" or "));
-
+    /** The problems with the scripts {@code own}, out of {@code all} of the layer's. */
+    private static List<ScriptLoadException> failuresOf(List<String> own, List<String> all, Attempts<?> attempts) {
+        boolean isAlone = own.size() == all.size();
         List<ScriptLoadException> failures = new ArrayList<>();
-        for (Problem problem : problems) {
-            String script = problem.scriptIn(all).map(name -> own.contains(name) ? name : "").orElse(unnamed);
+        for (Problem problem : attempts.problems()) {
+            String script = isAlone && problem.place() < own.size()
+                    ? own.get(problem.place()) : scriptByMessage(problem, own, all, attempts);
             if (script.isEmpty()) {
-                log.debug("A script of another JAR could not be created: {}", problem.message());
+                log.debug("A script of another JAR could not be loaded: {}", problem.message());
             } else {
                 failures.add(new ScriptLoadException(script, ScriptErrorCopy.of(problem.why())));
             }
         }
         return failures;
+    }
+
+    /**
+     * The script of {@code own} that {@code problem} is about when the layer has other
+     * JARs' scripts too, whose order is not defined; empty when it is about one of those.
+     * Some lookup errors name no script: those are about the scripts that were neither
+     * found nor named by another problem. Where several fit, all of them are named.
+     */
+    private static String scriptByMessage(Problem problem, List<String> own, List<String> all,
+                                          Attempts<?> attempts) {
+        if (all.stream().anyMatch(problem::names)) {
+            return either(own, problem::names);
+        }
+        return either(own, script -> !attempts.found().contains(script)
+                && attempts.problems().stream().noneMatch(other -> other.names(script)));
+    }
+
+    private static String either(List<String> scripts, Predicate<String> fits) {
+        return scripts.stream().filter(fits).sorted().collect(Collectors.joining(" or "));
     }
 }

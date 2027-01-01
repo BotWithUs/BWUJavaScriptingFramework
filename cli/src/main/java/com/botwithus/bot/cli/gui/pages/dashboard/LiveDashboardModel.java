@@ -36,6 +36,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -46,6 +47,7 @@ import java.util.WeakHashMap;
 import java.util.concurrent.Future;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.stream.Collectors;
 
 /**
  * The Dashboard over the live host: every client's runners, pooled RPC latency,
@@ -266,16 +268,17 @@ public final class LiveDashboardModel implements DashboardModel {
         };
     }
 
+    /** One entry for each JAR, whatever number of its scripts failed. */
     private List<AttentionItem> loadFailures() {
         List<HostEvent> hostWide = ctx.getConnectionHistory().hostWide();
+        Map<Path, List<ScriptLoadResult>> failuresByJar = ctx.getLastLoadReport().failures().stream()
+                .collect(Collectors.groupingBy(ScriptLoadResult::jar, LinkedHashMap::new, Collectors.toList()));
         List<AttentionItem> items = new ArrayList<>();
-        for (ScriptLoadResult failure : ctx.getLastLoadReport().failures()) {
-            Optional<Throwable> cause = failure.error();
-            items.add(new AttentionItem.LoadFailed(failure.jar(),
-                    cause.map(EventRows::oneLine).orElse("Unknown error"),
-                    cause.map(this::trace).orElse(""),
-                    latestIn(hostWide, e -> failedAt(e, failure.jar()))));
-        }
+        failuresByJar.forEach((jar, failures) -> items.add(new AttentionItem.LoadFailed(jar,
+                failures.stream().map(f -> f.error().map(EventRows::oneLine).orElse("Unknown error"))
+                        .collect(Collectors.joining("; ")),
+                failures.stream().map(f -> f.error().map(this::trace).orElse("")).collect(Collectors.joining("\n")),
+                latestIn(hostWide, e -> failedAt(e, jar)))));
         return items;
     }
 
@@ -307,13 +310,14 @@ public final class LiveDashboardModel implements DashboardModel {
 
     private DevLoopView devLoop(List<Connection> all) {
         LoadReport report = ctx.getLastLoadReport();
-        int jarsLoaded = (int) report.results().stream()
-                .filter(ScriptLoadResult::isSuccess).map(ScriptLoadResult::jar).distinct().count();
+        Set<Path> jarsFailed = report.failures().stream().map(ScriptLoadResult::jar).collect(Collectors.toSet());
+        int jarsLoaded = (int) report.results().stream().map(ScriptLoadResult::jar)
+                .filter(jar -> !jarsFailed.contains(jar)).distinct().count();
         int clients = (int) all.stream().filter(Connection::isAlive).count();
         Future<?> running = reload;
         return new DevLoopView(scriptsFolder, setting(SettingKeys.AUTO_RELOAD), ctx.isWatcherRunning(),
                 setting(SettingKeys.RESTART_AFTER_RELOAD), Optional.ofNullable(lastReload),
-                report.scripts().size(), jarsLoaded, report.failures().size(), clients,
+                report.scripts().size(), jarsLoaded, jarsFailed.size(), clients,
                 running != null && !running.isDone());
     }
 

@@ -1,5 +1,6 @@
 package com.botwithus.bot.cli.gui.pages.dashboard;
 
+import com.botwithus.bot.api.BotScript;
 import com.botwithus.bot.api.runtime.LastCrash;
 import com.botwithus.bot.api.runtime.Liveness;
 import com.botwithus.bot.api.runtime.Phase;
@@ -472,6 +473,30 @@ class LiveDashboardModelTest {
         for (long ms : millis) {
             runner.getProfiler().recordLoop(ms * NANOS_PER_MS);
         }
+    }
+
+    /** A JAR can have several scripts that failed, beside one that loaded. */
+    @Test
+    void aJarWithTwoFailedScripts_isOneEntryAndCountsOnce() {
+        Path mixed = Path.of("scripts", "mixed.jar");
+        Path good = Path.of("scripts", "good.jar");
+        when(ctx.getLastLoadReport()).thenReturn(new LoadReport(List.of(
+                ScriptLoadResult.success(good, mock(BotScript.class), List.of()),
+                ScriptLoadResult.success(mixed, mock(BotScript.class), List.of()),
+                ScriptLoadResult.failure(mixed, new IllegalStateException("first"), List.of()),
+                ScriptLoadResult.failure(mixed, new IllegalStateException("second"), List.of()))));
+
+        DashboardView view = model.view(Scope.ALL);
+
+        assertEquals(List.of("jar:" + mixed), keys(view.attention()));
+        AttentionItem.LoadFailed entry = switch (view.attention().getFirst()) {
+            case AttentionItem.LoadFailed failed -> failed;
+            default -> throw new AssertionError("not a failed load");
+        };
+        assertTrue(entry.error().contains("first") && entry.error().contains("second"), entry.error());
+        assertTrue(entry.trace().contains("first") && entry.trace().contains("second"), entry.trace());
+        assertEquals(1, view.devLoop().jarsLoaded());
+        assertEquals(1, view.devLoop().jarsFailed());
     }
 
     private static LoadReport failedToLoad(Path jar) {

@@ -1,5 +1,7 @@
 package com.botwithus.bot.core.runtime;
 
+import java.util.Optional;
+
 /**
  * The type, message, stack and causes of something a script threw, without the thing itself.
  * Suppressed exceptions are left out.
@@ -9,7 +11,8 @@ package com.botwithus.bot.core.runtime;
  * classes, and the staged JARs they load from, for as long. It can also be of a class of
  * the script's, whose methods would then run whenever a page is drawn.</p>
  *
- * <p>Otherwise it prints as the original does.</p>
+ * <p>Its message starts with the original's type, because a logger prints the class of
+ * what it is given, which here is always this one.</p>
  */
 final class ScriptErrorCopy extends Exception {
 
@@ -18,14 +21,12 @@ final class ScriptErrorCopy extends Exception {
     private static final int MAX_CAUSES = 20;
     private static final String UNREADABLE = "(reading this error failed too)";
 
-    private final String type;
     private final String reason;
 
     private ScriptErrorCopy(String type, String message, ScriptErrorCopy cause, StackTraceElement... stack) {
-        super(message, cause);
-        this.type = type;
-        boolean hasMessage = message != null && !message.isBlank();
-        this.reason = hasMessage || cause == null ? firstLine(toString()) : cause.reason();
+        super(message == null ? type : type + ": " + message, cause);
+        this.reason = firstLine(message).map(line -> type + ": " + line)
+                .orElse(cause == null ? type : cause.reason());
         setStackTrace(stack);
     }
 
@@ -39,8 +40,8 @@ final class ScriptErrorCopy extends Exception {
             Throwable cause = error.getCause();
             return new ScriptErrorCopy(type, error.getMessage(),
                     cause == null || causesLeft == 0 ? null : of(cause, causesLeft - 1), error.getStackTrace());
-        } catch (RuntimeException | Error e) {
-            // These methods can be the script's own.
+        } catch (Exception | Error e) {
+            // These methods can be the script's own, which can throw a checked exception undeclared.
             return new ScriptErrorCopy(type, UNREADABLE, null);
         }
     }
@@ -52,10 +53,12 @@ final class ScriptErrorCopy extends Exception {
 
     @Override
     public String toString() {
-        return getMessage() == null ? type : type + ": " + getMessage();
+        return getMessage();
     }
 
-    private static String firstLine(String text) {
-        return text.lines().findFirst().orElse("").strip();
+    /** The first line of {@code message} with something on it. */
+    private static Optional<String> firstLine(String message) {
+        return Optional.ofNullable(message).stream().flatMap(String::lines)
+                .filter(line -> !line.isBlank()).map(String::strip).findFirst();
     }
 }

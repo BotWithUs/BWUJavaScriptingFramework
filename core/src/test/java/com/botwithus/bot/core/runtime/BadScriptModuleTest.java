@@ -40,6 +40,8 @@ class BadScriptModuleTest {
     private static final String MIXED_BAD_FIRST = "mixed-bad-first";
     private static final String MIXED_GOOD_FIRST = "mixed-good-first";
     private static final String TWO_UNNAMED = "two-unnamed";
+    private static final String METHOD_WORKS = "method-works";
+    private static final String METHOD_THROWS = "method-throws";
 
     @TempDir
     static Path tmp;
@@ -75,6 +77,11 @@ class BadScriptModuleTest {
                 new Script("two.Absent", Fault.CLASS_IS_NOT_IN_THE_JAR),
                 new Script("two.Second", Fault.A_METHOD_HAS_A_MISSING_TYPE),
                 new Script("two.Third", Fault.A_CONSTRUCTOR_HAS_A_MISSING_TYPE));
+        writer.write(root.resolve(METHOD_WORKS).resolve("made.jar"),
+                new Script("made.Maker", Fault.NONE_BUT_MADE_BY_A_METHOD),
+                new Script("made.Bad", Fault.A_CONSTRUCTOR_HAS_A_MISSING_TYPE));
+        writer.write(root.resolve(METHOD_THROWS).resolve("made.jar"),
+                new Script("made.Maker", Fault.METHOD_FOR_MAIN_THROWS), new Script("made.Main", Fault.NONE));
     }
 
     private static void folder(Path dir, Path good, Instant goodTime, Path bad, Instant badTime) throws IOException {
@@ -84,7 +91,7 @@ class BadScriptModuleTest {
     }
 
     private static List<Fault> faults() {
-        return Arrays.stream(Fault.values()).filter(fault -> fault != Fault.NONE).toList();
+        return Fault.ofScripts(true);
     }
 
     static Stream<Arguments> faultsOfBothKinds() {
@@ -124,17 +131,43 @@ class BadScriptModuleTest {
     /** For these two faults the JDK's errors do not say which script they are about. */
     @ParameterizedTest
     @EnumSource(ScriptKind.class)
-    void scriptsTheJdkDoesNotName_areReportedAsTheOnesLeft(ScriptKind kind) {
+    void scriptsTheJdkDoesNotName_areNamed(ScriptKind kind) {
         List<String> results = resultsOf(kind, TWO_UNNAMED);
 
         assertAll(
                 () -> assertEquals(4, results.size(), results::toString),
-                () -> assertEquals(2, results.stream()
-                        .filter(line -> line.contains(": two.Second or two.Third could not be created: ")).count(),
+                () -> assertEquals(1, results.stream()
+                        .filter(line -> line.contains(": two.Second could not be loaded: ")).count(),
                         results::toString),
                 () -> assertEquals(1, results.stream()
-                        .filter(line -> line.contains(": two.Absent could not be created: ")).count(),
+                        .filter(line -> line.contains(": two.Third could not be loaded: ")).count(),
+                        results::toString),
+                () -> assertEquals(1, results.stream()
+                        .filter(line -> line.contains(": two.Absent could not be loaded: ")).count(),
                         results::toString),
                 () -> assertTrue(results.contains("two.jar loaded Good"), results::toString));
+    }
+
+    @ParameterizedTest
+    @EnumSource(ScriptKind.class)
+    void aScriptMadeByAMethod_isNotBlamedForAnother(ScriptKind kind) {
+        List<String> results = resultsOf(kind, METHOD_WORKS);
+
+        assertEquals(2, results.size(), results::toString);
+        assertTrue(results.contains("made.jar loaded Maker"), results::toString);
+        assertTrue(results.stream().anyMatch(line -> line.contains(": made.Bad could not be loaded: ")),
+                results::toString);
+    }
+
+    /** The JDK's message also names the script that the method says it returns. */
+    @ParameterizedTest
+    @EnumSource(ScriptKind.class)
+    void aMethodThatThrows_isBlamed_notTheScriptItReturns(ScriptKind kind) {
+        List<String> results = resultsOf(kind, METHOD_THROWS);
+
+        assertEquals(2, results.size(), results::toString);
+        assertTrue(results.contains("made.jar loaded Main"), results::toString);
+        assertTrue(results.stream().anyMatch(line -> line.contains(": made.Maker could not be loaded: ")),
+                results::toString);
     }
 }
