@@ -19,6 +19,7 @@ import org.slf4j.LoggerFactory;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -78,7 +79,7 @@ public class ConnectCommand implements Command {
                                 + "Use 'connect <pipe>' to choose one, or 'connect list' to see them.");
                     }
                     ctx.disconnect(null);
-                    ctx.connect(name);
+                    ctx.connect(name).ifPresent(ctx::listScriptsOn);
                     yield CommandResult.ok();
                 }
                 case "list", "ls" -> {
@@ -99,14 +100,12 @@ public class ConnectCommand implements Command {
                         int index = Integer.parseInt(sub) - 1;
                         if (index >= 0 && index < lastScanResults.size()) {
                             String pipeName = lastScanResults.get(index).pipeName();
-                            ctx.connect(pipeName);
-                            probeAndAutoStart(pipeName, ctx);
+                            connectByHand(pipeName, ctx);
                         } else {
                             ctx.out().println("Invalid selection. Choose 1-" + lastScanResults.size() + ".");
                         }
                     } else {
-                        ctx.connect(sub);
-                        probeAndAutoStart(sub, ctx);
+                        connectByHand(sub, ctx);
                     }
                     yield CommandResult.ok();
                 }
@@ -123,8 +122,7 @@ public class ConnectCommand implements Command {
             return CommandResult.error("No BotWithUs pipes found.");
         }
         if (pipes.size() == 1) {
-            ctx.connect(pipes.getFirst());
-            probeAndAutoStart(pipes.getFirst(), ctx);
+            connectByHand(pipes.getFirst(), ctx);
             lastScanResults = null;
             return CommandResult.ok("Connected to " + pipes.getFirst());
         } else {
@@ -314,6 +312,19 @@ public class ConnectCommand implements Command {
             log.warn("get_account_info failed for {}: {}", pipeName, e.getMessage());
             return new PipeInfo(pipeName, null, -1, false, false);
         }
+    }
+
+    /**
+     * Connects, auto-starts, then lists the scripts folder if this call opened the connection.
+     *
+     * <p>In that order: auto-start runs a load pass of its own, which deletes files that
+     * scripts listed before it may still need, and it starts a listed script as it is rather
+     * than the one it has just loaded.</p>
+     */
+    private void connectByHand(String pipeName, CliContext ctx) {
+        Optional<Connection> opened = ctx.connect(pipeName);
+        probeAndAutoStart(pipeName, ctx);
+        opened.ifPresent(ctx::listScriptsOn);
     }
 
     /**
