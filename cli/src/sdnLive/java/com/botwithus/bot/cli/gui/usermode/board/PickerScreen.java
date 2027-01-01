@@ -2,6 +2,7 @@ package com.botwithus.bot.cli.gui.usermode.board;
 
 import com.botwithus.bot.cli.sdn.StoreRegistrar;
 import com.botwithus.bot.cli.Connection;
+import com.botwithus.bot.cli.gui.notify.ClickedStart;
 import com.botwithus.bot.core.sdn.SdnCatalogueEntry;
 import com.botwithus.bot.core.sdn.SdnCatalogueRefresher;
 import com.botwithus.bot.core.sdn.SdnInstallResult;
@@ -31,14 +32,15 @@ public final class PickerScreen {
      * @param installer   asks the launcher for catalogue scripts and loads them; blocks
      * @param registrar   registers a delivery on a client, a new instance per client
      * @param storeCopies recognises a loaded Store copy by its install record
+     * @param starts      starts a script, and tells the user if that is refused
      */
     public PickerScreen(Supplier<? extends Collection<Connection>> connections, SdnCatalogueRefresher catalogue,
                         Function<List<SdnCatalogueEntry>, SdnInstallResult> installer, StoreRegistrar registrar,
-                        StoreCopies storeCopies) {
+                        StoreCopies storeCopies, ClickedStart starts) {
         // No local scripts: the check's premise is that only the Store can supply
         // these entries, so a local copy would decide the very state under test.
         this.subscriptions = new LiveSubscriptions(connections, catalogue, installer, registrar, storeCopies, List::of,
-                task -> Thread.ofVirtual().name("sdn-subscription-install").start(task));
+                starts, task -> Thread.ofVirtual().name("sdn-subscription-install").start(task));
     }
 
     /** The row {@code scriptId} shows on {@code clientId}'s picker, if the group lists it. */

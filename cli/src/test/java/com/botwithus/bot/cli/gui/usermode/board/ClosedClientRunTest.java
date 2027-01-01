@@ -11,7 +11,6 @@ import com.botwithus.bot.cli.events.ClientKey;
 import com.botwithus.bot.cli.events.HostEvent;
 import com.botwithus.bot.core.pipe.PipeException;
 import com.botwithus.bot.core.rpc.RpcException;
-import com.botwithus.bot.core.runtime.ClientLoss;
 import com.botwithus.bot.core.runtime.ScriptRunner;
 import com.botwithus.bot.core.sdn.InstalledScriptsLedger;
 import com.botwithus.bot.core.sdn.SdnCatalogueRefresher;
@@ -126,13 +125,13 @@ class ClosedClientRunTest {
 
         List<HostEvent> seen = scriptEvents();
         assertEquals(List.of("ScriptStartRefused"), kinds(seen));
-        ClientLoss why = switch (seen.getFirst()) {
+        String why = switch (seen.getFirst()) {
             case HostEvent.ScriptStartRefused refused -> refused.why();
             default -> throw new AssertionError(seen.toString());
         };
         assertAll(
                 () -> assertEquals("Can't start: this game client is closed. Launch it again, then press Run.",
-                        why.startText()),
+                        why),
                 () -> assertFalse(runner.isRunning()),
                 () -> assertTrue(runner.health().lastCrash().isEmpty()));
     }

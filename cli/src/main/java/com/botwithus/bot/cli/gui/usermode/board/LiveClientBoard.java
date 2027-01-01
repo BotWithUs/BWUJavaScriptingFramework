@@ -9,11 +9,11 @@ import com.botwithus.bot.cli.AutoStartManager;
 import com.botwithus.bot.cli.CliContext;
 import com.botwithus.bot.cli.sdn.StoreRegistrar;
 import com.botwithus.bot.cli.Connection;
-import com.botwithus.bot.cli.StartRefusal;
 import com.botwithus.bot.cli.clients.ClientLifecycle;
 import com.botwithus.bot.cli.clients.ClientRecord;
 import com.botwithus.bot.cli.clients.ClientRegistry;
 import com.botwithus.bot.cli.events.ClientKey;
+import com.botwithus.bot.cli.gui.notify.ClickedStart;
 import com.botwithus.bot.cli.report.ReportSubject;
 import com.botwithus.bot.cli.management.ManagedLinks;
 import com.botwithus.bot.cli.settings.SettingKeys;
@@ -78,6 +78,7 @@ public final class LiveClientBoard implements ClientBoard {
     private final RunnerInfos runnerInfos = new RunnerInfos();
     private final RpcAverages rpcAverages = new RpcAverages();
     private final ResumeProfiles profiles;
+    private final ClickedStart starts;
     private final LiveSubscriptions subscriptions;
     private final Executor commandExecutor;
     private final AtomicBoolean catalogLoadQueued = new AtomicBoolean();
@@ -115,9 +116,10 @@ public final class LiveClientBoard implements ClientBoard {
         this.clock = clock;
         this.commandExecutor = commandExecutor;
         this.profiles = new ResumeProfiles(ctx::getProfileStore, commandExecutor, clock);
+        this.starts = new ClickedStart(ctx, clock);
         this.subscriptions = new LiveSubscriptions(ctx::getConnections, catalogue, installer::install,
                 new StoreRegistrar(installer.shelf()), StoreCopies.of(installer.ledger()),
-                () -> loadedCatalog.locals(),
+                () -> loadedCatalog.locals(), starts,
                 task -> Thread.ofVirtual().name("sdn-subscription-install").start(task));
         requestCatalogLoad();
     }
@@ -406,17 +408,17 @@ public final class LiveClientBoard implements ClientBoard {
                 .findFirst());
     }
 
-    private Optional<ScriptRunner> runnerOf(ClientKey client, String scriptName) {
-        return connectionOf(client).flatMap(conn -> conn.getRuntime().getRunners().stream()
+    private static Optional<ScriptRunner> runnerOn(Connection conn, String scriptName) {
+        return conn.getRuntime().getRunners().stream()
                 .filter(runner -> runner.getScriptName().equals(scriptName))
-                .findFirst());
+                .findFirst();
     }
 
     private final class Actions implements ClientActions {
 
         @Override
         public void startScript(ClientKey client, ScriptEntry script) {
-            connectionOf(client).ifPresent(conn -> scriptFor(script).ifPresent(conn.getRuntime()::startScript));
+            connectionOf(client).ifPresent(conn -> scriptFor(script).ifPresent(s -> starts.start(conn, s)));
         }
 
         @Override
@@ -431,10 +433,9 @@ public final class LiveClientBoard implements ClientBoard {
 
         @Override
         public void runScript(ClientKey client, String scriptName) {
-            runnerOf(client, scriptName).filter(runner -> !runner.isRunning())
-                    .map(ScriptRunner::requestStart)
-                    .flatMap(outcome -> StartRefusal.of(outcome, scriptName, pipeOf(client).orElse("its client")))
-                    .ifPresent(refusal -> ctx.out().println(refusal));
+            connectionOf(client).ifPresent(conn -> runnerOn(conn, scriptName)
+                    .filter(runner -> !runner.isRunning())
+                    .ifPresent(runner -> starts.run(conn, runner)));
         }
 
         /** Returns at once: tearing down and reopening the pipe runs on the command executor. */

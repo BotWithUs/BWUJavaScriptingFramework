@@ -97,7 +97,7 @@ public final class ToastFeed implements Consumer<HostEvent> {
                     "Still inside one loop after " + span(settings.get(SettingKeys.STALL_AFTER_MS)) + ".",
                     e.client(), true);
             case ScriptStartRefused e -> post(Kind.START_REFUSED, e.script() + " did not start on " + who(e.client()),
-                    e.why().startText(), e.client(), true);
+                    e.why(), e.client(), true);
             case ScriptCrashed e -> onCrashed(e);
             case ScriptLoadFailed e -> onLoadFailed(e);
             case ClientForgotten e -> sink.withdraw(e.client().key());

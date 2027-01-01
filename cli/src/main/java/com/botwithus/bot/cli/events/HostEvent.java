@@ -2,7 +2,6 @@ package com.botwithus.bot.cli.events;
 
 import com.botwithus.bot.api.runtime.LastCrash;
 import com.botwithus.bot.api.runtime.ReconnectState;
-import com.botwithus.bot.core.runtime.ClientLoss;
 
 import java.nio.file.Path;
 import java.time.Instant;
@@ -147,8 +146,13 @@ public sealed interface HostEvent {
         }
     }
 
-    /** A script was asked to start on a client whose pipe was closed, so it was not. */
-    record ScriptStartRefused(ClientRef client, String script, ClientLoss why, Instant at) implements ClientEvent {
+    /**
+     * A script was asked to start on a client and was not: the client's pipe was closed, or
+     * the user clicked a script that cannot start again.
+     *
+     * @param why what the user is told, e.g. "Can't start: this game client is closed. ..."
+     */
+    record ScriptStartRefused(ClientRef client, String script, String why, Instant at) implements ClientEvent {
         public ScriptStartRefused {
             Objects.requireNonNull(client, "client");
             Objects.requireNonNull(script, "script");

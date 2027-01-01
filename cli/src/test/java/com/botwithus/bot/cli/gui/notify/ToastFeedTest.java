@@ -178,7 +178,7 @@ class ToastFeedTest {
 
     @Test
     void aRefusedStart_saysWhatToDo_andOffersNoReport() {
-        feed.accept(new ScriptStartRefused(OAK, "Divination", ClientLoss.CLIENT_CLOSED, AT));
+        feed.accept(new ScriptStartRefused(OAK, "Divination", ClientLoss.CLIENT_CLOSED.startText(), AT));
         overlay.update();
 
         Notification only = overlay.active().getFirst();

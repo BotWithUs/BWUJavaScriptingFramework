@@ -65,7 +65,7 @@ public final class RunnerEventBridge implements RunnerListener {
     public void startRefused(String connectionName, String scriptName, ClientLoss why) {
         if (isBound(connectionName, scriptName)) {
             Instant at = clock.instant();
-            keys.publish(connectionName, client -> new ScriptStartRefused(client, scriptName, why, at));
+            keys.publish(connectionName, client -> new ScriptStartRefused(client, scriptName, why.startText(), at));
         }
     }
 

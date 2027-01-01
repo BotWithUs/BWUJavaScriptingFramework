@@ -7,6 +7,7 @@ import com.botwithus.bot.cli.CliContext;
 import com.botwithus.bot.cli.Connection;
 import com.botwithus.bot.cli.events.ClientKey;
 import com.botwithus.bot.core.runtime.ScriptRuntime;
+import com.botwithus.bot.core.runtime.StartOutcome;
 import com.botwithus.bot.core.sdn.InstalledScriptsLedger;
 import com.botwithus.bot.core.sdn.SdnCatalogueRefresher;
 import com.botwithus.bot.core.sdn.SdnCatalogueResult;
@@ -121,6 +122,7 @@ class LiveClientBoardThreadingTest {
         drain();
 
         ScriptRuntime runtime = mock(ScriptRuntime.class);
+        when(runtime.startScript(alpha)).thenReturn(new StartOutcome.Started());
         ClientKey client = registry.open(connectionOn(runtime));
 
         board.actions().startScript(client, alphaRow);
