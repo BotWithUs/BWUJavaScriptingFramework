@@ -25,7 +25,7 @@ public record ManagementLoadReport(List<ManagementLoadResult> results) {
                 .toList();
     }
 
-    /** Every JAR that failed, in encounter order. */
+    /** Everything that failed, in encounter order. A JAR can be here and in {@link #scripts()} too. */
     public List<ManagementLoadResult> failures() {
         return results.stream()
                 .filter(r -> r.error().isPresent())

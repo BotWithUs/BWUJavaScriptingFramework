@@ -17,7 +17,6 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
-import java.util.ServiceLoader;
 import java.util.stream.Stream;
 
 /**
@@ -181,9 +180,15 @@ public final class ManagementScriptLoader {
         ModuleLayer layer = bootLayer.defineModulesWithOneLoader(cfg, classLoader);
 
         List<ManagementLoadResult> results = new ArrayList<>();
-        for (ManagementScript script : ServiceLoader.load(layer, ManagementScript.class)) {
+        ScriptProviders.Created<ManagementScript> created =
+                ScriptProviders.create(layer, name, ManagementScript.class);
+        for (ManagementScript script : created.scripts()) {
             log.info("Loaded: {}", script.getClass().getName());
             results.add(ManagementLoadResult.success(jar, script));
+        }
+        for (ScriptLoadException failure : created.failures()) {
+            log.error("Skipped a script in {}: {}", jar.getFileName(), failure.getMessage(), failure);
+            results.add(ManagementLoadResult.failure(jar, failure));
         }
         if (results.isEmpty()) {
             results.add(ManagementLoadResult.failure(jar, new IllegalStateException(

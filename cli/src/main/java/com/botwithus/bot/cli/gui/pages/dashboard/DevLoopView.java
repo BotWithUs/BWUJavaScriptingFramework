@@ -14,8 +14,8 @@ import java.util.Optional;
  * @param isRestartAfterReload the Restart-after-reload setting
  * @param lastReload           when the host last saw a load pass finish, if it has seen one
  * @param scriptsLoaded        scripts the last pass found
- * @param jarsLoaded           JARs that loaded in the last pass
- * @param jarsFailed           JARs that failed in the last pass
+ * @param jarsLoaded           JARs that loaded in the last pass with nothing failed
+ * @param jarsFailed           JARs that failed in the last pass, or had a script that did
  * @param clients              live clients a reload reaches
  * @param isReloading          a reload started from here is still running
  */
