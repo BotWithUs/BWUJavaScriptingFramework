@@ -166,7 +166,6 @@ class LiveInstalledModelTest {
     private Connection client(String pipe, String account, boolean isAlive, ScriptRunner... runners) {
         ScriptRuntime runtime = mock(ScriptRuntime.class);
         when(runtime.getRunners()).thenReturn(List.of(runners));
-        when(runtime.getQuarantined()).thenReturn(List.of());
         for (ScriptRunner r : runners) {
             when(runtime.findRunner(r.getScriptName())).thenReturn(r);
         }
