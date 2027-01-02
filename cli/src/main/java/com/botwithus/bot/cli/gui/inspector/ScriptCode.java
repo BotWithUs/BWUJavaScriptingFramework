@@ -38,17 +38,26 @@ public final class ScriptCode {
 
     /**
      * What {@code call} returns, or {@code ifThrown} whatever the script throws: an error, or a
-     * checked exception it does not declare, as well. Only a {@link VirtualMachineError} gets
+     * checked exception it does not declare, as well. That includes a {@link StackOverflowError},
+     * which is the script calling itself without end. Any other {@link VirtualMachineError} gets
      * through, because the JVM is then not in a state to go on.
      */
     public static <T> T answer(Supplier<T> call, T ifThrown, String scriptName) {
         try {
             return call.get();
+        } catch (StackOverflowError e) {
+            logThrown(scriptName, e);
+            return ifThrown;
         } catch (VirtualMachineError e) {
             throw e;
         } catch (Throwable e) {
-            log.debug("Asking {} for its settings or UI threw: {}", scriptName, e.toString());
+            logThrown(scriptName, e);
             return ifThrown;
         }
+    }
+
+    /** Names the type only: the text of an exception is script code too, and can throw as well. */
+    private static void logThrown(String scriptName, Throwable thrown) {
+        log.debug("Asking {} for its settings or UI threw {}", scriptName, thrown.getClass().getName());
     }
 }
