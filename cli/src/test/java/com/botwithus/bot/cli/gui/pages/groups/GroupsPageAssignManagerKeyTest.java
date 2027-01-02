@@ -34,14 +34,17 @@ import static org.mockito.Mockito.when;
 
 /**
  * The key that opens the Assign manager dialog assigns nothing; the next Enter assigns the
- * highlighted manager, also after the mouse was used in the list. The real Groups page, drawn
- * headless, with its button focused and pressed by real keys, and real mouse events.
+ * highlighted manager, also after the mouse was used in the list and when managers load or leave
+ * while the dialog is open. The real Groups page, drawn headless, with its button focused and
+ * pressed by real keys, and real mouse events.
  */
 class GroupsPageAssignManagerKeyTest {
 
     private static final String BOSS = "Boss";
     private static final String CHIEF = "Chief";
     private static final String DUKE = "Duke";
+    /** Listed before the others. */
+    private static final String ALPHA = "Alpha";
     private static final List<String> THREE = List.of(BOSS, CHIEF, DUKE);
     /** More managers than the list has room for. */
     private static final List<String> MANY = IntStream.range(0, 15).mapToObj(i -> "Manager " + i).toList();
@@ -54,6 +57,9 @@ class GroupsPageAssignManagerKeyTest {
     private static final int HELD_FRAMES = 120;
     /** Enough to scroll the first rows out of the list. */
     private static final float WHEEL_TURNS = 3f;
+    /** A spot on the Assign button, in the theme's spacing units: this far in from the dialog's right edge. */
+    private static final float ASSIGN_FROM_THE_RIGHT = 6f;
+    private static final float FOOTER_PADDING = 3f;
 
     /** A manager the page asked for, and whether it was to start at once. */
     private record Assigned(String script, boolean isStartNow) {
@@ -113,17 +119,30 @@ class GroupsPageAssignManagerKeyTest {
 
         /** The row with the highlighted row's background, also when it is scrolled out of the list's area. */
         static Area highlightedRow() {
-            ImDrawData drawn = ImGui.getDrawData();
-            ByteBuffer vertices = drawn.getCmdListVtxBufferData(drawn.getCmdListsCount() - 1)
-                    .order(ByteOrder.nativeOrder());
-            int stride = ImDrawData.sizeOfImDrawVert();
-            List<Integer> row = IntStream.iterate(0, at -> at + stride <= vertices.limit(), at -> at + stride)
-                    .filter(at -> vertices.getInt(at + VERTEX_COLOUR) == ImGuiTheme.COL_BG)
-                    .boxed().toList();
+            List<Integer> row = highlightedVertices();
             assertFalse(row.isEmpty(), "no row is drawn highlighted");
+            ByteBuffer vertices = vertices();
             List<Float> x = row.stream().map(vertices::getFloat).sorted().toList();
             List<Float> y = row.stream().map(at -> vertices.getFloat(at + VERTEX_Y)).sorted().toList();
             return new Area(x.getFirst(), y.getFirst(), x.getLast(), y.getLast());
+        }
+
+        static boolean hasHighlightedRow() {
+            return !highlightedVertices().isEmpty();
+        }
+
+        private static ByteBuffer vertices() {
+            ImDrawData drawn = ImGui.getDrawData();
+            return drawn.getCmdListVtxBufferData(drawn.getCmdListsCount() - 1).order(ByteOrder.nativeOrder());
+        }
+
+        /** Where the vertices in the highlighted row's background colour are. */
+        private static List<Integer> highlightedVertices() {
+            ByteBuffer vertices = vertices();
+            int stride = ImDrawData.sizeOfImDrawVert();
+            return IntStream.iterate(0, at -> at + stride <= vertices.limit(), at -> at + stride)
+                    .filter(at -> vertices.getInt(at + VERTEX_COLOUR) == ImGuiTheme.COL_BG)
+                    .boxed().toList();
         }
 
         /** The index of the highlighted row, in a list that is not scrolled. */
@@ -139,7 +158,7 @@ class GroupsPageAssignManagerKeyTest {
         private final GroupsModel model = mock(GroupsModel.class);
         private final HeadlessImGui imgui = new HeadlessImGui();
         private final GroupsPage page;
-        private final List<String> managers;
+        private List<String> managers = List.of();
         private boolean isDialogOpen;
         private boolean isClickInTheList;
 
@@ -148,15 +167,20 @@ class GroupsPageAssignManagerKeyTest {
         }
 
         Page(ClientGroup group, List<String> managers) {
-            this.managers = managers;
             when(model.snapshot()).thenReturn(GroupFixtures.snapshot(List.of(group),
                     GroupFixtures.connected(GroupFixtures.OAK, "Oakheart")));
-            when(model.managers()).thenReturn(managers.stream()
-                    .map(name -> new ManagerChoice(name, "1.0", "", List.of())).toList());
+            list(managers);
             page = new GroupsPage(imgui.controls(), model);
             ImGui.getIO().addConfigFlags(ImGuiConfigFlags.NavEnableKeyboard);
             frame();
             frame();
+        }
+
+        /** The managers loaded from the next frame on. */
+        void list(List<String> loaded) {
+            managers = loaded;
+            when(model.managers()).thenReturn(loaded.stream()
+                    .map(name -> new ManagerChoice(name, "1.0", "", List.of())).toList());
         }
 
         private void frame() {
@@ -265,6 +289,23 @@ class GroupsPageAssignManagerKeyTest {
 
         private void mouseTo(float y) {
             ImGui.getIO().addMousePosEvent(DrawnList.area().centreX(), y);
+            frame();
+        }
+
+        /** Clicks the Assign button, at the right of the footer below the list. */
+        void clickAssign() {
+            mouseDownOnAssign();
+            mouseUp();
+        }
+
+        /** Presses the left button on the Assign button, and holds it. */
+        void mouseDownOnAssign() {
+            ImGuiTheme.Metrics m = new GroupWidgets(imgui.controls()).m();
+            Area list = DrawnList.area();
+            ImGui.getIO().addMousePosEvent(list.right() - m.u(ASSIGN_FROM_THE_RIGHT),
+                    list.bottom() + m.u(FOOTER_PADDING) + m.controlHeight() / 2f);
+            frame();
+            ImGui.getIO().addMouseButtonEvent(ImGuiMouseButton.Left, true);
             frame();
         }
 
@@ -514,5 +555,265 @@ class GroupsPageAssignManagerKeyTest {
         Area list = DrawnList.area();
         Area row = DrawnList.highlightedRow();
         assertTrue(list.shows(row), () -> when + ": the highlighted row " + row + " is outside the list " + list);
+    }
+
+    /** Checks that the last key or click assigned nothing and left the dialog open. */
+    private static void assertNothingAssigned(Page page, String when) {
+        assertEquals(List.of(), page.assigned(), when);
+        assertTrue(page.isDialogOpen(), "the dialog stays open");
+    }
+
+    /** The manager whose row is drawn highlighted, checking that it is one row. */
+    private static String highlightedManager(Page page, float rowHeight) {
+        assertEquals(rowHeight, DrawnList.highlightedRow().height(), 1f, "one row is drawn highlighted");
+        return page.managers.get(DrawnList.highlighted());
+    }
+
+    @Test
+    void openingTheDialog_highlightsTheCurrentManager_alsoFurtherDownTheList() {
+        ClientGroup group = GroupFixtures.managed(UNMANAGED, CHIEF, false);
+        int tabs = tabsToTheButton(group);
+        try (Page page = new Page(group, THREE)) {
+            page.open(tabs);
+
+            assertEquals(1, DrawnList.highlighted());
+
+            page.does("DOWN");
+            assertAssigns(page, ImGuiKey.Enter, DUKE);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"Alpha Boss Chief Duke", "Chief Duke"})
+    void enterInTheFrameAnotherManagerLoadsOrLeaves_assignsTheHighlightedOne(String loaded) {
+        int tabs = tabsToTheButton(UNMANAGED);
+        try (Page page = new Page(UNMANAGED, THREE)) {
+            page.open(tabs);
+            page.does("DOWN");
+
+            page.list(List.of(loaded.split(" ")));
+
+            assertAssigns(page, ImGuiKey.Enter, CHIEF);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"Alpha Boss Chief Duke", "Chief Duke"})
+    void anotherManagerLoadsOrLeaves_theSameOneStaysHighlighted_andTheButtonAssignsIt(String loaded) {
+        int tabs = tabsToTheButton(UNMANAGED);
+        try (Page page = new Page(UNMANAGED, THREE)) {
+            page.open(tabs);
+            page.does("DOWN");
+            float rowHeight = DrawnList.highlightedRow().height();
+
+            page.list(List.of(loaded.split(" ")));
+            page.frame();
+
+            assertEquals(CHIEF, highlightedManager(page, rowHeight));
+            page.clickAssign();
+            assertEquals(List.of(new Assigned(CHIEF, true)), page.assigned());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void theHighlightedManagerLeaves_nothingIsAssigned_untilTheUserChoosesAgain(boolean isChosenByClick) {
+        int tabs = tabsToTheButton(UNMANAGED);
+        try (Page page = new Page(UNMANAGED, THREE)) {
+            page.open(tabs);
+            page.does("DOWN");
+            float secondRow = DrawnList.highlightedRow().centreY();
+
+            page.list(List.of(BOSS, DUKE));
+            page.key(ImGuiKey.Enter);
+            assertNothingAssigned(page, "assigned by Enter in the frame it left");
+            assertFalse(DrawnList.hasHighlightedRow(), "nothing is highlighted");
+            page.key(ImGuiKey.Enter);
+            assertNothingAssigned(page, "assigned by Enter with nothing highlighted");
+            page.clickAssign();
+            assertNothingAssigned(page, "assigned by the button with nothing highlighted");
+
+            if (isChosenByClick) {
+                page.mouseDown(secondRow);
+                page.mouseUp();
+            } else {
+                page.does("DOWN");
+            }
+            page.clickAssign();
+            assertEquals(List.of(new Assigned(isChosenByClick ? DUKE : BOSS, true)), page.assigned());
+        }
+    }
+
+    @Test
+    void theHighlightedManagerComesBack_itIsHighlightedAgain_butNotAssignedInThatFrame() {
+        int tabs = tabsToTheButton(UNMANAGED);
+        try (Page page = new Page(UNMANAGED, THREE)) {
+            page.open(tabs);
+            page.does("DOWN");
+            page.list(List.of());
+            page.frame();
+
+            page.list(THREE);
+            page.key(ImGuiKey.Enter);
+
+            assertNothingAssigned(page, "assigned in the frame it came back");
+            assertEquals(CHIEF, THREE.get(DrawnList.highlighted()));
+            assertAssigns(page, ImGuiKey.Enter, CHIEF);
+        }
+    }
+
+    @Test
+    void enterInTheFrameTheFirstManagerLoads_assignsNothing_andTheNextEnterAssignsIt() {
+        int tabs = tabsToTheButton(UNMANAGED);
+        try (Page page = new Page(UNMANAGED, List.of())) {
+            page.open(tabs);
+
+            page.list(List.of(BOSS));
+            page.key(ImGuiKey.Enter);
+
+            assertNothingAssigned(page, "assigned in the frame it loaded");
+            assertAssigns(page, ImGuiKey.Enter, BOSS);
+        }
+    }
+
+    @Test
+    void arrowAndEnterInOneFrame_assignTheManagerTheArrowMovesTo() {
+        int tabs = tabsToTheButton(UNMANAGED);
+        try (Page page = new Page(UNMANAGED, THREE)) {
+            page.open(tabs);
+
+            page.press(ImGuiKey.DownArrow, ImGuiKey.Enter);
+
+            assertEquals(List.of(new Assigned(CHIEF, true)), page.assigned());
+        }
+    }
+
+    /** Chief is highlighted: it leaves a frame earlier, or Cook loads right below it in the frame of the keys. */
+    @ParameterizedTest
+    @CsvSource({"Boss Duke, true, Boss", "Boss Chief Cook Duke, false, Cook"})
+    void arrowAndEnterInOneFrame_withNothingHighlightedOrAChangedList_onlyMoveTheHighlight(
+            String loaded, boolean isFrameEarlier, String movedTo) {
+        int tabs = tabsToTheButton(UNMANAGED);
+        try (Page page = new Page(UNMANAGED, THREE)) {
+            page.open(tabs);
+            page.does("DOWN");
+            float rowHeight = DrawnList.highlightedRow().height();
+            page.list(List.of(loaded.split(" ")));
+            if (isFrameEarlier) {
+                page.frame();
+            }
+
+            page.press(ImGuiKey.DownArrow, ImGuiKey.Enter);
+            page.release(ImGuiKey.DownArrow, ImGuiKey.Enter);
+
+            assertNothingAssigned(page, "assigned a manager that was not highlighted or listed before");
+            assertEquals(movedTo, highlightedManager(page, rowHeight));
+            assertAssigns(page, ImGuiKey.Enter, movedTo);
+        }
+    }
+
+    @Test
+    void upAndEnterInTheFrameAManagerLoadsAbove_assignNothing() {
+        int tabs = tabsToTheButton(UNMANAGED);
+        try (Page page = new Page(UNMANAGED, THREE)) {
+            page.open(tabs);
+            page.does("DOWN");
+
+            page.list(List.of(BOSS, "Cade", CHIEF, DUKE));
+            page.press(ImGuiKey.UpArrow, ImGuiKey.Enter);
+            page.release(ImGuiKey.UpArrow, ImGuiKey.Enter);
+
+            assertNothingAssigned(page, "assigned a manager that was not listed before");
+            assertEquals(1, DrawnList.highlighted(), "the arrow moves to the new one");
+            assertAssigns(page, ImGuiKey.Enter, "Cade");
+        }
+    }
+
+    @Test
+    void arrowAndReleaseOnTheButton_inTheFrameAManagerLoads_assignNothing() {
+        int tabs = tabsToTheButton(UNMANAGED);
+        try (Page page = new Page(UNMANAGED, THREE)) {
+            page.open(tabs);
+            page.does("DOWN");
+            page.mouseDownOnAssign();
+
+            page.list(List.of(BOSS, CHIEF, "Cook", DUKE));
+            // Before the release: ImGui holds a key that comes after a mouse button back to the next frame.
+            ImGui.getIO().addKeyEvent(ImGuiKey.DownArrow, true);
+            page.mouseUp();
+
+            assertTrue(ImGui.isKeyPressed(ImGuiKey.DownArrow) && ImGui.isMouseReleased(ImGuiMouseButton.Left),
+                    "the arrow and the release arrive in one frame");
+            assertNothingAssigned(page, "assigned a manager that was not listed before");
+            page.release(ImGuiKey.DownArrow);
+            page.clickAssign();
+            assertEquals(List.of(new Assigned("Cook", true)), page.assigned());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void openingTheDialogAgain_startsOnTheFirstOrTheCurrentManager_notOnTheLastHighlighted(boolean isChiefCurrent) {
+        ClientGroup group = isChiefCurrent ? GroupFixtures.managed(UNMANAGED, CHIEF, false) : UNMANAGED;
+        int tabs = tabsToTheButton(group);
+        Consumer<Page> highlightLastAndClose = page -> {
+            page.open(tabs);
+            page.does("DOWN DOWN");
+            assertEquals(page.managers.size() - 1, DrawnList.highlighted(), "the last one is highlighted");
+            page.key(ImGuiKey.Escape);
+            assertFalse(page.isDialogOpen(), "Escape closes the dialog");
+        };
+        int tabsBack = tabsToTheButton(group, highlightLastAndClose);
+        try (Page page = new Page(group, THREE)) {
+            highlightLastAndClose.accept(page);
+
+            page.open(tabsBack);
+
+            assertEquals(isChiefCurrent ? 1 : 0, DrawnList.highlighted());
+            page.does("DOWN");
+            assertAssigns(page, ImGuiKey.Enter, isChiefCurrent ? DUKE : CHIEF);
+        }
+    }
+
+    @Test
+    void aManagerLoadsBetweenPressAndRelease_theClickHighlightsNoOther() {
+        int tabs = tabsToTheButton(UNMANAGED);
+        try (Page page = new Page(UNMANAGED, THREE)) {
+            page.open(tabs);
+            page.mouseDownOnRow(2);
+
+            page.list(List.of(ALPHA, BOSS, CHIEF, DUKE));
+            page.frame();
+            page.mouseUp();
+            page.frame();
+
+            assertEquals(1, DrawnList.highlighted(), "Boss stays highlighted");
+            page.clickRow(3);
+            assertAssigns(page, ImGuiKey.Enter, DUKE);
+        }
+    }
+
+    @Test
+    void twoManagersOfOneName_areTwoRows_forTheArrowsAndForTheHighlight() {
+        int tabs = tabsToTheButton(UNMANAGED);
+        try (Page page = new Page(UNMANAGED, List.of(BOSS, CHIEF, CHIEF, DUKE))) {
+            page.open(tabs);
+            float rowHeight = DrawnList.highlightedRow().height();
+            for (int row = 1; row <= 3; row++) {
+                page.does("DOWN");
+                assertEquals(row, DrawnList.highlighted());
+                assertEquals(rowHeight, DrawnList.highlightedRow().height(), 1f, "one row is drawn highlighted");
+            }
+            page.clickRow(2);
+
+            page.list(List.of(ALPHA, BOSS, CHIEF, CHIEF, DUKE));
+            page.frame();
+            assertEquals(3, DrawnList.highlighted(), "the second of the two stays highlighted");
+
+            page.list(List.of(ALPHA, BOSS, CHIEF, DUKE));
+            page.frame();
+            assertEquals(2, DrawnList.highlighted(), "the one left of the two is highlighted");
+            assertAssigns(page, ImGuiKey.Enter, CHIEF);
+        }
     }
 }

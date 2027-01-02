@@ -50,7 +50,7 @@ final class StartScriptDialog {
     private final GroupsModel model;
     private final ImString query = new ImString(QUERY_CAPACITY);
     private GroupId group;
-    private final ScriptHighlight highlight = new ScriptHighlight();
+    private final ScriptHighlight<ScriptEntry> highlight = new ScriptHighlight<>(entry -> entry.info().name());
     /** The script the last press of the left button landed on; empty when it landed anywhere else. */
     private Optional<String> pressed = Optional.empty();
     private BusyChoice choice = BusyChoice.SWITCH;

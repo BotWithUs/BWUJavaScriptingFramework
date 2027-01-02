@@ -1,14 +1,13 @@
 package com.botwithus.bot.cli.gui.pages.groups;
 
-import com.botwithus.bot.cli.gui.usermode.board.ScriptEntry;
-
 import java.util.List;
 import java.util.Optional;
+import java.util.function.Function;
 
 /**
- * Which row of the Start script dialog is highlighted, in a list that can change
- * between any two frames: a load of the scripts folder can finish while the dialog
- * is open, and the user can search.
+ * Which row of a dialog's list of scripts is highlighted, in a list that can change
+ * between any two frames: a load of the scripts can finish while the dialog is open,
+ * and in the Start script dialog the user can search.
  *
  * <p>The highlight belongs to a script, not to a row number, so a script listed
  * above it does not take its place. When a load takes the script away, nothing is
@@ -17,8 +16,10 @@ import java.util.Optional;
  * there is one.</p>
  *
  * <p>Each frame calls {@link #follow}, then any moves, then {@link #drawn}.</p>
+ *
+ * @param <E> what the list shows for one script
  */
-final class ScriptHighlight {
+final class ScriptHighlight<E> {
 
     private static final int NONE = -1;
 
@@ -26,6 +27,7 @@ final class ScriptHighlight {
     private record Chosen(String name, int occurrence) {
     }
 
+    private final Function<E, String> nameOf;
     /** The script last drawn as highlighted; empty until a first one is. */
     private Optional<Chosen> chosen = Optional.empty();
     private int row;
@@ -33,6 +35,10 @@ final class ScriptHighlight {
     private boolean isShown;
     /** Whether a new search, not a load, was the last thing to take the chosen script off the list. */
     private boolean isHiddenBySearch;
+
+    ScriptHighlight(Function<E, String> nameOf) {
+        this.nameOf = nameOf;
+    }
 
     /** Starts again on {@code firstRow}, for a list not drawn yet. */
     void startAt(int firstRow) {
@@ -43,8 +49,8 @@ final class ScriptHighlight {
         isHiddenBySearch = false;
     }
 
-    /** Finds the highlighted script in this frame's list, which {@code newQuery} filtered. */
-    void follow(List<ScriptEntry> visible, String newQuery) {
+    /** Finds the highlighted script in this frame's list, which {@code newQuery} filtered; empty without a search. */
+    void follow(List<E> visible, String newQuery) {
         boolean wasHighlighted = row != NONE;
         boolean isNewQuery = !newQuery.equals(query);
         query = newQuery;
@@ -70,7 +76,7 @@ final class ScriptHighlight {
         return row == index;
     }
 
-    Optional<ScriptEntry> in(List<ScriptEntry> visible) {
+    Optional<E> in(List<E> visible) {
         return row == NONE ? Optional.empty() : Optional.of(visible.get(row));
     }
 
@@ -89,20 +95,20 @@ final class ScriptHighlight {
     }
 
     /** Remembers what was drawn as highlighted. With nothing highlighted, the last script stays remembered. */
-    void drawn(List<ScriptEntry> visible) {
+    void drawn(List<E> visible) {
         in(visible).ifPresent(entry -> {
-            String name = entry.info().name();
-            int occurrence = (int) visible.subList(0, row).stream().filter(e -> e.info().name().equals(name)).count();
+            String name = nameOf.apply(entry);
+            int occurrence = (int) visible.subList(0, row).stream().filter(e -> nameOf.apply(e).equals(name)).count();
             chosen = Optional.of(new Chosen(name, occurrence));
         });
     }
 
     /** The row of {@code script}; of the last one of its name when there are fewer now. */
-    private static int rowOf(Chosen script, List<ScriptEntry> visible) {
+    private int rowOf(Chosen script, List<E> visible) {
         int found = NONE;
         int seen = 0;
         for (int i = 0; i < visible.size() && seen <= script.occurrence(); i++) {
-            if (visible.get(i).info().name().equals(script.name())) {
+            if (nameOf.apply(visible.get(i)).equals(script.name())) {
                 found = i;
                 seen++;
             }
