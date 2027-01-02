@@ -125,8 +125,10 @@ final class LiveSubscriptions {
     // ── Rows ───────────────────────────────────────────────────────────────
 
     private SubscriptionEntry row(Connection conn, SdnCatalogueEntry e) {
-        OptionalInt localKey = localCopy(e).stream().mapToInt(LocalScript::key).findFirst();
-        return SubscriptionEntry.of(e, stateOf(conn, e, localKey.isPresent()), localKey);
+        Optional<LocalScript> copy = localCopy(e);
+        OptionalInt localKey = copy.stream().mapToInt(LocalScript::key).findFirst();
+        String localName = copy.map(LocalScript::name).orElse("");
+        return SubscriptionEntry.of(e, stateOf(conn, e, copy.isPresent()), localKey, localName);
     }
 
     private SubscriptionState stateOf(Connection conn, SdnCatalogueEntry e, boolean hasLocalCopy) {

@@ -239,11 +239,11 @@ class ScriptPickerHighlightTest {
         }
     }
 
-    /** A reload of the scripts can give the key of one to another while the picker is open. */
+    /** The subscription stands for the highlighted script, but only their names tell, and those differ. */
     @Test
     void subscriptionWithTheHighlightedScriptsKeyButAnotherName_doesNotTakeTheHighlight() {
         try (PickerRig rig = open(NO_SUBSCRIPTIONS, MINER)) {
-            change(rig, listed(installedCopy("a", "Alpha", MINER)));
+            change(rig, listed(installedCopy("a", "Alpha", MINER, "Miner")));
             assertEquals(NO_ROW, rig.drawnHighlight());
             rig.key(ImGuiKey.Enter);
             assertEquals(List.of(), rig.started());
