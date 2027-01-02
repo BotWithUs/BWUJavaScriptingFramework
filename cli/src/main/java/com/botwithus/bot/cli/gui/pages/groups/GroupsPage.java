@@ -80,6 +80,7 @@ public final class GroupsPage implements Page {
 
     @Override
     public void render() {
+        state.passFrame();
         model.takeCreated().ifPresent(state::select);
         GroupsSnapshot snapshot = model.snapshot();
         Optional<ClientGroup> shown = state.resolve(snapshot.groups());

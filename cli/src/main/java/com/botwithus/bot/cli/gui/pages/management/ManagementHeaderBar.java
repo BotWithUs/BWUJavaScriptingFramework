@@ -110,7 +110,7 @@ final class ManagementHeaderBar {
         float x = right - cancelW - stopW - qW - m.u(2) * 2f;
         ui.textCentredY(ImGui.getWindowDrawList(), ui.fonts().small(), x, y, h, ImGuiTheme.COL_FG, question);
         ImGui.setCursorScreenPos(x + qW + m.u(2), y);
-        if (ui.button("##mgmt-stop-all-yes", null, "Stop all", Tone.STOP, true)) {
+        if (ui.button("##mgmt-stop-all-yes", null, "Stop all", Tone.STOP, state.canConfirmStopAll())) {
             state.confirmStopAll();
         }
         ImGui.sameLine(0f, m.u(2));

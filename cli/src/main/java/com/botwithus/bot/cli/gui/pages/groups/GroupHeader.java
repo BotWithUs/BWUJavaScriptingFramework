@@ -139,7 +139,7 @@ final class GroupHeader {
         ui.textCentredY(draw, ui.fonts().small(), x + m.u(3), top, h, ImGuiTheme.COL_FG, text);
         float bx = right - m.u(1) - noW - m.u(1) - yesW;
         ImGui.setCursorScreenPos(bx, top + (h - small) * 0.5f);
-        if (ui.button("##group-confirm-yes", null, yes, Tone.STOP, true, small)) {
+        if (ui.button("##group-confirm-yes", null, yes, Tone.STOP, state.canConfirm(), small)) {
             act(detail, isDelete);
             state.ask(Confirm.NONE);
         }

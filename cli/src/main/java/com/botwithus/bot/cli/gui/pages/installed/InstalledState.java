@@ -1,5 +1,6 @@
 package com.botwithus.bot.cli.gui.pages.installed;
 
+import com.botwithus.bot.cli.gui.ConfirmWait;
 import com.botwithus.bot.cli.gui.nav.PageId;
 
 import java.nio.file.Path;
@@ -20,27 +21,16 @@ final class InstalledState {
     /** The detail pane's two tabs. */
     enum DetailTab { CLIENTS, ABOUT }
 
-    /**
-     * How long an armed stop's confirm stays disabled: Windows' default
-     * double-click time, which is longer than Dear ImGui's own.
-     */
-    private static final float CONFIRM_WAIT_SECONDS = 0.5f;
-    /**
-     * The most one frame takes off that wait. Dear ImGui hands over queued input
-     * in steps, so a press made during a slow frame can arrive a frame after it.
-     */
-    private static final float MAX_COUNTED_FRAME_SECONDS = 0.1f;
-
     private final InstalledModel model;
     private final Consumer<PageId> navigate;
     private final Consumer<String> storeShower;
+    private final ConfirmWait confirmWait = new ConfirmWait();
     private final Set<Path> openTraces = new HashSet<>();
     private final Set<String> ticked = new LinkedHashSet<>();
     private InstalledQuery query = InstalledQuery.DEFAULT;
     private String selectedKey;
     private DetailTab tab = DetailTab.CLIENTS;
     private String armedStopKey;
-    private float confirmWaitLeft;
     private String startOnKey;
     private boolean isStartOnPending;
 
@@ -109,28 +99,17 @@ final class InstalledState {
      */
     void armStop(String key) {
         armedStopKey = key;
-        confirmWaitLeft = CONFIRM_WAIT_SECONDS;
+        confirmWait.start();
     }
 
-    /**
-     * Counts down to the confirm. Call once a frame, before anything is drawn.
-     * A press that comes too early starts the wait again. A press made during a
-     * slow frame arrives with that frame or soon after it, so it is judged by the
-     * time before this frame, and a slow frame counts only in part.
-     *
-     * @param isPressed a mouse press began this frame
-     */
-    void passFrame(float seconds, boolean isPressed) {
-        if (canConfirmStop()) {
-            return;
-        }
-        confirmWaitLeft = isPressed ? CONFIRM_WAIT_SECONDS
-                : confirmWaitLeft - Math.min(seconds, MAX_COUNTED_FRAME_SECONDS);
+    /** Call once a frame, before anything is drawn. */
+    void passFrame() {
+        confirmWait.passFrame();
     }
 
     /** Whether the armed stop's confirm takes a press yet, rather than the rest of a double-click. */
     boolean canConfirmStop() {
-        return confirmWaitLeft <= 0f;
+        return confirmWait.isOver();
     }
 
     void disarmStop() {
