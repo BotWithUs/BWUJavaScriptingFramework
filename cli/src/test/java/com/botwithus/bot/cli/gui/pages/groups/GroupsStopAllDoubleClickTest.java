@@ -148,6 +148,19 @@ class GroupsStopAllDoubleClickTest {
         verify(model).delete(woodcutters.id());
     }
 
+    @Test
+    void aQuestionLeftOpen_closesWhenTheScriptEnds() {
+        mouse.click(stopAll(), PAUSE);
+        showScripts(ScriptState.STOPPED);
+        screen.frame();
+        showScripts(ScriptState.RUNNING);
+        mouse.click(stopAll(), PAUSE);
+        verify(model, never()).stopAll(any());
+
+        mouse.click(stopAll(), PAUSE);
+        verify(model).stopAll(woodcutters.id());
+    }
+
     // ── Where things are ───────────────────────────────────────────────────
 
     private float u(float units) {

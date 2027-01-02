@@ -42,7 +42,9 @@ final class GroupHeader {
         float top = y + m.u(4);
         float left = x + m.u(5);
         float right = x + width - m.u(5);
-        if (ImGui.isKeyPressed(ImGuiKey.Escape, false) && state.confirm() != Confirm.NONE) {
+        boolean hasNothingToStop = state.confirm() == Confirm.STOP_ALL && !detail.summary().canStopAll();
+        boolean isEscaped = ImGui.isKeyPressed(ImGuiKey.Escape, false) && state.confirm() != Confirm.NONE;
+        if (hasNothingToStop || isEscaped) {
             state.ask(Confirm.NONE);
         }
         float actionsW = state.confirm() == Confirm.NONE

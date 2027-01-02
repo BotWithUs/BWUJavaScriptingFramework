@@ -118,6 +118,7 @@ public final class InstalledPage implements Page {
         state.passFrame();
         pushPageStyle();
         InstalledView view = model.view();
+        state.closeIdleStop(view);
         float x = ImGui.getWindowPosX();
         float y = ImGui.getWindowPosY();
         float width = ImGui.getWindowWidth();

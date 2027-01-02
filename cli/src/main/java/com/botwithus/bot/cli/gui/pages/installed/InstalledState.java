@@ -116,6 +116,13 @@ final class InstalledState {
         armedStopKey = null;
     }
 
+    /** Closes the question once its script runs nowhere, so it is not left open for a later run. */
+    void closeIdleStop(InstalledView view) {
+        if (armedStopKey != null && view.find(armedStopKey).filter(InstalledScript::isActive).isEmpty()) {
+            disarmStop();
+        }
+    }
+
     void confirmStop(String key) {
         armedStopKey = null;
         model.stopEverywhere(key);
