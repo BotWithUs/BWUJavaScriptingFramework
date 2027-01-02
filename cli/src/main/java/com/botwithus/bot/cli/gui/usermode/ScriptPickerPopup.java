@@ -19,6 +19,7 @@ import imgui.ImGui;
 import imgui.flag.ImGuiChildFlags;
 import imgui.flag.ImGuiCol;
 import imgui.flag.ImGuiKey;
+import imgui.flag.ImGuiMouseButton;
 import imgui.flag.ImGuiStyleVar;
 import imgui.flag.ImGuiWindowFlags;
 import imgui.type.ImString;
@@ -36,7 +37,7 @@ import java.util.function.Function;
 /**
  * The Start Script modal: search, category pills, a grouped list on the left and
  * the highlighted script's details on the right. Keyboard first — the search box
- * has focus on open, ↑↓ move, Enter starts, Esc closes.
+ * has focus on open, ↑↓ move, Enter or a double click starts, Esc closes.
  *
  * <p>Arrow keys are handled here rather than by ImGui's keyboard navigation
  * (the window opts out of it), so ↑↓ move the highlight while the cursor stays
@@ -53,6 +54,21 @@ final class ScriptPickerPopup {
 
     /** What the user chose. */
     record Pick(ClientKey client, PickerRow row, boolean reviewSettings) {}
+
+    /**
+     * Which script a row stands for, wherever the list puts it and whatever its state.
+     *
+     * @param id the subscription's id, or the local entry's key
+     */
+    private record RowId(boolean isSubscription, String id) {
+
+        static RowId of(PickerRow row) {
+            return switch (row) {
+                case PickerRow.Local local -> new RowId(false, String.valueOf(local.entry().key()));
+                case PickerRow.Subscribed sub -> new RowId(true, sub.entry().id());
+            };
+        }
+    }
 
     private static final String POPUP_ID = "##start-script";
     private static final int QUERY_CAPACITY = 128;
@@ -79,6 +95,8 @@ final class ScriptPickerPopup {
     private String category = ALL;
     private int highlighted;
     private boolean scrollToHighlight;
+    /** The script the last press of the left button landed on; empty when it landed anywhere else. */
+    private Optional<RowId> pressed = Optional.empty();
     private boolean review;
     /** The subscription whose install this picker started and is waiting on, or {@code null}. */
     private String awaitingInstall;
@@ -97,6 +115,7 @@ final class ScriptPickerPopup {
         query.set("");
         category = ALL;
         highlighted = 0;
+        pressed = Optional.empty();
         review = false;
         awaitingInstall = null;
         pendingOpen = true;
@@ -248,13 +267,26 @@ final class ScriptPickerPopup {
         float headerH = renderHeader(x, y, w, visible);
         float footerH = ui.m().u(3) * 2f + ui.m().controlHeight();
         float bodyH = h - headerH - footerH;
-        boolean startByRow = renderBody(visible, x, y + headerH, w, bodyH);
+        Optional<PickerRow> doubled = doubleClicked(renderBody(visible, x, y + headerH, w, bodyH));
         boolean startByButton = renderFooter(current, x, y + h - footerH, w);
-        boolean chosen = startByKey || startByRow || startByButton;
-        if (chosen && current.isPresent() && current.get().isChoosable()) {
-            return Optional.of(new Pick(client, current.get(), review));
+        Optional<PickerRow> chosen = startByKey || startByButton ? current : doubled;
+        return chosen.filter(PickerRow::isChoosable).map(row -> new Pick(client, row, review));
+    }
+
+    /**
+     * {@code row}, the one pressed in this frame, when that press makes a double click
+     * and the press before it landed on the same script. ImGui tells a double click by
+     * time and distance alone, so the first press may have been on another script or
+     * on whatever opened the picker.
+     */
+    private Optional<PickerRow> doubleClicked(Optional<PickerRow> row) {
+        if (!ImGui.isMouseClicked(ImGuiMouseButton.Left)) {
+            return Optional.empty();
         }
-        return Optional.empty();
+        Optional<RowId> before = pressed;
+        pressed = row.map(RowId::of);
+        boolean isDouble = ImGui.isMouseDoubleClicked(ImGuiMouseButton.Left) && pressed.equals(before);
+        return isDouble ? row : Optional.empty();
     }
 
     private boolean handleKeys(int count) {
@@ -389,7 +421,8 @@ final class ScriptPickerPopup {
 
     // ── Body: list + details ───────────────────────────────────────────────
 
-    private boolean renderBody(List<PickerRow> visible, float x, float y, float w, float h) {
+    /** Draws the list and the details; returns the row pressed in this frame. */
+    private Optional<PickerRow> renderBody(List<PickerRow> visible, float x, float y, float w, float h) {
         ImDrawList draw = ImGui.getWindowDrawList();
         float half = w * 0.5f;
         draw.addLine(x, y + 0.5f, x + w, y + 0.5f, ImGuiTheme.COL_BORDER, ui.m().hairline());
@@ -397,7 +430,7 @@ final class ScriptPickerPopup {
         ImGui.setCursorScreenPos(x, y + 1f);
         ImGui.pushStyleVar(ImGuiStyleVar.WindowPadding, ui.m().u(2), ui.m().u(2));
         ImGui.beginChild("##picker-list", half - 1f, h - 1f, ImGuiChildFlags.AlwaysUseWindowPadding, 0);
-        boolean start = renderList(visible);
+        Optional<PickerRow> row = renderList(visible);
         ImGui.endChild();
         ImGui.popStyleVar();
         if (!visible.isEmpty()) {
@@ -408,18 +441,18 @@ final class ScriptPickerPopup {
             renderDetails(visible.get(highlighted));
             ImGui.endChild();
         }
-        return start;
+        return row;
     }
 
-    private boolean renderList(List<PickerRow> visible) {
+    private Optional<PickerRow> renderList(List<PickerRow> visible) {
         boolean subsSection = renderSubscriptionsHeader(visible);
         if (visible.isEmpty()) {
             if (!subsSection) {
                 renderNoMatch();
             }
-            return false;
+            return Optional.empty();
         }
-        boolean start = false;
+        Optional<PickerRow> pressedRow = Optional.empty();
         String localGroup = null;
         for (int i = 0; i < visible.size(); i++) {
             PickerRow row = visible.get(i);
@@ -433,9 +466,11 @@ final class ScriptPickerPopup {
                 }
                 case PickerRow.Subscribed ignored -> { }
             }
-            start |= row(i, row);
+            if (row(i, row)) {
+                pressedRow = Optional.of(row);
+            }
         }
-        return start;
+        return pressedRow;
     }
 
     /**
@@ -476,6 +511,7 @@ final class ScriptPickerPopup {
         ImGui.dummy(1f, top + font.getFontSize() + m.u(2) - ImGui.getStyle().getItemSpacingY());
     }
 
+    /** One row, which a press highlights; returns true in the frame it is pressed. */
     private boolean row(int index, PickerRow pickerRow) {
         ImGuiTheme.Metrics m = ui.m();
         float tile = ui.fonts().body().getFontSize() * ROW_TILE_EM;
@@ -485,7 +521,6 @@ final class ScriptPickerPopup {
         float y = ImGui.getCursorScreenPosY();
         ImGui.invisibleButton("##row" + index, w, h);
         boolean clicked = ImGui.isItemClicked();
-        boolean doubleClicked = ImGui.isItemHovered() && ImGui.isMouseDoubleClicked(0);
         boolean on = index == highlighted;
         if (clicked) {
             highlighted = index;
@@ -501,7 +536,7 @@ final class ScriptPickerPopup {
             case PickerRow.Local local -> paintRow(draw, local.entry().info(), x, y, w, h, tile, on);
             case PickerRow.Subscribed sub -> subscriptionRows.paintRow(draw, sub.entry(), x, y, w, h, tile, on);
         }
-        return doubleClicked;
+        return clicked;
     }
 
     private void paintRowBackground(ImDrawList draw, float x, float y, float w, float h, boolean on, float hoverT) {
