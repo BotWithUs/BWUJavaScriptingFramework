@@ -58,7 +58,8 @@ public final class HeadlessUi implements AutoCloseable {
         frame();
     }
 
-    private void frame() {
+    /** Draws one frame with the input sent since the last one. */
+    public void frame() {
         ImGui.newFrame();
         ImGui.setNextWindowPos(0f, 0f);
         ImGui.setNextWindowSize(WIDTH, HEIGHT);

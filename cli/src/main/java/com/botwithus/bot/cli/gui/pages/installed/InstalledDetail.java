@@ -132,7 +132,7 @@ final class InstalledDetail {
             return;
         }
         if (w.ui().button("##detail-stop-confirm", Icons.STOP, "Confirm: stop on " + s.activeCount(),
-                Tone.STOP, true)) {
+                Tone.STOP, state.canConfirmStop())) {
             state.confirmStop(s.key());
         }
         ImGui.sameLine(0f, w.m().u(1));
