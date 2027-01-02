@@ -32,6 +32,7 @@ import java.util.Queue;
 import static com.botwithus.bot.cli.gui.usermode.PickerRig.script;
 import static com.botwithus.bot.cli.gui.usermode.PickerRig.subscription;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -134,7 +135,17 @@ class ScriptPickerReloadTest {
         SubscriptionGroup before = board.subscriptions(PickerRig.CLIENT);
         when(ctx.loadScripts()).thenReturn(change.after);
         finishLoad();
-        return new Reload(opened, before, board.subscriptions(PickerRig.CLIENT));
+        SubscriptionGroup after = board.subscriptions(PickerRig.CLIENT);
+        List<ScriptEntry> reloaded = board.catalog();
+        assertEquals(change.after.stream().map(ScriptPickerReloadTest::nameOf).toList(),
+                reloaded.stream().map(entry -> entry.info().name()).toList(), "the scripts the board knows now");
+        // Every load makes a new list, so this tells even when the folder did not change.
+        assertNotSame(opened, reloaded, "opening the picker must reload the scripts");
+        return new Reload(opened, before, after);
+    }
+
+    private static String nameOf(BotScript script) {
+        return script.getClass().getAnnotation(ScriptManifest.class).name();
     }
 
     /** The rows a picker opened before the reload lists once {@code shown} is the group, each found by starting it. */
