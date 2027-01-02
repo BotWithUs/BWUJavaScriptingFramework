@@ -68,15 +68,18 @@ final class AssignManagerDialog {
             return;
         }
         Optional<ClientGroup> shown = group == null ? Optional.empty() : snapshot.group(group);
-        if (shown.isEmpty() || content(shown.get())) {
+        if (shown.isEmpty() || content(shown.get(), isFirst)) {
             GroupWidgets.closeModal();
             group = null;
         }
         GroupWidgets.endModal();
     }
 
-    /** Draws the dialog; returns true when it should close. */
-    private boolean content(ClientGroup shown) {
+    /**
+     * Draws the dialog; returns true when it should close. Enter in the frame it opens
+     * ({@code isFirst}) may be the press that opened it, so it assigns nothing then.
+     */
+    private boolean content(ClientGroup shown, boolean isFirst) {
         float x = ImGui.getWindowPosX();
         float y = ImGui.getWindowPosY();
         float width = ImGui.getWindowWidth();
@@ -90,7 +93,7 @@ final class AssignManagerDialog {
         if (ImGui.isKeyPressed(ImGuiKey.Escape, false)) {
             return true;
         }
-        boolean isEnter = keys(choices.size());
+        boolean isEnter = keys(choices.size()) && !isFirst;
         float headerH = header(shown, x, y, width);
         float footerH = w.m().u(3) * 2f + w.m().controlHeight();
         list(choices, shown, x, y + headerH, width, height - headerH - footerH);

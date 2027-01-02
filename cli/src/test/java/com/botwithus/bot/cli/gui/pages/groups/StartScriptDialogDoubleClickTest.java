@@ -236,6 +236,18 @@ class StartScriptDialogDoubleClickTest {
     }
 
     @Test
+    void whenAKeyMovesTheHighlightInTheFrameOfTheSecondPress_itStartsNothing() {
+        show(COOK, MINER);
+        mouse.toRow(0);
+        mouse.click();
+
+        ImGui.getIO().addKeyEvent(ImGuiKey.DownArrow, true);
+        mouse.click();
+
+        verifyDoubleClickStartedNothing();
+    }
+
+    @Test
     void aFirstClickAboveTheList_andASecondOnTheHighlightedScript_startNothing() {
         show(COOK, MINER);
         mouse.toRow(0);
