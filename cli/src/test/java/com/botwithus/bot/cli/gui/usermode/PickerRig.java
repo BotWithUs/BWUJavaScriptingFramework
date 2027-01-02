@@ -2,6 +2,7 @@ package com.botwithus.bot.cli.gui.usermode;
 
 import com.botwithus.bot.api.ScriptCategory;
 import com.botwithus.bot.cli.events.ClientKey;
+import com.botwithus.bot.cli.gui.Controls.Tone;
 import com.botwithus.bot.cli.gui.HeadlessUi;
 import com.botwithus.bot.cli.gui.Icons;
 import com.botwithus.bot.cli.gui.ImGuiTheme;
@@ -316,6 +317,21 @@ final class PickerRig implements AutoCloseable {
         mouse.to(x + pillWidth(label) * HALF, listTop() - m().u(3) - m().controlSmallHeight() * HALF);
     }
 
+    /** Which of the first category pills, {@code labels}, the last frame drew as the chosen one; empty for none. */
+    String chosenPill(String... labels) {
+        float bottom = listTop() - m().u(3);
+        float top = bottom - m().controlSmallHeight();
+        float x = left() + m().u(4);
+        for (String label : labels) {
+            // Only the left edge of the pill: its text has a colour of its own.
+            if (drawnAt(x, m().u(1), ImGuiTheme.COL_FG).stream().anyMatch(y -> y >= top && y <= bottom)) {
+                return label;
+            }
+            x += pillWidth(label) + m().u(1.5f);
+        }
+        return "";
+    }
+
     private float pillWidth(String label) {
         return screen.ui().width(screen.ui().fonts().captionMedium(), label) + m().u(2.5f) * 2f;
     }
@@ -329,6 +345,12 @@ final class PickerRig implements AutoCloseable {
 
     void toStartButton() {
         mouse.to(left() + width() - m().u(4) - m().controlHeight() * HALF,
+                footerTop() + m().u(3) + m().controlHeight() * HALF);
+    }
+
+    void toCancelButton() {
+        float start = screen.ui().buttonWidth(Icons.PLAY, "Start", Tone.PRIMARY);
+        mouse.to(left() + width() - m().u(4) - start - m().u(2) - m().controlHeight() * HALF,
                 footerTop() + m().u(3) + m().controlHeight() * HALF);
     }
 

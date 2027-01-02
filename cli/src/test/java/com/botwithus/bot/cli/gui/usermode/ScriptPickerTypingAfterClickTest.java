@@ -16,19 +16,44 @@ import java.util.List;
 
 import static com.botwithus.bot.cli.gui.usermode.PickerRig.script;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 
-/** Typing in the script picker right after a click on a category, without a click on the search box. */
+/** Typing, or clicking again, in the script picker right after a click on a category. */
 class ScriptPickerTypingAfterClickTest {
 
     private static final int COOK = 0;
     private static final int FISHER = 1;
     private static final int MINER = 2;
     private static final int IRON_MINER = 3;
+    private static final int GUARD = 4;
     private static final List<ScriptEntry> SCRIPTS = List.of(script(COOK, "Cook", ScriptCategory.COMBAT, 0),
             script(FISHER, "Fisher", ScriptCategory.MINING, 0), script(MINER, "Miner", ScriptCategory.MINING, 0),
-            script(IRON_MINER, "Iron miner", ScriptCategory.MINING, 0));
+            script(IRON_MINER, "Iron miner", ScriptCategory.MINING, 0),
+            script(GUARD, "Guard", ScriptCategory.COMBAT, 0));
     /** The frames a click takes to give the search box the keyboard. */
     private static final int FOCUS_FRAMES = 2;
+    /** More frames than two clicks queued together are spread over. */
+    private static final int QUEUE_FRAMES = 20;
+    /** Inside the second row, measured from the top of the list. */
+    private static final float SECOND_ROW_PX = 70f;
+
+    private record Point(float x, float y) {
+
+        static Point ofMouse() {
+            return new Point(ImGui.getMousePosX(), ImGui.getMousePosY());
+        }
+
+        /** Sends the mouse here, without drawing a frame. */
+        void queueMove() {
+            ImGui.getIO().addMousePosEvent(x, y);
+        }
+
+        void queueClick() {
+            queueMove();
+            ImGui.getIO().addMouseButtonEvent(ImGuiMouseButton.Left, true);
+            ImGui.getIO().addMouseButtonEvent(ImGuiMouseButton.Left, false);
+        }
+    }
 
     private static PickerRig open() {
         PickerRig rig = new PickerRig(SCRIPTS, new SubscriptionGroup.Hidden());
@@ -39,6 +64,22 @@ class ScriptPickerTypingAfterClickTest {
     private static void clickMining(PickerRig rig) {
         rig.toPill("Mining", "All", "Combat");
         click(rig);
+        assertMiningChosen(rig);
+    }
+
+    private static void assertMiningChosen(PickerRig rig) {
+        assertEquals("Mining", rig.chosenPill("All", "Combat", "Mining"));
+    }
+
+    /** Clicks Mining, and presses at {@code next} in the frame after the release. */
+    private static void clickMiningAndThen(PickerRig rig, Point next) {
+        rig.toPill("Mining", "All", "Combat");
+        rig.mouse().press(ImGuiMouseButton.Left);
+        rig.mouse().release(ImGuiMouseButton.Left);
+        next.queueMove();
+        rig.mouse().press(ImGuiMouseButton.Left);
+        assertMiningChosen(rig);
+        rig.mouse().release(ImGuiMouseButton.Left);
     }
 
     private static void click(PickerRig rig) {
@@ -87,8 +128,8 @@ class ScriptPickerTypingAfterClickTest {
             clickMining(rig);
             rig.toPill("All");
             click(rig);
-            rig.type("miner");
-            assertEnterStarts(rig, ImGuiKey.Enter, MINER);
+            rig.type("guard");
+            assertEnterStarts(rig, ImGuiKey.Enter, GUARD);
         }
     }
 
@@ -126,8 +167,77 @@ class ScriptPickerTypingAfterClickTest {
             rig.mouse().release(ImGuiMouseButton.Left);
             rig.frames(framesBetween);
             click(rig);
+            assertMiningChosen(rig);
             rig.type("miner");
             assertEnterStarts(rig, ImGuiKey.Enter, MINER);
+        }
+    }
+
+    @Test
+    void typing_whenThePickerOpenedWithTheButtonDown_startsTheScriptTyped() {
+        try (PickerRig rig = new PickerRig(SCRIPTS, new SubscriptionGroup.Hidden())) {
+            rig.mouse().press(ImGuiMouseButton.Left);
+            rig.open();
+            rig.frames(1);
+            rig.mouse().release(ImGuiMouseButton.Left);
+            rig.frames(FOCUS_FRAMES);
+            rig.type("miner");
+            assertEnterStarts(rig, ImGuiKey.Enter, MINER);
+        }
+    }
+
+    // ── A click in the frame after the release on a category ───────────────
+
+    @Test
+    void anotherCategory_rightAfterACategory_isChosen() {
+        try (PickerRig rig = open()) {
+            rig.toPill("Combat", "All");
+            clickMiningAndThen(rig, Point.ofMouse());
+            rig.frames(FOCUS_FRAMES);
+            assertEnterStarts(rig, ImGuiKey.Enter, COOK);
+        }
+    }
+
+    @Test
+    void startButton_rightAfterACategory_startsItsFirstScript() {
+        try (PickerRig rig = open()) {
+            rig.toStartButton();
+            clickMiningAndThen(rig, Point.ofMouse());
+            assertEquals(List.of(script(FISHER)), rig.started());
+        }
+    }
+
+    @Test
+    void cancelButton_rightAfterACategory_closesThePicker() {
+        try (PickerRig rig = open()) {
+            rig.toCancelButton();
+            clickMiningAndThen(rig, Point.ofMouse());
+            assertFalse(rig.isOpen());
+            assertEquals(List.of(), rig.started());
+        }
+    }
+
+    @Test
+    void doubleClickOnAScript_rightAfterACategory_startsIt() {
+        try (PickerRig rig = open()) {
+            rig.toList(rig.listTop() + SECOND_ROW_PX);
+            clickMiningAndThen(rig, Point.ofMouse());
+            rig.mouse().press(ImGuiMouseButton.Left);
+            assertEquals(List.of(script(MINER)), rig.started());
+        }
+    }
+
+    /** One slow frame: both clicks wait for the next one. */
+    @Test
+    void twoCategories_clickedDuringOneSlowFrame_chooseTheSecond() {
+        try (PickerRig rig = open()) {
+            rig.toPill("Combat", "All");
+            Point combat = Point.ofMouse();
+            rig.toPill("Mining", "All", "Combat");
+            Point.ofMouse().queueClick();
+            combat.queueClick();
+            rig.frames(QUEUE_FRAMES);
+            assertEnterStarts(rig, ImGuiKey.Enter, COOK);
         }
     }
 

@@ -108,6 +108,8 @@ final class ScriptPickerPopup {
     private final ImString query = new ImString(QUERY_CAPACITY);
     private boolean pendingOpen;
     private boolean focusSearch;
+    /** Whether the last frame had a click on a category, which takes the keyboard from the search box. */
+    private boolean categoryClicked;
     private boolean open;
     private ClientKey client;
     private String account;
@@ -308,6 +310,9 @@ final class ScriptPickerPopup {
         Optional<PickerRow> current = isStartable ? highlightedRow(visible) : Optional.empty();
         // Enter makes the search box let go of the keyboard; when the picker stays open, the user may still type.
         focusSearch |= startByKey;
+        // A press that already follows the click on a category must not lose its button to the search box.
+        focusSearch |= categoryClicked && !ImGui.isMouseDown(ImGuiMouseButton.Left);
+        categoryClicked = false;
         float headerH = renderHeader(x, y, w, visible);
         float footerH = ui.m().u(3) * 2f + ui.m().controlHeight();
         float bodyH = h - headerH - footerH;
@@ -489,8 +494,7 @@ final class ScriptPickerPopup {
             if (pill(label, px, y, pw)) {
                 category = label;
                 highlight(0);
-                // The click took the keyboard from the search box; the user may type next.
-                focusSearch = true;
+                categoryClicked = true;
             }
             px += pw + ui.m().u(1.5f);
         }
