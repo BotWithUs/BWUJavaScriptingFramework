@@ -489,6 +489,8 @@ final class ScriptPickerPopup {
             if (pill(label, px, y, pw)) {
                 category = label;
                 highlight(0);
+                // The click took the keyboard from the search box; the user may type next.
+                focusSearch = true;
             }
             px += pw + ui.m().u(1.5f);
         }

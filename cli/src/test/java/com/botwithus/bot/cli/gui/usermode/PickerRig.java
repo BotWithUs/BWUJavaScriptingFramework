@@ -3,6 +3,7 @@ package com.botwithus.bot.cli.gui.usermode;
 import com.botwithus.bot.api.ScriptCategory;
 import com.botwithus.bot.cli.events.ClientKey;
 import com.botwithus.bot.cli.gui.HeadlessUi;
+import com.botwithus.bot.cli.gui.Icons;
 import com.botwithus.bot.cli.gui.ImGuiTheme;
 import com.botwithus.bot.cli.gui.usermode.ScriptPickerPopup.Pick;
 import com.botwithus.bot.cli.gui.usermode.board.ClientState;
@@ -296,6 +297,14 @@ final class PickerRig implements AutoCloseable {
     void toSearchBox() {
         mouse.to(left() + width() * HALF,
                 top() + m().u(4) + m().controlHeight() + m().u(3) + m().controlHeight() * HALF);
+    }
+
+    /** Points into the search box, right after the text {@code before}, which the box begins with. */
+    void toSearchText(String before) {
+        float icon = screen.ui().width(screen.ui().fonts().caption(), Icons.SEARCH);
+        float text = left() + m().u(4) + m().u(3) + icon + m().u(2);
+        mouse.to(text + screen.ui().width(screen.ui().fonts().small(), before),
+                listTop() - m().u(3) * 2f - m().controlSmallHeight() - fontSize() * SEARCH_EM * HALF);
     }
 
     /** Points at the category pill {@code label}, which follows the pills {@code before} it. */
