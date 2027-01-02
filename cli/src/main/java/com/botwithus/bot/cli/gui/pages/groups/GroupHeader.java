@@ -42,7 +42,9 @@ final class GroupHeader {
         float top = y + m.u(4);
         float left = x + m.u(5);
         float right = x + width - m.u(5);
-        if (ImGui.isKeyPressed(ImGuiKey.Escape, false) && state.confirm() != Confirm.NONE) {
+        boolean hasNothingToStop = state.confirm() == Confirm.STOP_ALL && !detail.summary().canStopAll();
+        boolean isEscaped = ImGui.isKeyPressed(ImGuiKey.Escape, false) && state.confirm() != Confirm.NONE;
+        if (hasNothingToStop || isEscaped) {
             state.ask(Confirm.NONE);
         }
         float actionsW = state.confirm() == Confirm.NONE
@@ -139,7 +141,7 @@ final class GroupHeader {
         ui.textCentredY(draw, ui.fonts().small(), x + m.u(3), top, h, ImGuiTheme.COL_FG, text);
         float bx = right - m.u(1) - noW - m.u(1) - yesW;
         ImGui.setCursorScreenPos(bx, top + (h - small) * 0.5f);
-        if (ui.button("##group-confirm-yes", null, yes, Tone.STOP, true, small)) {
+        if (ui.button("##group-confirm-yes", null, yes, Tone.STOP, state.canConfirm(), small)) {
             act(detail, isDelete);
             state.ask(Confirm.NONE);
         }

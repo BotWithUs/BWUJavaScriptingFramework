@@ -2,6 +2,7 @@ package com.botwithus.bot.cli.gui.pages.groups;
 
 import com.botwithus.bot.cli.groups.ClientGroup;
 import com.botwithus.bot.cli.groups.GroupId;
+import com.botwithus.bot.cli.gui.ConfirmWait;
 
 import imgui.type.ImString;
 
@@ -24,6 +25,7 @@ final class GroupsPageState {
 
     private final TickedKeys<GroupId> ticks = new TickedKeys<>();
     private final ImString renameBuffer = new ImString(NAME_CAPACITY);
+    private final ConfirmWait confirmWait = new ConfirmWait();
     private GroupId selected;
     private Confirm confirm = Confirm.NONE;
     private boolean isRenaming;
@@ -66,9 +68,24 @@ final class GroupsPageState {
         return confirm;
     }
 
+    /**
+     * Asks {@code question}, or takes it back with {@link Confirm#NONE}. Its
+     * confirm takes no press until {@link #canConfirm}.
+     */
     void ask(Confirm question) {
         confirm = question;
         isRenaming = false;
+        confirmWait.start();
+    }
+
+    /** Call once a frame, before anything is drawn. */
+    void passFrame() {
+        confirmWait.passFrame();
+    }
+
+    /** Whether the question's confirm takes a press yet, rather than the rest of a double-click. */
+    boolean canConfirm() {
+        return confirmWait.isOver();
     }
 
     boolean isRenaming() {

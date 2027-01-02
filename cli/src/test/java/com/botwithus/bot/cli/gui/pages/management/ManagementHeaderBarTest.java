@@ -2,6 +2,7 @@ package com.botwithus.bot.cli.gui.pages.management;
 
 import com.botwithus.bot.cli.gui.HeadlessUi;
 import com.botwithus.bot.cli.gui.ImGuiTheme;
+import com.botwithus.bot.cli.gui.TimedMouse;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -42,7 +43,10 @@ class ManagementHeaderBarTest {
         screen = new HeadlessUi(ui -> {
             widgets = new ManagementWidgets(ui);
             ManagementHeaderBar header = new ManagementHeaderBar(widgets);
-            return () -> header.render(view, state, X, Y, WIDTH, X, X + WIDTH);
+            return () -> {
+                state.passFrame();
+                header.render(view, state, X, Y, WIDTH, X, X + WIDTH);
+            };
         });
     }
 
@@ -70,6 +74,7 @@ class ManagementHeaderBarTest {
         assertTrue(state.isStopAllArmed(), "the button took the click and the question stays up");
         verify(model, never()).stopAll();
 
+        new TimedMouse(screen).pass(TimedMouse.PAUSE);
         click(widgets.linkWidth(null, "Cancel") + widgets.m().u(2));
         verify(model).stopAll();
         assertFalse(state.isStopAllArmed());

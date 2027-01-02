@@ -122,6 +122,7 @@ public final class ManagementPage implements Page {
 
     @Override
     public void render() {
+        state.passFrame();
         pushPageStyle();
         ManagementView view = model.view();
         float x = ImGui.getWindowPosX();

@@ -1,5 +1,6 @@
 package com.botwithus.bot.cli.gui.pages.management;
 
+import com.botwithus.bot.cli.gui.ConfirmWait;
 import com.botwithus.bot.cli.gui.nav.PageId;
 
 import java.nio.file.Path;
@@ -53,6 +54,7 @@ final class ManagementState {
 
     private final ManagementModel model;
     private final Consumer<PageId> navigate;
+    private final ConfirmWait confirmWait = new ConfirmWait();
     private final Set<Path> openTraces = new HashSet<>();
     private String selectedName;
     private DetailTab tab = DetailTab.OVERVIEW;
@@ -110,8 +112,20 @@ final class ManagementState {
         return isStopAllArmed;
     }
 
+    /** Asks before Stop all. The confirm takes no press until {@link #canConfirmStopAll}. */
     void armStopAll() {
         isStopAllArmed = true;
+        confirmWait.start();
+    }
+
+    /** Call once a frame, before anything is drawn. */
+    void passFrame() {
+        confirmWait.passFrame();
+    }
+
+    /** Whether the confirm takes a press yet, rather than the rest of a double-click. */
+    boolean canConfirmStopAll() {
+        return confirmWait.isOver();
     }
 
     void disarmStopAll() {
