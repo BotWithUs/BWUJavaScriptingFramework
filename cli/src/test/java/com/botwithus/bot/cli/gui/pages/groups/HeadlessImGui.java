@@ -25,11 +25,19 @@ final class HeadlessImGui implements AutoCloseable {
 
     private final ImGuiContext context = ImGui.createContext();
     private final Controls controls;
+    private final float width;
+    private final float height;
 
     HeadlessImGui() {
+        this(WIDTH, HEIGHT);
+    }
+
+    HeadlessImGui(float width, float height) {
+        this.width = width;
+        this.height = height;
         HostIni.attach(Path.of("build", "groups-page-tests-never-written.ini"));
         ImGuiIO io = ImGui.getIO();
-        io.setDisplaySize(WIDTH, HEIGHT);
+        io.setDisplaySize(width, height);
         io.setDeltaTime(FRAME_SECONDS);
         io.setBackendFlags(ImGuiBackendFlags.RendererHasVtxOffset);
         ImFont font = io.getFonts().addFontDefault();
@@ -46,7 +54,7 @@ final class HeadlessImGui implements AutoCloseable {
     /** One frame with {@code content} drawn in a window that fills it. */
     void frame(Runnable content) {
         ImGui.newFrame();
-        ImGui.setNextWindowSize(WIDTH, HEIGHT);
+        ImGui.setNextWindowSize(width, height);
         ImGui.begin("host");
         content.run();
         ImGui.end();

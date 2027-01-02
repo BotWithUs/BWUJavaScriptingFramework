@@ -229,6 +229,22 @@ class GroupsPageScriptListTest {
         assertListedByClass_andNotStarted("miner.Outer$Script", "miner.Outer$Script");
     }
 
+    @Test
+    void aDoubleClickOnAScriptThatCannotBeRead_isRefusedLikeAnyOtherStart() throws IOException {
+        aLoadFound(jars.unreadableWithoutName(MINER));
+        openDialog();
+        frames(2);
+        StartDialogMouse mouse = new StartDialogMouse(imgui.controls(), () -> frames(1));
+        mouse.toRow(0);
+
+        mouse.click();
+        assertTrue(model.notice().isEmpty(), "one click starts nothing");
+        mouse.click();
+
+        assertEquals(List.of(), ctx.getStartWhenBackQueue().all());
+        assertTrue(model.notice().filter(Notice::isProblem).isPresent(), "the user is told");
+    }
+
     /** Makes {@code script} all that the last load found, whether or not the loader would let it through. */
     private void aLoadFound(BotScript script) {
         ScriptLoadResult result = ScriptLoadResult.success(dir.resolve("miner.jar"), script, List.of());
