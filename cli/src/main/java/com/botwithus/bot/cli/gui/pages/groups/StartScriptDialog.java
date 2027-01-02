@@ -102,12 +102,13 @@ final class StartScriptDialog {
         String search = query.get().strip().toLowerCase(Locale.ROOT);
         List<ScriptEntry> visible = filtered(catalog, search);
         highlight.follow(visible, search);
-        Optional<ScriptEntry> current = highlight.in(visible);
-        Optional<StartPlan> plan = current.map(e -> StartPlan.of(shown, snapshot, e.info().name(), choice));
         if (ImGui.isKeyPressed(ImGuiKey.Escape, false)) {
             return true;
         }
         boolean isStartKey = keys(visible.size());
+        // After the arrow keys: Enter in the same frame starts the script they moved to.
+        Optional<ScriptEntry> current = highlight.in(visible);
+        Optional<StartPlan> plan = current.map(e -> StartPlan.of(shown, snapshot, e.info().name(), choice));
         float headerH = header(shown, x, y, width, isFirst);
         float footerH = w.m().u(3) * 2f + w.m().controlHeight();
         float room = height - headerH - footerH;
