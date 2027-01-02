@@ -64,11 +64,12 @@ final class PickerRig implements AutoCloseable {
     private static final float INSIDE_ROW_PX = 12f;
 
     private final HeadlessUi screen = new HeadlessUi(controls -> this::draw);
-    private final PickerMouse mouse = new PickerMouse(screen::frame);
+    private final PickerMouse mouse = new PickerMouse(this::drawUnlessQueueing);
     private final ScriptPickerPopup picker = new ScriptPickerPopup(screen.ui());
     private final List<Pick> picks = new ArrayList<>();
     private final List<ScriptEntry> scripts;
     private SubscriptionGroup group;
+    private boolean isQueueing;
 
     PickerRig(List<ScriptEntry> scripts, SubscriptionGroup group) {
         this.scripts = scripts;
@@ -115,6 +116,19 @@ final class PickerRig implements AutoCloseable {
     private void draw() {
         mouse.watch();
         picker.render(client -> group).ifPresent(picks::add);
+    }
+
+    private void drawUnlessQueueing() {
+        if (!isQueueing) {
+            screen.frame();
+        }
+    }
+
+    /** Sends the mouse moves, clicks and text of {@code input} without drawing: they all wait for the next one. */
+    void queue(Runnable input) {
+        isQueueing = true;
+        input.run();
+        isQueueing = false;
     }
 
     /** Opens the picker as a page's button does; it is drawn from the next frame on. */
@@ -199,8 +213,8 @@ final class PickerRig implements AutoCloseable {
 
     void type(String text) {
         ImGui.getIO().addInputCharactersUTF8(text);
-        screen.frame();
-        screen.frame();
+        drawUnlessQueueing();
+        drawUnlessQueueing();
     }
 
     /**
@@ -357,6 +371,48 @@ final class PickerRig implements AutoCloseable {
         float start = screen.ui().buttonWidth(Icons.PLAY, "Start", Tone.PRIMARY);
         mouse.to(left() + width() - m().u(4) - start - m().u(2) - m().controlHeight() * HALF,
                 footerTop() + m().u(3) + m().controlHeight() * HALF);
+    }
+
+    void toCloseButton() {
+        mouse.to(left() + width() - m().u(4) - m().controlHeight() * HALF, titleMiddle());
+    }
+
+    /** Points at the empty space between the title and the close button. */
+    void toTitleBar() {
+        mouse.to(left() + width() * (HALF + LIST_MIDDLE), titleMiddle());
+    }
+
+    private float titleMiddle() {
+        return top() + m().u(4) + m().controlHeight() * HALF;
+    }
+
+    /** Points at the details of the highlighted script at height {@code y}. */
+    void toDetails(float y) {
+        mouse.to(left() + width() * (HALF + LIST_MIDDLE), y);
+    }
+
+    /** Points at the left edge of the script list, which is left of the search text, at height {@code y}. */
+    void toListEdge(float y) {
+        mouse.to(left() + m().u(4), y);
+    }
+
+    /** Points at the scrollbar of the script list, {@code down} pixels below its top end. */
+    void toListScrollbar(float down) {
+        toScrollbar(left() + width() * HALF - 1f, down);
+    }
+
+    /** Points at the scrollbar of the details, {@code down} pixels below its top end. */
+    void toDetailsScrollbar(float down) {
+        toScrollbar(left() + width(), down);
+    }
+
+    private void toScrollbar(float right, float down) {
+        mouse.to(right - ImGui.getStyle().getScrollbarSize() * HALF, listTop() + INSIDE_ROW_PX + down);
+    }
+
+    /** Points at the page beside the picker. */
+    void toOutside() {
+        mouse.to(left() + width() + left() * HALF, listTop());
     }
 
     float listTop() {
