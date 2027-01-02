@@ -14,6 +14,8 @@ final class StartDialogMouse {
     /** The dialog's height and its rows', in font sizes, as the dialog lays itself out. */
     private static final float HEIGHT_EM = 40f;
     private static final float ROW_EM = 2.933f;
+    /** How far left of the dialog's middle the "Also start" choice is, in font sizes. */
+    private static final float CHOICE_LEFT_EM = 15f;
     private static final float HALF = 0.5f;
 
     private final GroupWidgets w;
@@ -46,6 +48,16 @@ final class StartDialogMouse {
     /** Moves to {@code offset} pixels below the top edge of row {@code index}; above it when negative. */
     void toRowEdge(int index, float offset) {
         to(rowTop(index) + offset);
+    }
+
+    /** Moves to {@code offset} pixels above the dialog's footer, over the left one of the busy clients' two choices. */
+    void toChoice(float offset) {
+        to(centreX() - w.fs() * CHOICE_LEFT_EM, footerTop() - offset);
+    }
+
+    /** How far the footer's top edge is below the top edge of the list. */
+    float listToFooter() {
+        return footerTop() - rowTop(0);
     }
 
     void press(int button) {
@@ -81,15 +93,30 @@ final class StartDialogMouse {
     }
 
     private void to(float y) {
-        ImGui.getIO().addMousePosEvent(ImGui.getIO().getDisplaySizeX() * HALF, y);
+        to(centreX(), y);
+    }
+
+    private void to(float x, float y) {
+        ImGui.getIO().addMousePosEvent(x, y);
         frame.run();
     }
 
+    private static float centreX() {
+        return ImGui.getIO().getDisplaySizeX() * HALF;
+    }
+
     private float rowTop(int index) {
-        float displayHeight = ImGui.getIO().getDisplaySizeY();
-        float height = Math.min(w.fs() * HEIGHT_EM, displayHeight - w.m().u(5) * 2f);
         float header = w.m().u(4) + w.m().controlHeight() + w.m().u(3) + w.m().controlHeight() + w.m().u(3);
-        return (displayHeight - height) * HALF + header + 1f + index * rowHeight();
+        return (ImGui.getIO().getDisplaySizeY() - dialogHeight()) * HALF + header + 1f + index * rowHeight();
+    }
+
+    private float footerTop() {
+        float footer = w.m().u(3) * 2f + w.m().controlHeight();
+        return (ImGui.getIO().getDisplaySizeY() + dialogHeight()) * HALF - footer;
+    }
+
+    private float dialogHeight() {
+        return Math.min(w.fs() * HEIGHT_EM, ImGui.getIO().getDisplaySizeY() - w.m().u(5) * 2f);
     }
 
     private float rowHeight() {

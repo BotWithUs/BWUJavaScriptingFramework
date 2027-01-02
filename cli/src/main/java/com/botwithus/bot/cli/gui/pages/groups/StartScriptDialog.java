@@ -108,10 +108,10 @@ final class StartScriptDialog {
         boolean isStartKey = keys(visible.size());
         float headerH = header(shown, x, y, width, isFirst);
         float footerH = w.m().u(3) * 2f + w.m().controlHeight();
-        float planH = plan.map(p -> planHeight(p, width)).orElse(0f);
+        float planH = tallestPlan(shown, snapshot, catalog, width);
         float listH = height - headerH - footerH - planH;
         Optional<ScriptEntry> doubled = doubleClicked(list(catalog.isEmpty(), visible, x, y + headerH, width, listH));
-        plan.ifPresent(p -> planBlock(p, x, y + height - footerH - planH, width));
+        plan.ifPresent(p -> planBlock(p, x, y + height - footerH - planH, width, planH));
         highlight.drawn(visible);
         Footer footer = footer(current, plan, x, y + height - footerH, width);
         boolean isStartRow = doubled.isPresent() && doubled.equals(current);
@@ -253,13 +253,27 @@ final class StartScriptDialog {
 
     // ── What happens ──────────────────────────────────────────────────────
 
-    private float planHeight(StartPlan plan, float width) {
+    /**
+     * The height "What happens" needs for whichever installed script needs the most.
+     * It always has that much, so that highlighting a script with a click does not
+     * move the list before the second click of a double click.
+     */
+    private float tallestPlan(ClientGroup shown, GroupsSnapshot snapshot, List<ScriptEntry> catalog, float width) {
+        return catalog.stream()
+                .map(entry -> PlanLines.of(StartPlan.of(shown, snapshot, entry.info().name(), choice)))
+                .distinct()
+                .map(lines -> planHeight(lines, width))
+                .max(Float::compare)
+                .orElse(0f);
+    }
+
+    private float planHeight(List<PlanLines.Line> lines, float width) {
         ImGuiTheme.Metrics m = w.m();
         ImFont font = w.ui().fonts().caption();
         float lineH = font.getFontSize() * LINE;
         float textW = textWidth(width);
         float h = m.u(3) * 2f + font.getFontSize() + m.u(2);
-        for (PlanLines.Line line : PlanLines.of(plan)) {
+        for (PlanLines.Line line : lines) {
             h += w.ui().wrap(font, line.text(), textW).size() * lineH + m.u(1);
             if (line.kind() == PlanLines.Kind.BUSY) {
                 h += busyControlsHeight(textW);
@@ -280,11 +294,11 @@ final class StartScriptDialog {
         return w.m().u(1) + w.m().controlSmallHeight() + w.m().u(1) + noteLines * font.getFontSize() * LINE;
     }
 
-    private void planBlock(StartPlan plan, float x, float y, float width) {
+    private void planBlock(StartPlan plan, float x, float y, float width, float height) {
         ImGuiTheme.Metrics m = w.m();
         Controls ui = w.ui();
         ImDrawList draw = ImGui.getWindowDrawList();
-        draw.addRectFilled(x, y, x + width, y + planHeight(plan, width), ImGuiTheme.COL_SURFACE);
+        draw.addRectFilled(x, y, x + width, y + height, ImGuiTheme.COL_SURFACE);
         draw.addLine(x, y + 0.5f, x + width, y + 0.5f, ImGuiTheme.COL_BORDER);
         ImFont font = ui.fonts().caption();
         float left = x + m.u(4);
