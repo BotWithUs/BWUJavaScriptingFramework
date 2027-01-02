@@ -423,9 +423,23 @@ final class ScriptPickerPopup {
     private List<ScriptEntry> localRows() {
         Set<Integer> claimed = new HashSet<>();
         for (SubscriptionEntry s : group.entries()) {
-            s.localKey().ifPresent(claimed::add);
+            s.localKey().ifPresent(key -> listedKey(key, s.localName()).ifPresent(claimed::add));
         }
         return catalog.stream().filter(e -> !claimed.contains(e.key())).toList();
+    }
+
+    /**
+     * The key, in the list this picker was opened with, of the script that the latest load knows as
+     * {@code key} and {@code name}. A reload may have moved it, so, as the board does to start a row,
+     * the key is trusted only while it has that name; else the first script loaded with the name is it.
+     */
+    private Optional<Integer> listedKey(int key, String name) {
+        List<Integer> named = catalog.stream()
+                .filter(e -> e.info().name().equals(name))
+                .map(ScriptEntry::key)
+                .sorted()
+                .toList();
+        return named.contains(key) ? Optional.of(key) : named.stream().findFirst();
     }
 
     private float renderHeader(float x, float y, float w, List<PickerRow> visible) {

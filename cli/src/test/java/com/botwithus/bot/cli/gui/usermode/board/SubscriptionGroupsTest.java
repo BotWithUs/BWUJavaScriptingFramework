@@ -21,7 +21,7 @@ class SubscriptionGroupsTest {
     private static final boolean V1_ONLY = false;
 
     private static final Function<SdnCatalogueEntry, SubscriptionEntry> ROW =
-            e -> SubscriptionEntry.of(e, new SubscriptionState.NotInstalled(), OptionalInt.empty());
+            e -> SubscriptionEntry.of(e, new SubscriptionState.NotInstalled(), OptionalInt.empty(), "");
 
     private static SdnCatalogueEntry entry(String name, Boolean subscribed, Boolean isFree, boolean v2) {
         return new SdnCatalogueEntry("id-" + name, name, "author", "me", "1.0", "2", "tagline", "",

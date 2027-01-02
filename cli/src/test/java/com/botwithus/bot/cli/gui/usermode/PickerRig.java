@@ -85,13 +85,18 @@ final class PickerRig implements AutoCloseable {
     }
 
     static SubscriptionEntry subscription(String id, String name, SubscriptionState state) {
-        return new SubscriptionEntry(id, name, "", "1.0", "", PriceBadge.NONE, state, OptionalInt.empty());
+        return new SubscriptionEntry(id, name, "", "1.0", "", PriceBadge.NONE, state, OptionalInt.empty(), "");
     }
 
-    /** An installed subscription, whose local copy is the script {@code localKey}. */
+    /** An installed subscription, whose local copy is the script {@code localKey} of the same name. */
     static SubscriptionEntry installedCopy(String id, String name, int localKey) {
+        return installedCopy(id, name, localKey, name);
+    }
+
+    /** An installed subscription, whose local copy is the script {@code localKey}, named {@code localName}. */
+    static SubscriptionEntry installedCopy(String id, String name, int localKey, String localName) {
         return new SubscriptionEntry(id, name, "", "1.0", "", PriceBadge.NONE, new SubscriptionState.Installed(),
-                OptionalInt.of(localKey));
+                OptionalInt.of(localKey), localName);
     }
 
     static SubscriptionGroup listed(SubscriptionEntry... entries) {

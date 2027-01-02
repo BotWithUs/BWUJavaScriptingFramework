@@ -182,7 +182,8 @@ final class FixtureBoard implements ClientBoard, InspectorSource {
                                                   String summary, boolean paid, SubscriptionState state,
                                                   OptionalInt localKey) {
         return new SubscriptionEntry(id, name, author, version, summary,
-                paid ? PriceBadge.PAID : PriceBadge.FREE, state, localKey);
+                paid ? PriceBadge.PAID : PriceBadge.FREE, state, localKey,
+                localKey.isPresent() ? CATALOG.get(localKey.getAsInt()).name() : "");
     }
 
     /** Seven clients, one in each client state and each script state of the prototype. */
