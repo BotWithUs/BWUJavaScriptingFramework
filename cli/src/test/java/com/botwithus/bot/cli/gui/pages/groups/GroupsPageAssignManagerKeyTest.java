@@ -294,6 +294,12 @@ class GroupsPageAssignManagerKeyTest {
 
         /** Clicks the Assign button, at the right of the footer below the list. */
         void clickAssign() {
+            mouseDownOnAssign();
+            mouseUp();
+        }
+
+        /** Presses the left button on the Assign button, and holds it. */
+        void mouseDownOnAssign() {
             ImGuiTheme.Metrics m = new GroupWidgets(imgui.controls()).m();
             Area list = DrawnList.area();
             ImGui.getIO().addMousePosEvent(list.right() - m.u(ASSIGN_FROM_THE_RIGHT),
@@ -301,7 +307,6 @@ class GroupsPageAssignManagerKeyTest {
             frame();
             ImGui.getIO().addMouseButtonEvent(ImGuiMouseButton.Left, true);
             frame();
-            mouseUp();
         }
 
         /** Turns the mouse wheel down over the list. */
@@ -704,6 +709,69 @@ class GroupsPageAssignManagerKeyTest {
             assertNothingAssigned(page, "assigned a manager that was not highlighted or listed before");
             assertEquals(movedTo, highlightedManager(page, rowHeight));
             assertAssigns(page, ImGuiKey.Enter, movedTo);
+        }
+    }
+
+    @Test
+    void upAndEnterInTheFrameAManagerLoadsAbove_assignNothing() {
+        int tabs = tabsToTheButton(UNMANAGED);
+        try (Page page = new Page(UNMANAGED, THREE)) {
+            page.open(tabs);
+            page.does("DOWN");
+
+            page.list(List.of(BOSS, "Cade", CHIEF, DUKE));
+            page.press(ImGuiKey.UpArrow, ImGuiKey.Enter);
+            page.release(ImGuiKey.UpArrow, ImGuiKey.Enter);
+
+            assertNothingAssigned(page, "assigned a manager that was not listed before");
+            assertEquals(1, DrawnList.highlighted(), "the arrow moves to the new one");
+            assertAssigns(page, ImGuiKey.Enter, "Cade");
+        }
+    }
+
+    @Test
+    void arrowAndReleaseOnTheButton_inTheFrameAManagerLoads_assignNothing() {
+        int tabs = tabsToTheButton(UNMANAGED);
+        try (Page page = new Page(UNMANAGED, THREE)) {
+            page.open(tabs);
+            page.does("DOWN");
+            page.mouseDownOnAssign();
+
+            page.list(List.of(BOSS, CHIEF, "Cook", DUKE));
+            // Before the release: ImGui holds a key that comes after a mouse button back to the next frame.
+            ImGui.getIO().addKeyEvent(ImGuiKey.DownArrow, true);
+            page.mouseUp();
+
+            assertTrue(ImGui.isKeyPressed(ImGuiKey.DownArrow) && ImGui.isMouseReleased(ImGuiMouseButton.Left),
+                    "the arrow and the release arrive in one frame");
+            assertNothingAssigned(page, "assigned a manager that was not listed before");
+            page.release(ImGuiKey.DownArrow);
+            page.clickAssign();
+            assertEquals(List.of(new Assigned("Cook", true)), page.assigned());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void openingTheDialogAgain_startsOnTheFirstOrTheCurrentManager_notOnTheLastHighlighted(boolean isChiefCurrent) {
+        ClientGroup group = isChiefCurrent ? GroupFixtures.managed(UNMANAGED, CHIEF, false) : UNMANAGED;
+        int tabs = tabsToTheButton(group);
+        Consumer<Page> highlightLastAndClose = page -> {
+            page.open(tabs);
+            page.does("DOWN DOWN");
+            assertEquals(page.managers.size() - 1, DrawnList.highlighted(), "the last one is highlighted");
+            page.key(ImGuiKey.Escape);
+            assertFalse(page.isDialogOpen(), "Escape closes the dialog");
+        };
+        int tabsBack = tabsToTheButton(group, highlightLastAndClose);
+        try (Page page = new Page(group, THREE)) {
+            highlightLastAndClose.accept(page);
+
+            page.open(tabsBack);
+
+            assertEquals(isChiefCurrent ? 1 : 0, DrawnList.highlighted());
+            page.does("DOWN");
+            assertAssigns(page, ImGuiKey.Enter, isChiefCurrent ? DUKE : CHIEF);
         }
     }
 
