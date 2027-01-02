@@ -12,10 +12,13 @@ import com.botwithus.bot.cli.gui.usermode.board.ScriptEntry;
 import com.botwithus.bot.cli.gui.usermode.board.SubscriptionGroup;
 
 import imgui.ImGui;
+import imgui.ImGuiIO;
 import imgui.flag.ImGuiKey;
 import imgui.flag.ImGuiPopupFlags;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 
 import java.time.Clock;
@@ -27,6 +30,7 @@ import java.util.OptionalInt;
 import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.atLeast;
@@ -46,6 +50,14 @@ class ClientsPageStartScriptTest {
             PickerRig.script(4, "Tailor"), PickerRig.script(5, "Walker"));
     private static final int SCAN_X = 20;
     private static final int SCAN_Y = 8;
+    /** How far inside the page's bottom right corner to click, where no card is. */
+    private static final float CORNER_PX = 10f;
+    /** More Tab presses than it takes to reach the second card's button. */
+    private static final int MOST_TABS = 30;
+    /** From where the keyboard is once the picker has closed to the button that opened it. */
+    private static final int TABS_BACK_TO_THE_BUTTON = 1;
+    /** Two seconds of frames: well past the delay after which a held key repeats. */
+    private static final int HELD_FRAMES = 120;
 
     private record Point(int x, int y) { }
 
@@ -87,10 +99,39 @@ class ClientsPageStartScriptTest {
         }
 
         void key(int key) {
+            press(key);
+            release(key);
+        }
+
+        void press(int key) {
             ImGui.getIO().addKeyEvent(key, true);
             screen.frame();
+        }
+
+        void release(int key) {
             ImGui.getIO().addKeyEvent(key, false);
             screen.frame();
+        }
+
+        /** Clicks an empty part of the page, which takes the keyboard to the cards, and presses Tab. */
+        void tabIntoTheCards(int times) {
+            ImGuiIO io = ImGui.getIO();
+            mouse.to(io.getDisplaySizeX() - CORNER_PX, io.getDisplaySizeY() - CORNER_PX);
+            mouse.click();
+            tab(times);
+        }
+
+        void tab(int times) {
+            for (int i = 0; i < times; i++) {
+                key(ImGuiKey.Tab);
+            }
+        }
+
+        /** The clients something was started on, in order. */
+        List<ClientKey> startedOn() {
+            ArgumentCaptor<ClientKey> clients = ArgumentCaptor.forClass(ClientKey.class);
+            verify(actions, atLeast(0)).startScript(clients.capture(), any());
+            return clients.getAllValues();
         }
 
         /** The names of the scripts started, in order. */
@@ -143,6 +184,68 @@ class ClientsPageStartScriptTest {
             }
         }
         throw new AssertionError("no Start script button lies over a script of the picker");
+    }
+
+    /** How many Tab presses from a fresh page focus each Start script button; Space says which do. */
+    private static List<Integer> tabsToStartButtons() {
+        return IntStream.rangeClosed(1, MOST_TABS).filter(tabs -> {
+            try (Page page = new Page()) {
+                page.tabIntoTheCards(tabs);
+                page.key(ImGuiKey.Space);
+                return page.isPickerOpen();
+            }
+        }).boxed().toList();
+    }
+
+    /** Opens the picker with {@code key} on the focused button and holds the key down. */
+    private static void assertOpensAndStartsNothing(Page page, int key) {
+        int before = page.started().size();
+        page.press(key);
+        assertEquals(before, page.started().size(), "started by the key that opens the picker: " + page.started());
+        assertTrue(page.isPickerOpen());
+        for (int i = 0; i < HELD_FRAMES; i++) {
+            page.press(key);
+        }
+        page.release(key);
+        assertEquals(before, page.started().size(), "started by holding the key: " + page.started());
+        assertTrue(page.isPickerOpen());
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {ImGuiKey.Space, ImGuiKey.Enter, ImGuiKey.KeypadEnter})
+    void keyOnTheStartScriptButton_opensThePicker_andTheNextEnterStarts(int key) {
+        int tabs = tabsToStartButtons().getFirst();
+        try (Page page = new Page()) {
+            page.tabIntoTheCards(tabs);
+            assertOpensAndStartsNothing(page, key);
+
+            page.key(ImGuiKey.DownArrow);
+            page.key(key == ImGuiKey.KeypadEnter ? key : ImGuiKey.Enter);
+
+            assertEquals(List.of("Fisher"), page.started());
+            assertFalse(page.isPickerOpen());
+        }
+    }
+
+    @Test
+    void enterOnTheStartScriptButton_startsNothing_eachTimeThePickerOpens() {
+        List<Integer> tabs = tabsToStartButtons();
+        try (Page page = new Page()) {
+            page.tabIntoTheCards(tabs.get(0));
+            assertOpensAndStartsNothing(page, ImGuiKey.Enter);
+            page.key(ImGuiKey.Escape);
+            page.tab(TABS_BACK_TO_THE_BUTTON);
+            assertOpensAndStartsNothing(page, ImGuiKey.Enter);
+            page.key(ImGuiKey.Enter);
+            assertEquals(List.of("Cook"), page.started());
+
+            page.tab(TABS_BACK_TO_THE_BUTTON + tabs.get(1) - tabs.get(0));
+            assertOpensAndStartsNothing(page, ImGuiKey.Enter);
+            page.key(ImGuiKey.Enter);
+
+            assertEquals(List.of("Cook", "Cook"), page.started());
+            assertEquals(List.of(Page.client(1).id(), Page.client(2).id()), page.startedOn());
+        }
     }
 
     @Test

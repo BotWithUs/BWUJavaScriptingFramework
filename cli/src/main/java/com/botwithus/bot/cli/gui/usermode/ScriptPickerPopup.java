@@ -144,7 +144,8 @@ final class ScriptPickerPopup {
      * @param subscriptions the "Your subscriptions" group for a client id; asked every frame
      */
     Optional<Pick> render(Function<ClientKey, SubscriptionGroup> subscriptions) {
-        if (pendingOpen) {
+        boolean isOpening = pendingOpen;
+        if (isOpening) {
             ImGui.openPopup(POPUP_ID);
             pendingOpen = false;
             focusSearch = true;
@@ -169,7 +170,7 @@ final class ScriptPickerPopup {
         }
         group = subscriptions.apply(client);
         followInstall();
-        Optional<Pick> pick = renderContent();
+        Optional<Pick> pick = renderContent(isOpening);
         boolean closes = !open || pick.map(this::closesOnPick).orElse(false);
         if (closes) {
             ImGui.closeCurrentPopup();
@@ -255,15 +256,21 @@ final class ScriptPickerPopup {
 
     // ── Content ────────────────────────────────────────────────────────────
 
-    private Optional<Pick> renderContent() {
+    /**
+     * Draws the picker; returns the row to start, if the user asked for one. A key
+     * pressed in the frame the picker opens may be the one that opened it, so Enter
+     * starts nothing in that frame ({@code isOpening}).
+     */
+    private Optional<Pick> renderContent(boolean isOpening) {
         float x = ImGui.getWindowPosX();
         float y = ImGui.getWindowPosY();
         float w = ImGui.getWindowWidth();
         float h = ImGui.getWindowHeight();
         List<PickerRow> visible = filtered();
         highlighted = Math.max(0, Math.min(highlighted, visible.size() - 1));
+        boolean startByKey = handleKeys(visible.size()) && !isOpening;
+        // After the arrow keys: Enter in the same frame starts the row they moved to.
         Optional<PickerRow> current = visible.isEmpty() ? Optional.empty() : Optional.of(visible.get(highlighted));
-        boolean startByKey = handleKeys(visible.size());
         float headerH = renderHeader(x, y, w, visible);
         float footerH = ui.m().u(3) * 2f + ui.m().controlHeight();
         float bodyH = h - headerH - footerH;

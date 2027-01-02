@@ -143,9 +143,18 @@ final class PickerRig implements AutoCloseable {
     }
 
     void key(int key) {
-        ImGui.getIO().addKeyEvent(key, true);
+        keysInOneFrame(key);
+    }
+
+    /** Presses {@code keys} in one frame, in that order, and releases them in the next. */
+    void keysInOneFrame(int... keys) {
+        for (int key : keys) {
+            ImGui.getIO().addKeyEvent(key, true);
+        }
         screen.frame();
-        ImGui.getIO().addKeyEvent(key, false);
+        for (int key : keys) {
+            ImGui.getIO().addKeyEvent(key, false);
+        }
         screen.frame();
     }
 
