@@ -96,8 +96,9 @@ final class AssignManagerDialog {
         boolean isEnter = keys(choices.size()) && !isFirst;
         float headerH = header(shown, x, y, width);
         float footerH = w.m().u(3) * 2f + w.m().controlHeight();
-        list(choices, shown, x, y + headerH, width, height - headerH - footerH);
+        // Before the list: a click on a row in the frame of Enter is not what was highlighted.
         Optional<ManagerChoice> pick = choices.isEmpty() ? Optional.empty() : Optional.of(choices.get(highlighted));
+        list(choices, shown, x, y + headerH, width, height - headerH - footerH);
         boolean canAssign = pick.filter(p -> current.filter(p.script()::equals).isEmpty()).isPresent();
         Footer footer = footer(pick, canAssign, x, y + height - footerH, width);
         if ((footer == Footer.ASSIGN || isEnter) && canAssign) {
@@ -148,6 +149,7 @@ final class AssignManagerDialog {
         return ty - y + m.u(3);
     }
 
+    /** The rows. ImGui's own keyboard focus stays out: Enter and Space would click the row it is on. */
     private void list(List<ManagerChoice> choices, ClientGroup shown, float x, float y, float width,
                       float height) {
         ImDrawList draw = ImGui.getWindowDrawList();
@@ -155,18 +157,29 @@ final class AssignManagerDialog {
         ImGui.setCursorScreenPos(x, y + 1f);
         ImGui.pushStyleVar(ImGuiStyleVar.WindowPadding, 0f, 0f);
         ImGui.pushStyleVar(ImGuiStyleVar.ItemSpacing, 0f, 0f);
-        ImGui.beginChild("##assign-list", width, Math.max(1f, height - 1f), false, ImGuiWindowFlags.None);
+        ImGui.beginChild("##assign-list", width, Math.max(1f, height - 1f), false, ImGuiWindowFlags.NoNavInputs);
         if (choices.isEmpty()) {
             Controls ui = w.ui();
             ui.centredParagraph(ImGui.getWindowDrawList(), ui.fonts().small(), x + width * 0.5f,
                     y + w.m().u(6), width - w.m().u(8) * 2f, ui.fonts().small().getFontSize() * LINE,
                     ImGuiTheme.COL_FG2, NONE);
         }
+        boolean isArrow = ImGui.isKeyPressed(ImGuiKey.DownArrow) || ImGui.isKeyPressed(ImGuiKey.UpArrow);
         for (int i = 0; i < choices.size(); i++) {
+            if (isArrow && i == highlighted) {
+                scrollToRow(ImGui.getCursorScreenPosY(), w.fs() * ROW_EM);
+            }
             option(choices.get(i), shown, i, width);
         }
         ImGui.endChild();
         ImGui.popStyleVar(2);
+    }
+
+    /** Scrolls the list just far enough to show the whole row at {@code y}; not at all when it is in view. */
+    private static void scrollToRow(float y, float rowHeight) {
+        float above = y - ImGui.getWindowPosY();
+        float below = above + rowHeight - ImGui.getWindowHeight();
+        ImGui.setScrollY(ImGui.getScrollY() + Math.max(below, Math.min(above, 0f)));
     }
 
     private void option(ManagerChoice choice, ClientGroup shown, int index, float width) {
