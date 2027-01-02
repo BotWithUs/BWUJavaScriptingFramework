@@ -19,6 +19,7 @@ import imgui.ImGui;
 import imgui.ImGuiIO;
 import imgui.flag.ImGuiChildFlags;
 import imgui.flag.ImGuiCol;
+import imgui.flag.ImGuiHoveredFlags;
 import imgui.flag.ImGuiKey;
 import imgui.flag.ImGuiMouseButton;
 import imgui.flag.ImGuiStyleVar;
@@ -108,8 +109,10 @@ final class ScriptPickerPopup {
     private final ImString query = new ImString(QUERY_CAPACITY);
     private boolean pendingOpen;
     private boolean focusSearch;
-    /** Whether the last frame had a click on a category, which takes the keyboard from the search box. */
-    private boolean categoryClicked;
+    /** Whether the last press of the left button landed inside the picker. */
+    private boolean pressedInside;
+    /** Whether the last frame had the release of such a press, which took the keyboard from the search box. */
+    private boolean releasedInside;
     private boolean open;
     private ClientKey client;
     private String account;
@@ -310,10 +313,12 @@ final class ScriptPickerPopup {
         Optional<PickerRow> current = isStartable ? highlightedRow(visible) : Optional.empty();
         // Enter makes the search box let go of the keyboard; when the picker stays open, the user may still type.
         focusSearch |= startByKey;
-        // A press that already follows the click on a category must not lose its button to the search box.
-        focusSearch |= categoryClicked && !ImGui.isMouseDown(ImGuiMouseButton.Left);
-        categoryClicked = false;
-        float headerH = renderHeader(x, y, w, visible);
+        // A press that already follows the last click must not lose its button to the search box.
+        focusSearch |= releasedInside && !ImGui.isMouseDown(ImGuiMouseButton.Left);
+        boolean isPressed = ImGui.isMouseClicked(ImGuiMouseButton.Left);
+        pressedInside = isPressed ? ImGui.isWindowHovered(ImGuiHoveredFlags.ChildWindows) : pressedInside;
+        releasedInside = pressedInside && ImGui.isMouseReleased(ImGuiMouseButton.Left);
+        float headerH = renderHeader(x, y, w, visible, isPressed && pressedInside && !ImGui.isAnyItemActive());
         float footerH = ui.m().u(3) * 2f + ui.m().controlHeight();
         float bodyH = h - headerH - footerH;
         Optional<PickerRow> doubled = doubleClicked(renderBody(visible, x, y + headerH, w, bodyH));
@@ -442,7 +447,7 @@ final class ScriptPickerPopup {
         return named.contains(key) ? Optional.of(key) : named.stream().findFirst();
     }
 
-    private float renderHeader(float x, float y, float w, List<PickerRow> visible) {
+    private float renderHeader(float x, float y, float w, List<PickerRow> visible, boolean isFreshPress) {
         ImGuiTheme.Metrics m = ui.m();
         ImDrawList draw = ImGui.getWindowDrawList();
         float left = x + m.u(4);
@@ -464,7 +469,7 @@ final class ScriptPickerPopup {
         float searchH = ui.fonts().body().getFontSize() * SEARCH_HEIGHT_EM;
         ImGui.setCursorScreenPos(left, searchY);
         int total = group.entries().size() + localRows().size();
-        if (searchBox("Search " + total + " scripts", inner, searchH)) {
+        if (searchBox("Search " + total + " scripts", inner, searchH, isFreshPress)) {
             highlight(0);
         }
         focusSearch = false;
@@ -476,15 +481,22 @@ final class ScriptPickerPopup {
     /**
      * Draws the search box; returns whether its text changed. A held Enter repeats, and each
      * repeat would make the box let go of the keyboard, so for the box alone it does not repeat.
+     *
+     * <p>The box takes the keyboard a frame after it is asked to. A press elsewhere in that very frame
+     * ({@code isFreshPress}) would be lost, so there the box goes by another id, which takes nothing.</p>
      */
-    private boolean searchBox(String hint, float width, float height) {
+    private boolean searchBox(String hint, float width, float height, boolean isFreshPress) {
+        float x = ImGui.getCursorScreenPosX();
+        float y = ImGui.getCursorScreenPosY();
+        boolean isPressedElsewhere = isFreshPress && !ImGui.isMouseHoveringRect(x, y, x + width, y + height);
+        String id = isPressedElsewhere ? "##picker-search-idle" : "##picker-search";
         ImGuiIO io = ImGui.getIO();
         float repeatDelay = io.getKeyRepeatDelay();
         if (ImGui.isKeyDown(ImGuiKey.Enter) || ImGui.isKeyDown(ImGuiKey.KeypadEnter)) {
             io.setKeyRepeatDelay(Float.MAX_VALUE);
         }
         try {
-            return ui.searchBox("##picker-search", query, hint, width, height, focusSearch);
+            return ui.searchBox(id, query, hint, width, height, focusSearch);
         } finally {
             io.setKeyRepeatDelay(repeatDelay);
         }
@@ -508,7 +520,6 @@ final class ScriptPickerPopup {
             if (pill(label, px, y, pw)) {
                 category = label;
                 highlight(0);
-                categoryClicked = true;
             }
             px += pw + ui.m().u(1.5f);
         }
