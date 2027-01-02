@@ -42,7 +42,9 @@ public final class ManagementControl {
     }
 
     /**
-     * Starts {@code script} and remembers that it should run.
+     * Starts {@code script} and remembers that it should run, under the
+     * script's own name: {@code script} may differ from it in case, and
+     * {@link #startWanted} looks for the own name.
      *
      * @return {@code false} if no such script is loaded
      */
@@ -51,17 +53,20 @@ public final class ManagementControl {
         if (runner.isEmpty()) {
             return false;
         }
-        targets.setDesiredRunning(script, true);
+        targets.setDesiredRunning(runner.get().getScriptName(), true);
         runner.get().start();
         return true;
     }
 
     /**
-     * Stops {@code script} and remembers that it should not run.
+     * Stops {@code script} and remembers that it should not run, under the
+     * script's own name and under {@code script}, which may differ from it in
+     * case or name a script that is not loaded.
      *
      * @return {@code false} if it was not running
      */
     public boolean stop(String script) {
+        runnerOf(script).ifPresent(runner -> targets.setDesiredRunning(runner.getScriptName(), false));
         targets.setDesiredRunning(script, false);
         return runtime.get().stopScript(script);
     }
