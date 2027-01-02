@@ -99,12 +99,11 @@ final class LiveRows {
     /** One connection's runner of one script. */
     private record Runner(Connection conn, ScriptRunner runner) {}
 
+    /** Every runner there is: a runtime lists the ones it cut off after the active ones. */
     private Map<String, List<Runner>> runnersByName() {
         Map<String, List<Runner>> out = new LinkedHashMap<>();
         for (Connection conn : in.connections()) {
-            List<ScriptRunner> all = new ArrayList<>(conn.getRuntime().getRunners());
-            all.addAll(conn.getRuntime().getQuarantined());
-            for (ScriptRunner runner : all) {
+            for (ScriptRunner runner : conn.getRuntime().getRunners()) {
                 out.computeIfAbsent(runner.getScriptName(), n -> new ArrayList<>()).add(new Runner(conn, runner));
             }
         }

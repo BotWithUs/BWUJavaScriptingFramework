@@ -7,6 +7,7 @@ import com.botwithus.bot.api.ScriptManifest;
 import com.botwithus.bot.api.config.ConfigField;
 import com.botwithus.bot.api.runtime.Liveness;
 import com.botwithus.bot.api.runtime.ScriptHealth;
+import com.botwithus.bot.api.ui.ScriptUI;
 import com.botwithus.bot.cli.CliContext;
 import com.botwithus.bot.cli.Connection;
 import com.botwithus.bot.cli.clients.ClientRegistry;
@@ -97,6 +98,14 @@ class LiveInstalledModelTest {
     @ScriptManifest(name = "Divination", version = "1.0", category = ScriptCategory.DIVINATION)
     static final class Divination extends Idle { }
 
+    /** Draws its own UI and declares no settings. */
+    @ScriptManifest(name = "Overlay", version = "1.0")
+    static final class Overlay extends Idle {
+        @Override public ScriptUI getUI() {
+            return () -> { };
+        }
+    }
+
     @TempDir
     Path tmp;
 
@@ -166,7 +175,6 @@ class LiveInstalledModelTest {
     private Connection client(String pipe, String account, boolean isAlive, ScriptRunner... runners) {
         ScriptRuntime runtime = mock(ScriptRuntime.class);
         when(runtime.getRunners()).thenReturn(List.of(runners));
-        when(runtime.getQuarantined()).thenReturn(List.of());
         for (ScriptRunner r : runners) {
             when(runtime.findRunner(r.getScriptName())).thenReturn(r);
         }
@@ -208,6 +216,17 @@ class LiveInstalledModelTest {
         assertEquals("Waiting · not connected", row.runs().get(1).detail());
         assertEquals(Set.of("BotWithUs_1", "BotWithUs_2", "BotWithUs_3"), row.registeredOn());
         assertEquals("1 of 2 running", row.summary().text());
+    }
+
+    @Test
+    void aScriptWithOnlyItsOwnUi_hasSettingsToOpen() {
+        client("BotWithUs_1", "Oakheart", true, runner(new Overlay(), true, Liveness.LIVE, STARTED));
+
+        InstalledScript row = model.view().find("Overlay").orElseThrow();
+
+        assertEquals(0, row.identity().settingsCount());
+        assertTrue(row.identity().hasSettings());
+        assertTrue(row.runs().getFirst().hasSettings());
     }
 
     @Test
