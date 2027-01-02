@@ -25,6 +25,11 @@ final class InstalledState {
      * double-click time, which is longer than Dear ImGui's own.
      */
     private static final float CONFIRM_WAIT_SECONDS = 0.5f;
+    /**
+     * The most one frame takes off that wait. Dear ImGui hands over queued input
+     * in steps, so a press made during a slow frame can arrive a frame after it.
+     */
+    private static final float MAX_COUNTED_FRAME_SECONDS = 0.1f;
 
     private final InstalledModel model;
     private final Consumer<PageId> navigate;
@@ -109,9 +114,9 @@ final class InstalledState {
 
     /**
      * Counts down to the confirm. Call once a frame, before anything is drawn.
-     * A press that comes too early starts the wait again. It is judged by the
-     * time before this frame: a press made during a slow frame is only seen
-     * together with that frame's whole duration.
+     * A press that comes too early starts the wait again. A press made during a
+     * slow frame arrives with that frame or soon after it, so it is judged by the
+     * time before this frame, and a slow frame counts only in part.
      *
      * @param isPressed a mouse press began this frame
      */
@@ -119,7 +124,8 @@ final class InstalledState {
         if (canConfirmStop()) {
             return;
         }
-        confirmWaitLeft = isPressed ? CONFIRM_WAIT_SECONDS : confirmWaitLeft - seconds;
+        confirmWaitLeft = isPressed ? CONFIRM_WAIT_SECONDS
+                : confirmWaitLeft - Math.min(seconds, MAX_COUNTED_FRAME_SECONDS);
     }
 
     /** Whether the armed stop's confirm takes a press yet, rather than the rest of a double-click. */

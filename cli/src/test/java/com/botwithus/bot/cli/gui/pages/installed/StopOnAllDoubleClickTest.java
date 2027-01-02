@@ -144,6 +144,52 @@ class StopOnAllDoubleClickTest {
         verify(model).stopEverywhere(COOK);
     }
 
+    /** ImGui hands over one step of a button a frame: the slow frame gets the release, the next one the press. */
+    @Test
+    void aThirdClickMadeWhileTheSecondStalls_doesNotConfirm() {
+        click(footerStop(), FAST);
+        press();
+        button(false);
+        button(true);
+        slowFrame();
+        pass(HOLD);
+        release();
+        pass(PAUSE);
+        verify(model, never()).stopEverywhere(anyString());
+
+        click(footerStop(), 0f);
+        verify(model).stopEverywhere(COOK);
+    }
+
+    @Test
+    void aSecondPressQueuedBehindAScroll_duringASlowFrame_doesNotConfirm() {
+        click(footerStop(), 0f);
+        ImGui.getIO().addMouseWheelEvent(0f, -1f);
+        secondClickDuringASlowFrame();
+
+        verify(model, never()).stopEverywhere(anyString());
+    }
+
+    @Test
+    void aSecondPressQueuedBehindARightClick_duringASlowFrame_doesNotConfirm() {
+        click(footerStop(), 0f);
+        ImGui.getIO().addMouseButtonEvent(ImGuiMouseButton.Right, true);
+        ImGui.getIO().addMouseButtonEvent(ImGuiMouseButton.Right, false);
+        secondClickDuringASlowFrame();
+
+        verify(model, never()).stopEverywhere(anyString());
+    }
+
+    @Test
+    void aLaterClick_confirmsAfterASlowFrame_onceTheRestOfTheWaitHasPassed() {
+        click(footerStop(), 0f);
+        slowFrame();
+        pass(0.45f);
+        click(footerStop(), 0f);
+
+        verify(model).stopEverywhere(COOK);
+    }
+
     @Test
     void cancel_worksWithoutWaiting() {
         click(footerStop(), FAST);
@@ -267,6 +313,13 @@ class StopOnAllDoubleClickTest {
         screen.frame();
         ImGui.getIO().addKeyEvent(key, false);
         screen.frame();
+    }
+
+    private void secondClickDuringASlowFrame() {
+        button(true);
+        button(false);
+        slowFrame();
+        pass(PAUSE);
     }
 
     private void slowFrame() {
