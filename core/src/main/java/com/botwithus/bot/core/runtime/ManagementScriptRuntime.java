@@ -174,14 +174,24 @@ public class ManagementScriptRuntime {
         watchdog.sweep(nowNanos);
     }
 
-    /** Finds a runner by script name (case-insensitive). */
+    /**
+     * Finds a runner by script name. The script called exactly {@code name} wins; only
+     * if there is none does the first whose name differs just in case match.
+     *
+     * @return the runner, or {@code null} if no name matches
+     */
     public ManagementScriptRunner findRunner(String name) {
+        ManagementScriptRunner inAnotherCase = null;
         for (ManagementScriptRunner runner : runners) {
-            if (runner.getScriptName().equalsIgnoreCase(name)) {
+            String scriptName = runner.getScriptName();
+            if (scriptName.equals(name)) {
                 return runner;
             }
+            if (inAnotherCase == null && scriptName.equalsIgnoreCase(name)) {
+                inAnotherCase = runner;
+            }
         }
-        return null;
+        return inAnotherCase;
     }
 
     /** Stops a management script that runs, or whose start waits for its previous run, by name. */

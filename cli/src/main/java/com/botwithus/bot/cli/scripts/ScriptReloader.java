@@ -10,7 +10,6 @@ import com.botwithus.bot.core.runtime.ScriptRuntime;
 
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -69,7 +68,11 @@ public final class ScriptReloader {
         return restart(after, clients, wasRunning, registered);
     }
 
-    /** Reloads the management runtime, restarting as {@code after} says. */
+    /**
+     * Reloads the management runtime, restarting as {@code after} says. Scripts are found
+     * again as {@link ManagementScriptRuntime#findRunner} does, so one whose name changed
+     * only in case is still restarted.
+     */
     public ManagementReload reloadManagement(ManagementScriptRuntime runtime, AfterReload after) {
         List<String> wasRunning = runtime.getRunners().stream()
                 .filter(runner -> runner.isStartWaiting() || runner.isRunning())
@@ -77,20 +80,19 @@ public final class ScriptReloader {
                 .toList();
         runtime.stopAll();
         List<ManagementScript> scripts = loadManagementScripts.get();
-        Map<String, ManagementScriptRunner> byName = new LinkedHashMap<>();
+        List<String> loaded = new ArrayList<>();
         for (ManagementScript script : scripts) {
-            ManagementScriptRunner runner = runtime.registerScript(script);
-            byName.putIfAbsent(key(runner.getScriptName()), runner);
+            loaded.add(runtime.registerScript(script).getScriptName());
         }
         List<String> toStart = switch (after) {
             case REGISTER_ONLY -> List.of();
             case RESTART_RUNNING -> wasRunning;
-            case START_ALL -> byName.values().stream().map(ManagementScriptRunner::getScriptName).toList();
+            case START_ALL -> loaded.stream().distinct().toList();
         };
         List<String> started = new ArrayList<>();
         List<String> missing = new ArrayList<>();
         for (String name : toStart) {
-            ManagementScriptRunner runner = byName.get(key(name));
+            ManagementScriptRunner runner = runtime.findRunner(name);
             if (runner == null) {
                 missing.add(name);
             } else {
@@ -149,7 +151,7 @@ public final class ScriptReloader {
         return new ReloadSummary(after, clients, restarted, missing);
     }
 
-    /** Runtimes match script names case-insensitively; so does the restart. */
+    /** Client runtimes match script names case-insensitively; so does their restart. */
     private static String key(String scriptName) {
         return scriptName.toLowerCase(Locale.ROOT);
     }
