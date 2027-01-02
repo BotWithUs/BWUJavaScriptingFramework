@@ -2,7 +2,9 @@ package com.botwithus.bot.cli.gui.usermode;
 
 import com.botwithus.bot.api.ScriptCategory;
 import com.botwithus.bot.cli.events.ClientKey;
+import com.botwithus.bot.cli.gui.Controls.Tone;
 import com.botwithus.bot.cli.gui.HeadlessUi;
+import com.botwithus.bot.cli.gui.Icons;
 import com.botwithus.bot.cli.gui.ImGuiTheme;
 import com.botwithus.bot.cli.gui.usermode.ScriptPickerPopup.Pick;
 import com.botwithus.bot.cli.gui.usermode.board.ClientState;
@@ -298,6 +300,14 @@ final class PickerRig implements AutoCloseable {
                 top() + m().u(4) + m().controlHeight() + m().u(3) + m().controlHeight() * HALF);
     }
 
+    /** Points into the search box, right after the text {@code before}, which the box begins with. */
+    void toSearchText(String before) {
+        float icon = screen.ui().width(screen.ui().fonts().caption(), Icons.SEARCH);
+        float text = left() + m().u(4) + m().u(3) + icon + m().u(2);
+        mouse.to(text + screen.ui().width(screen.ui().fonts().small(), before),
+                listTop() - m().u(3) * 2f - m().controlSmallHeight() - fontSize() * SEARCH_EM * HALF);
+    }
+
     /** Points at the category pill {@code label}, which follows the pills {@code before} it. */
     void toPill(String label, String... before) {
         float x = left() + m().u(4);
@@ -305,6 +315,21 @@ final class PickerRig implements AutoCloseable {
             x += pillWidth(earlier) + m().u(1.5f);
         }
         mouse.to(x + pillWidth(label) * HALF, listTop() - m().u(3) - m().controlSmallHeight() * HALF);
+    }
+
+    /** Which of the first category pills, {@code labels}, the last frame drew as the chosen one; empty for none. */
+    String chosenPill(String... labels) {
+        float bottom = listTop() - m().u(3);
+        float top = bottom - m().controlSmallHeight();
+        float x = left() + m().u(4);
+        for (String label : labels) {
+            // Only the left edge of the pill: its text has a colour of its own.
+            if (drawnAt(x, m().u(1), ImGuiTheme.COL_FG).stream().anyMatch(y -> y >= top && y <= bottom)) {
+                return label;
+            }
+            x += pillWidth(label) + m().u(1.5f);
+        }
+        return "";
     }
 
     private float pillWidth(String label) {
@@ -320,6 +345,12 @@ final class PickerRig implements AutoCloseable {
 
     void toStartButton() {
         mouse.to(left() + width() - m().u(4) - m().controlHeight() * HALF,
+                footerTop() + m().u(3) + m().controlHeight() * HALF);
+    }
+
+    void toCancelButton() {
+        float start = screen.ui().buttonWidth(Icons.PLAY, "Start", Tone.PRIMARY);
+        mouse.to(left() + width() - m().u(4) - start - m().u(2) - m().controlHeight() * HALF,
                 footerTop() + m().u(3) + m().controlHeight() * HALF);
     }
 
