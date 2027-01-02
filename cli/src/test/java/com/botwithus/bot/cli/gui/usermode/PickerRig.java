@@ -179,6 +179,11 @@ final class PickerRig implements AutoCloseable {
         screen.frame();
     }
 
+    void release(int key) {
+        ImGui.getIO().addKeyEvent(key, false);
+        screen.frame();
+    }
+
     void frames(int count) {
         for (int i = 0; i < count; i++) {
             screen.frame();
@@ -204,6 +209,11 @@ final class PickerRig implements AutoCloseable {
                 .filter(y -> tops.isEmpty() || y > tops.getLast() + tile + 1f)
                 .forEach(tops::add);
         return highlighted.isEmpty() ? NO_ROW : tops.indexOf(Collections.min(highlighted));
+    }
+
+    /** Whether the last frame drew a local script's details: they begin with a tile of the highlight's colour. */
+    boolean isLocalDetailDrawn() {
+        return !drawnAt(left() + width() * HALF + m().u(4), fontSize() * TILE_EM, ImGuiTheme.COL_ACCENT_SOFT).isEmpty();
     }
 
     /** The heights at which something of {@code colour} was drawn in the column of tiles. */

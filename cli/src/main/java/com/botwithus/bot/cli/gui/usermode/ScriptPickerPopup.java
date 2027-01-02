@@ -16,6 +16,7 @@ import com.botwithus.bot.cli.gui.usermode.board.SubscriptionState;
 import imgui.ImDrawList;
 import imgui.ImFont;
 import imgui.ImGui;
+import imgui.ImGuiIO;
 import imgui.flag.ImGuiChildFlags;
 import imgui.flag.ImGuiCol;
 import imgui.flag.ImGuiKey;
@@ -33,6 +34,8 @@ import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.function.Predicate;
+import java.util.stream.IntStream;
 
 /**
  * The Start Script modal: search, category pills, a grouped list on the left and
@@ -105,8 +108,6 @@ final class ScriptPickerPopup {
     private final ImString query = new ImString(QUERY_CAPACITY);
     private boolean pendingOpen;
     private boolean focusSearch;
-    /** Whether the Enter that opened the picker is still down and the user has not turned to the mouse. */
-    private boolean isOpenerHeld;
     private boolean open;
     private ClientKey client;
     private String account;
@@ -179,7 +180,6 @@ final class ScriptPickerPopup {
             ImGui.openPopup(POPUP_ID);
             pendingOpen = false;
             focusSearch = true;
-            isOpenerHeld = true;
         }
         placeWindow();
         pushModalStyle();
@@ -302,20 +302,19 @@ final class ScriptPickerPopup {
         followHighlight(visible);
         int followed = highlighted;
         boolean startByKey = handleKeys(visible) && !isOpening;
-        keepSearchFocused();
         // After the arrow keys: Enter in the same frame starts the row they moved to. A script
         // that only now came onto the list was not highlighted yet when the key was pressed.
         boolean isStartable = wasHighlighted || highlighted != followed;
         Optional<PickerRow> current = isStartable ? highlightedRow(visible) : Optional.empty();
-        // Enter makes the search box let go of the keyboard; when it starts nothing, the user may still type.
-        focusSearch |= startByKey && current.isEmpty();
+        // Enter makes the search box let go of the keyboard; when the picker stays open, the user may still type.
+        focusSearch |= startByKey;
         float headerH = renderHeader(x, y, w, visible);
         float footerH = ui.m().u(3) * 2f + ui.m().controlHeight();
         float bodyH = h - headerH - footerH;
         Optional<PickerRow> doubled = doubleClicked(renderBody(visible, x, y + headerH, w, bodyH));
         boolean startByButton = renderFooter(current, x, y + h - footerH, w);
-        Optional<PickerRow> chosen = startByKey || startByButton ? current : doubled;
-        return chosen.filter(PickerRow::isChoosable).map(row -> new Pick(client, row, review));
+        Optional<PickerRow> started = startByKey || startByButton ? current : doubled;
+        return started.filter(PickerRow::isChoosable).map(row -> new Pick(client, row, review));
     }
 
     /**
@@ -351,28 +350,23 @@ final class ScriptPickerPopup {
         return isListed ? Optional.of(visible.get(highlighted)) : Optional.empty();
     }
 
-    private static int rowOf(PickerRow script, List<PickerRow> visible) {
-        int row = 0;
-        while (row < visible.size() && !isSameScript(script, visible.get(row))) {
-            row++;
-        }
-        return row < visible.size() ? row : NONE;
-    }
-
-    /** Whether two rows are one script; it changes its kind of row when its subscription comes or goes. */
-    private static boolean isSameScript(PickerRow a, PickerRow b) {
-        Optional<LocalCopy> copy = LocalCopy.of(a);
-        return RowId.of(a).equals(RowId.of(b)) || copy.isPresent() && copy.equals(LocalCopy.of(b));
-    }
-
     /**
-     * A held Enter repeats, and the repeat makes the search box let go of the keyboard.
-     * While the one that opened the picker is down, the box takes it back.
+     * The row of {@code script}: the highlighted one if it still is that script, so that the
+     * arrows get past two rows of one id; else the first with its id; else the first that starts
+     * its local copy, since a script changes its kind of row when its subscription comes or goes.
      */
-    private void keepSearchFocused() {
-        boolean isEnterDown = ImGui.isKeyDown(ImGuiKey.Enter) || ImGui.isKeyDown(ImGuiKey.KeypadEnter);
-        isOpenerHeld = isOpenerHeld && isEnterDown && !ImGui.isAnyMouseDown();
-        focusSearch |= isOpenerHeld;
+    private int rowOf(PickerRow script, List<PickerRow> visible) {
+        RowId id = RowId.of(script);
+        if (highlightedRow(visible).map(RowId::of).filter(id::equals).isPresent()) {
+            return highlighted;
+        }
+        int row = firstRow(visible, other -> RowId.of(other).equals(id));
+        Optional<LocalCopy> copy = LocalCopy.of(script);
+        return row != NONE || copy.isEmpty() ? row : firstRow(visible, other -> LocalCopy.of(other).equals(copy));
+    }
+
+    private static int firstRow(List<PickerRow> visible, Predicate<PickerRow> isWanted) {
+        return IntStream.range(0, visible.size()).filter(i -> isWanted.test(visible.get(i))).findFirst().orElse(NONE);
     }
 
     private boolean handleKeys(List<PickerRow> visible) {
@@ -451,14 +445,30 @@ final class ScriptPickerPopup {
         float searchH = ui.fonts().body().getFontSize() * SEARCH_HEIGHT_EM;
         ImGui.setCursorScreenPos(left, searchY);
         int total = group.entries().size() + localRows().size();
-        if (ui.searchBox("##picker-search", query, "Search " + total + " scripts", inner, searchH,
-                focusSearch)) {
+        if (searchBox("Search " + total + " scripts", inner, searchH)) {
             highlight(0);
         }
         focusSearch = false;
         float pillsY = searchY + searchH + m.u(3);
         renderPills(left, pillsY, inner);
         return pillsY + m.controlSmallHeight() + m.u(3) - y;
+    }
+
+    /**
+     * Draws the search box; returns whether its text changed. A held Enter repeats, and each
+     * repeat would make the box let go of the keyboard, so for the box alone it does not repeat.
+     */
+    private boolean searchBox(String hint, float width, float height) {
+        ImGuiIO io = ImGui.getIO();
+        float repeatDelay = io.getKeyRepeatDelay();
+        if (ImGui.isKeyDown(ImGuiKey.Enter) || ImGui.isKeyDown(ImGuiKey.KeypadEnter)) {
+            io.setKeyRepeatDelay(Float.MAX_VALUE);
+        }
+        try {
+            return ui.searchBox("##picker-search", query, hint, width, height, focusSearch);
+        } finally {
+            io.setKeyRepeatDelay(repeatDelay);
+        }
     }
 
     private void renderPills(float x, float y, float maxW) {

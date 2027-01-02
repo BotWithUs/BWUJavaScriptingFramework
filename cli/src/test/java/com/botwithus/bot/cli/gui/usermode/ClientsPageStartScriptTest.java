@@ -24,6 +24,7 @@ import org.mockito.ArgumentCaptor;
 
 import java.time.Clock;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalDouble;
@@ -59,6 +60,7 @@ class ClientsPageStartScriptTest {
     private static final int TABS_BACK_TO_THE_BUTTON = 1;
     /** Two seconds of frames: well past the delay after which a held key repeats. */
     private static final int HELD_FRAMES = 120;
+    private static final float HOLD_SECONDS = 0.8f;
 
     private record Point(int x, int y) { }
 
@@ -71,8 +73,12 @@ class ClientsPageStartScriptTest {
         private final PickerMouse mouse;
 
         Page() {
+            this(SCRIPTS);
+        }
+
+        Page(List<ScriptEntry> scripts) {
             when(board.clients()).thenReturn(IntStream.rangeClosed(1, CLIENTS).mapToObj(Page::client).toList());
-            when(board.catalog()).thenReturn(SCRIPTS);
+            when(board.catalog()).thenReturn(scripts);
             when(board.subscriptions(any())).thenReturn(new SubscriptionGroup.Hidden());
             when(board.actions()).thenReturn(actions);
             screen = new HeadlessUi(controls -> {
@@ -113,6 +119,12 @@ class ClientsPageStartScriptTest {
             ImGui.getIO().addInputCharactersUTF8(text);
             screen.frame();
             screen.frame();
+        }
+
+        void frames(int count) {
+            for (int i = 0; i < count; i++) {
+                screen.frame();
+            }
         }
 
         void release(int key) {
@@ -272,19 +284,53 @@ class ClientsPageStartScriptTest {
         }
     }
 
-    @Test
-    void nameTypedWhileHoldingTheKeyThatOpensThePicker_isSearchedFor() {
+    /** One letter, typed in each frame of the hold in turn. If it is lost, the first script starts instead. */
+    @ParameterizedTest
+    @ValueSource(ints = {30, 60, 144})
+    void letterTypedWhileHoldingTheKeyThatOpensThePicker_isSearchedFor_inEveryFrame(int framesPerSecond) {
         int tabs = tabsToStartButtons().getFirst();
         try (Page page = new Page()) {
             page.tabIntoTheCards(tabs);
-            for (String letter : List.of("m", "i", "n")) {
-                hold(page, ImGuiKey.Enter, HELD_FRAMES);
-                page.type(letter);
+            ImGui.getIO().setDeltaTime(1f / framesPerSecond);
+            List<Integer> lost = new ArrayList<>();
+            for (int frame = 0; frame < framesPerSecond * HOLD_SECONDS; frame++) {
+                page.press(ImGuiKey.Enter);
+                assertTrue(page.isPickerOpen());
+                page.frames(1 + frame);
+                ImGui.getIO().addInputCharactersUTF8("m");
+                page.frames(framesPerSecond / 2);
+                page.release(ImGuiKey.Enter);
+                page.key(ImGuiKey.Enter);
+                if (!page.started().getLast().equals("Miner")) {
+                    lost.add(frame);
+                }
+                page.tab(TABS_BACK_TO_THE_BUTTON);
             }
-            page.release(ImGuiKey.Enter);
-            page.type("er");
-            page.key(ImGuiKey.Enter);
-            assertEquals(List.of("Miner"), page.started());
+            assertEquals(List.of(), lost, "frames of the hold in which a letter was lost");
+        }
+    }
+
+    /** The whole name, one letter a frame, begun in each frame of the hold in turn. */
+    @ParameterizedTest
+    @ValueSource(ints = {30, 60, 144})
+    void nameTypedWhileHoldingTheKeyThatOpensThePicker_isSearchedFor(int framesPerSecond) {
+        int tabs = tabsToStartButtons().getFirst();
+        try (Page page = new Page(List.of(PickerRig.script(0, "Cook"), PickerRig.script(1, "iner mner mier minr"),
+                PickerRig.script(2, "Miner")))) {
+            page.tabIntoTheCards(tabs);
+            ImGui.getIO().setDeltaTime(1f / framesPerSecond);
+            for (int frame = 0; frame < framesPerSecond * HOLD_SECONDS; frame++) {
+                page.press(ImGuiKey.Enter);
+                page.frames(1 + frame);
+                for (String letter : List.of("m", "i", "n", "e", "r")) {
+                    ImGui.getIO().addInputCharactersUTF8(letter);
+                    page.frames(1);
+                }
+                page.release(ImGuiKey.Enter);
+                page.key(ImGuiKey.Enter);
+                assertEquals("Miner", page.started().getLast(), "begun in frame " + frame);
+                page.tab(TABS_BACK_TO_THE_BUTTON);
+            }
         }
     }
 
