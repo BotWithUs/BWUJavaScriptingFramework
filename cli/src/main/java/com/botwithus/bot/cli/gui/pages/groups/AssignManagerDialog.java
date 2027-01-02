@@ -15,6 +15,7 @@ import imgui.flag.ImGuiKey;
 import imgui.flag.ImGuiStyleVar;
 import imgui.flag.ImGuiWindowFlags;
 
+import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 
@@ -40,7 +41,11 @@ final class AssignManagerDialog {
     private final GroupWidgets w;
     private final GroupsModel model;
     private GroupId group;
-    private int highlighted;
+    private final ScriptHighlight<ManagerChoice> highlight = new ScriptHighlight<>(ManagerChoice::script);
+    /** The managers in the last frame's list, by name. */
+    private List<String> listed = List.of();
+    /** Whether the group's current manager is still to be highlighted, in the first frame. */
+    private boolean isStartingAtCurrent;
     private boolean isStartNow = true;
     private boolean isOpening;
 
@@ -51,14 +56,15 @@ final class AssignManagerDialog {
 
     void open(GroupId id) {
         group = id;
-        highlighted = -1;
+        isStartingAtCurrent = true;
         isStartNow = true;
         isOpening = true;
     }
 
     /** Package-private: the dev preview's seam for highlighting a script, as a user would. */
     void highlight(int row) {
-        highlighted = row;
+        highlight.startAt(row);
+        isStartingAtCurrent = false;
     }
 
     void render(GroupsSnapshot snapshot) {
@@ -86,10 +92,7 @@ final class AssignManagerDialog {
         float height = ImGui.getWindowHeight();
         List<ManagerChoice> choices = model.managers();
         Optional<String> current = shown.manager().map(ManagerSlot::script);
-        if (highlighted < 0) {
-            highlighted = Math.max(0, current.map(c -> indexOf(choices, c)).orElse(0));
-        }
-        highlighted = Math.max(0, Math.min(highlighted, choices.size() - 1));
+        boolean isSeen = follow(choices, current);
         if (ImGui.isKeyPressed(ImGuiKey.Escape, false)) {
             return true;
         }
@@ -97,11 +100,12 @@ final class AssignManagerDialog {
         float headerH = header(shown, x, y, width);
         float footerH = w.m().u(3) * 2f + w.m().controlHeight();
         // Before the list: a click on a row in the frame of Enter is not what was highlighted.
-        Optional<ManagerChoice> pick = choices.isEmpty() ? Optional.empty() : Optional.of(choices.get(highlighted));
+        Optional<ManagerChoice> pick = highlight.in(choices);
         list(choices, shown, x, y + headerH, width, height - headerH - footerH);
+        highlight.drawn(choices);
         boolean canAssign = pick.filter(p -> current.filter(p.script()::equals).isEmpty()).isPresent();
         Footer footer = footer(pick, canAssign, x, y + height - footerH, width);
-        if ((footer == Footer.ASSIGN || isEnter) && canAssign) {
+        if ((footer == Footer.ASSIGN || isEnter) && canAssign && isSeen) {
             model.assignManager(shown.id(), pick.get().script(), isStartNow);
             return true;
         }
@@ -109,6 +113,26 @@ final class AssignManagerDialog {
     }
 
     private enum Footer { NONE, ASSIGN, CANCEL }
+
+    /**
+     * Finds the highlighted manager in this frame's list. Returns whether a manager may be assigned
+     * in this frame: not when the highlight has only just appeared, nor when an arrow key moves it
+     * in a list that has just changed, where it can reach a manager the user has not seen there.
+     */
+    private boolean follow(List<ManagerChoice> choices, Optional<String> current) {
+        if (isStartingAtCurrent) {
+            highlight.startAt(current.map(c -> indexOf(choices, c)).orElse(0));
+            isStartingAtCurrent = false;
+        }
+        highlight.follow(choices, "");
+        List<String> before = listed;
+        listed = choices.stream().map(ManagerChoice::script).toList();
+        return highlight.isShown() && (listed.equals(before) || !isArrowPressed());
+    }
+
+    private static boolean isArrowPressed() {
+        return ImGui.isKeyPressed(ImGuiKey.DownArrow) || ImGui.isKeyPressed(ImGuiKey.UpArrow);
+    }
 
     private static int indexOf(List<ManagerChoice> choices, String script) {
         for (int i = 0; i < choices.size(); i++) {
@@ -122,10 +146,10 @@ final class AssignManagerDialog {
     /** ↑↓ move the highlight; returns true when Enter was pressed. */
     private boolean keys(int count) {
         if (ImGui.isKeyPressed(ImGuiKey.DownArrow)) {
-            highlighted = Math.min(count - 1, highlighted + 1);
+            highlight.down(count);
         }
         if (ImGui.isKeyPressed(ImGuiKey.UpArrow)) {
-            highlighted = Math.max(0, highlighted - 1);
+            highlight.up(count);
         }
         return ImGui.isKeyPressed(ImGuiKey.Enter, false) || ImGui.isKeyPressed(ImGuiKey.KeypadEnter, false);
     }
@@ -164,9 +188,9 @@ final class AssignManagerDialog {
                     y + w.m().u(6), width - w.m().u(8) * 2f, ui.fonts().small().getFontSize() * LINE,
                     ImGuiTheme.COL_FG2, NONE);
         }
-        boolean isArrow = ImGui.isKeyPressed(ImGuiKey.DownArrow) || ImGui.isKeyPressed(ImGuiKey.UpArrow);
+        boolean isArrow = isArrowPressed();
         for (int i = 0; i < choices.size(); i++) {
-            if (isArrow && i == highlighted) {
+            if (isArrow && highlight.isOn(i)) {
                 scrollToRow(ImGui.getCursorScreenPosY(), w.fs() * ROW_EM);
             }
             option(choices.get(i), shown, i, width);
@@ -188,10 +212,12 @@ final class AssignManagerDialog {
         float x = ImGui.getCursorScreenPosX();
         float y = ImGui.getCursorScreenPosY();
         float h = w.fs() * ROW_EM;
-        if (ImGui.invisibleButton("##assign-opt-" + index, width, h)) {
-            highlighted = index;
+        // By name, and which of that name: a press belongs to the manager, also when its row moves before the release.
+        int sameAbove = Collections.frequency(listed.subList(0, index), choice.script());
+        if (ImGui.invisibleButton("##assign-opt-" + sameAbove + "-" + choice.script(), width, h)) {
+            highlight.moveTo(index);
         }
-        boolean isOn = index == highlighted;
+        boolean isOn = highlight.isOn(index);
         ImDrawList draw = ImGui.getWindowDrawList();
         if (isOn || ImGui.isItemHovered()) {
             draw.addRectFilled(x, y, x + width, y + h, isOn ? ImGuiTheme.COL_BG : ImGuiTheme.COL_SURFACE);
