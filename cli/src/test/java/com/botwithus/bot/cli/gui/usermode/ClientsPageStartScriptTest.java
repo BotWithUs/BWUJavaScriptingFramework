@@ -18,6 +18,7 @@ import imgui.flag.ImGuiPopupFlags;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 
@@ -105,6 +106,12 @@ class ClientsPageStartScriptTest {
 
         void press(int key) {
             ImGui.getIO().addKeyEvent(key, true);
+            screen.frame();
+        }
+
+        void type(String text) {
+            ImGui.getIO().addInputCharactersUTF8(text);
+            screen.frame();
             screen.frame();
         }
 
@@ -246,6 +253,47 @@ class ClientsPageStartScriptTest {
             assertEquals(List.of("Cook", "Cook"), page.started());
             assertEquals(List.of(Page.client(1).id(), Page.client(2).id()), page.startedOn());
         }
+    }
+
+    /** 0.1, 0.3, 0.8 and 2 seconds. The name is typed in two parts: the second must not replace the first. */
+    @ParameterizedTest
+    @CsvSource({"6, false", "18, false", "48, false", "120, false", "6, true", "18, true", "48, true", "120, true"})
+    void nameTypedAfterHoldingTheKeyThatOpensThePicker_isSearchedFor(int frames, boolean isKeypad) {
+        int key = isKeypad ? ImGuiKey.KeypadEnter : ImGuiKey.Enter;
+        int tabs = tabsToStartButtons().getFirst();
+        try (Page page = new Page()) {
+            page.tabIntoTheCards(tabs);
+            hold(page, key, frames);
+            page.release(key);
+            page.type("mi");
+            page.type("ner");
+            page.key(key);
+            assertEquals(List.of("Miner"), page.started());
+        }
+    }
+
+    @Test
+    void nameTypedWhileHoldingTheKeyThatOpensThePicker_isSearchedFor() {
+        int tabs = tabsToStartButtons().getFirst();
+        try (Page page = new Page()) {
+            page.tabIntoTheCards(tabs);
+            for (String letter : List.of("m", "i", "n")) {
+                hold(page, ImGuiKey.Enter, HELD_FRAMES);
+                page.type(letter);
+            }
+            page.release(ImGuiKey.Enter);
+            page.type("er");
+            page.key(ImGuiKey.Enter);
+            assertEquals(List.of("Miner"), page.started());
+        }
+    }
+
+    private static void hold(Page page, int key, int frames) {
+        for (int i = 0; i < frames; i++) {
+            page.press(key);
+        }
+        assertTrue(page.isPickerOpen());
+        assertEquals(List.of(), page.started());
     }
 
     @Test

@@ -70,6 +70,22 @@ final class ScriptPickerPopup {
         }
     }
 
+    /**
+     * The installed copy a row starts, which tells that a local row and a subscription are one
+     * script. The key alone does not: a reload can give it to another script while the picker is open.
+     */
+    private record LocalCopy(int key, String name) {
+
+        static Optional<LocalCopy> of(PickerRow row) {
+            return switch (row) {
+                case PickerRow.Local local ->
+                        Optional.of(new LocalCopy(local.entry().key(), local.entry().info().name()));
+                case PickerRow.Subscribed sub -> sub.entry().localKey().stream()
+                        .mapToObj(key -> new LocalCopy(key, sub.entry().name())).findFirst();
+            };
+        }
+    }
+
     private static final String POPUP_ID = "##start-script";
     private static final int QUERY_CAPACITY = 128;
     private static final float WIDTH_EM = 45.33f;
@@ -81,12 +97,16 @@ final class ScriptPickerPopup {
     private static final float LINE = 1.35f;
     private static final String ALL = "All";
     private static final String SUBSCRIPTIONS = "Subscriptions";
+    /** The highlighted row when there is none. */
+    private static final int NONE = -1;
 
     private final Controls ui;
     private final SubscriptionRows subscriptionRows;
     private final ImString query = new ImString(QUERY_CAPACITY);
     private boolean pendingOpen;
     private boolean focusSearch;
+    /** Whether the Enter that opened the picker is still down and the user has not turned to the mouse. */
+    private boolean isOpenerHeld;
     private boolean open;
     private ClientKey client;
     private String account;
@@ -94,6 +114,11 @@ final class ScriptPickerPopup {
     private SubscriptionGroup group = new SubscriptionGroup.Pending();
     private String category = ALL;
     private int highlighted;
+    /**
+     * The script last highlighted, which keeps the highlight wherever the list puts it.
+     * It is remembered while it is off the list; empty until the next list has a row.
+     */
+    private Optional<PickerRow> chosen = Optional.empty();
     private boolean scrollToHighlight;
     /** The script the last press of the left button landed on; empty when it landed anywhere else. */
     private Optional<RowId> pressed = Optional.empty();
@@ -114,7 +139,7 @@ final class ScriptPickerPopup {
                 .toList();
         query.set("");
         category = ALL;
-        highlighted = 0;
+        highlight(0);
         pressed = Optional.empty();
         review = false;
         awaitingInstall = null;
@@ -125,9 +150,13 @@ final class ScriptPickerPopup {
         return open || pendingOpen;
     }
 
-    /** Package-private: the dev preview's seam for highlighting a row, as ↑↓ would. */
+    /**
+     * Highlights row {@code index} of the next list drawn, whichever script that is.
+     * Package-private: the dev preview's seam for highlighting a row, as ↑↓ would.
+     */
     void highlight(int index) {
         highlighted = index;
+        chosen = Optional.empty();
     }
 
     /**
@@ -136,6 +165,7 @@ final class ScriptPickerPopup {
      */
     void search(String text) {
         query.set(text);
+        highlight(0);
     }
 
     /**
@@ -149,6 +179,7 @@ final class ScriptPickerPopup {
             ImGui.openPopup(POPUP_ID);
             pendingOpen = false;
             focusSearch = true;
+            isOpenerHeld = true;
         }
         placeWindow();
         pushModalStyle();
@@ -267,10 +298,17 @@ final class ScriptPickerPopup {
         float w = ImGui.getWindowWidth();
         float h = ImGui.getWindowHeight();
         List<PickerRow> visible = filtered();
-        highlighted = Math.max(0, Math.min(highlighted, visible.size() - 1));
-        boolean startByKey = handleKeys(visible.size()) && !isOpening;
-        // After the arrow keys: Enter in the same frame starts the row they moved to.
-        Optional<PickerRow> current = visible.isEmpty() ? Optional.empty() : Optional.of(visible.get(highlighted));
+        boolean wasHighlighted = highlighted != NONE;
+        followHighlight(visible);
+        int followed = highlighted;
+        boolean startByKey = handleKeys(visible) && !isOpening;
+        keepSearchFocused();
+        // After the arrow keys: Enter in the same frame starts the row they moved to. A script
+        // that only now came onto the list was not highlighted yet when the key was pressed.
+        boolean isStartable = wasHighlighted || highlighted != followed;
+        Optional<PickerRow> current = isStartable ? highlightedRow(visible) : Optional.empty();
+        // Enter makes the search box let go of the keyboard; when it starts nothing, the user may still type.
+        focusSearch |= startByKey && current.isEmpty();
         float headerH = renderHeader(x, y, w, visible);
         float footerH = ui.m().u(3) * 2f + ui.m().controlHeight();
         float bodyH = h - headerH - footerH;
@@ -296,17 +334,58 @@ final class ScriptPickerPopup {
         return isDouble ? row : Optional.empty();
     }
 
-    private boolean handleKeys(int count) {
+    /** Finds the highlighted script in this frame's list; with none chosen yet, takes the row asked for. */
+    private void followHighlight(List<PickerRow> visible) {
+        int row = chosen.map(script -> rowOf(script, visible))
+                .orElseGet(() -> Math.min(Math.max(0, highlighted), visible.size() - 1));
+        choose(visible, row);
+    }
+
+    private void choose(List<PickerRow> visible, int row) {
+        highlighted = row;
+        chosen = highlightedRow(visible).or(() -> chosen);
+    }
+
+    private Optional<PickerRow> highlightedRow(List<PickerRow> visible) {
+        boolean isListed = highlighted != NONE && highlighted < visible.size();
+        return isListed ? Optional.of(visible.get(highlighted)) : Optional.empty();
+    }
+
+    private static int rowOf(PickerRow script, List<PickerRow> visible) {
+        int row = 0;
+        while (row < visible.size() && !isSameScript(script, visible.get(row))) {
+            row++;
+        }
+        return row < visible.size() ? row : NONE;
+    }
+
+    /** Whether two rows are one script; it changes its kind of row when its subscription comes or goes. */
+    private static boolean isSameScript(PickerRow a, PickerRow b) {
+        Optional<LocalCopy> copy = LocalCopy.of(a);
+        return RowId.of(a).equals(RowId.of(b)) || copy.isPresent() && copy.equals(LocalCopy.of(b));
+    }
+
+    /**
+     * A held Enter repeats, and the repeat makes the search box let go of the keyboard.
+     * While the one that opened the picker is down, the box takes it back.
+     */
+    private void keepSearchFocused() {
+        boolean isEnterDown = ImGui.isKeyDown(ImGuiKey.Enter) || ImGui.isKeyDown(ImGuiKey.KeypadEnter);
+        isOpenerHeld = isOpenerHeld && isEnterDown && !ImGui.isAnyMouseDown();
+        focusSearch |= isOpenerHeld;
+    }
+
+    private boolean handleKeys(List<PickerRow> visible) {
         if (ImGui.isKeyPressed(ImGuiKey.Escape, false)) {
             open = false;
             return false;
         }
         if (ImGui.isKeyPressed(ImGuiKey.DownArrow)) {
-            highlighted = Math.min(count - 1, highlighted + 1);
+            choose(visible, Math.min(visible.size() - 1, highlighted + 1));
             scrollToHighlight = true;
         }
         if (ImGui.isKeyPressed(ImGuiKey.UpArrow)) {
-            highlighted = Math.max(0, highlighted - 1);
+            choose(visible, Math.min(visible.size() - 1, Math.max(0, highlighted - 1)));
             scrollToHighlight = true;
         }
         return ImGui.isKeyPressed(ImGuiKey.Enter, false) || ImGui.isKeyPressed(ImGuiKey.KeypadEnter, false);
@@ -374,7 +453,7 @@ final class ScriptPickerPopup {
         int total = group.entries().size() + localRows().size();
         if (ui.searchBox("##picker-search", query, "Search " + total + " scripts", inner, searchH,
                 focusSearch)) {
-            highlighted = 0;
+            highlight(0);
         }
         focusSearch = false;
         float pillsY = searchY + searchH + m.u(3);
@@ -399,7 +478,7 @@ final class ScriptPickerPopup {
             }
             if (pill(label, px, y, pw)) {
                 category = label;
-                highlighted = 0;
+                highlight(0);
             }
             px += pw + ui.m().u(1.5f);
         }
@@ -440,12 +519,13 @@ final class ScriptPickerPopup {
         Optional<PickerRow> row = renderList(visible);
         ImGui.endChild();
         ImGui.popStyleVar();
-        if (!visible.isEmpty()) {
+        Optional<PickerRow> detailed = highlightedRow(visible);
+        if (detailed.isPresent()) {
             ImGui.setCursorScreenPos(x + half, y + 1f);
             ImGui.pushStyleVar(ImGuiStyleVar.WindowPadding, ui.m().u(4), ui.m().u(4));
             ImGui.beginChild("##picker-details", half, h - 1f, ImGuiChildFlags.AlwaysUseWindowPadding, 0);
             ImGui.popStyleVar();
-            renderDetails(visible.get(highlighted));
+            renderDetails(detailed.get());
             ImGui.endChild();
         }
         return row;
@@ -531,6 +611,7 @@ final class ScriptPickerPopup {
         boolean on = index == highlighted;
         if (clicked) {
             highlighted = index;
+            chosen = Optional.of(pickerRow);
         }
         if (on && scrollToHighlight) {
             ImGui.setScrollHereY();

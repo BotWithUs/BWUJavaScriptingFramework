@@ -15,16 +15,21 @@ import com.botwithus.bot.cli.gui.usermode.board.SubscriptionEntry;
 import com.botwithus.bot.cli.gui.usermode.board.SubscriptionGroup;
 import com.botwithus.bot.cli.gui.usermode.board.SubscriptionState;
 
+import imgui.ImDrawData;
 import imgui.ImGui;
 import imgui.flag.ImGuiKey;
 import imgui.flag.ImGuiMouseButton;
 
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalDouble;
 import java.util.OptionalInt;
+import java.util.stream.Stream;
 
 /**
  * The real script picker, drawn without a window and driven by real input events.
@@ -45,6 +50,10 @@ final class PickerRig implements AutoCloseable {
     private static final float WIDTH_EM = 45.33f;
     private static final float HEIGHT_EM = 31.33f;
     private static final float SEARCH_EM = 2.4f;
+    private static final float TILE_EM = 1.867f;
+    /** Where a vertex keeps its colour, after its position and its texture coordinates. */
+    private static final int VERTEX_COLOUR = 4 * Float.BYTES;
+    static final int NO_ROW = -1;
     private static final float HALF = 0.5f;
     private static final float LIST_MIDDLE = 0.25f;
     private static final float SCAN_PX = 8f;
@@ -75,6 +84,12 @@ final class PickerRig implements AutoCloseable {
 
     static SubscriptionEntry subscription(String id, String name, SubscriptionState state) {
         return new SubscriptionEntry(id, name, "", "1.0", "", PriceBadge.NONE, state, OptionalInt.empty());
+    }
+
+    /** An installed subscription, whose local copy is the script {@code localKey}. */
+    static SubscriptionEntry installedCopy(String id, String name, int localKey) {
+        return new SubscriptionEntry(id, name, "", "1.0", "", PriceBadge.NONE, new SubscriptionState.Installed(),
+                OptionalInt.of(localKey));
     }
 
     static SubscriptionGroup listed(SubscriptionEntry... entries) {
@@ -158,10 +173,54 @@ final class PickerRig implements AutoCloseable {
         screen.frame();
     }
 
+    /** Presses {@code key} without releasing it. */
+    void press(int key) {
+        ImGui.getIO().addKeyEvent(key, true);
+        screen.frame();
+    }
+
+    void frames(int count) {
+        for (int i = 0; i < count; i++) {
+            screen.frame();
+        }
+    }
+
     void type(String text) {
         ImGui.getIO().addInputCharactersUTF8(text);
         screen.frame();
         screen.frame();
+    }
+
+    /**
+     * Which row the last frame drew as highlighted, counted from the top of the list, or
+     * {@link #NO_ROW}. Read from the drawing: each row has a tile, of another colour when highlighted.
+     */
+    int drawnHighlight() {
+        float tile = fontSize() * TILE_EM;
+        float x = left() + m().u(2) + m().u(2);
+        List<Float> highlighted = drawnAt(x, tile, ImGuiTheme.COL_ACCENT_SOFT);
+        List<Float> tops = new ArrayList<>();
+        Stream.concat(drawnAt(x, tile, ImGuiTheme.COL_ELEVATED).stream(), highlighted.stream()).sorted()
+                .filter(y -> tops.isEmpty() || y > tops.getLast() + tile + 1f)
+                .forEach(tops::add);
+        return highlighted.isEmpty() ? NO_ROW : tops.indexOf(Collections.min(highlighted));
+    }
+
+    /** The heights at which something of {@code colour} was drawn in the column of tiles. */
+    private List<Float> drawnAt(float x, float tile, int colour) {
+        List<Float> found = new ArrayList<>();
+        ImDrawData data = ImGui.getDrawData();
+        for (int list = 0; list < data.getCmdListsCount(); list++) {
+            ByteBuffer vertices = data.getCmdListVtxBufferData(list).order(ByteOrder.nativeOrder());
+            int size = ImDrawData.sizeOfImDrawVert();
+            for (int at = vertices.position(); at + size <= vertices.limit(); at += size) {
+                boolean isInColumn = Math.abs(vertices.getFloat(at) - x - tile * HALF) <= tile * HALF + 1f;
+                if (isInColumn && vertices.getInt(at + VERTEX_COLOUR) == colour) {
+                    found.add(vertices.getFloat(at + Float.BYTES));
+                }
+            }
+        }
+        return found;
     }
 
     // ── Where things are ───────────────────────────────────────────────────
