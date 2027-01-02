@@ -1,21 +1,16 @@
 package com.botwithus.bot.cli.gui.pages.installed;
 
 import com.botwithus.bot.api.BotScript;
-import com.botwithus.bot.api.config.ConfigField;
 import com.botwithus.bot.api.runtime.ReconnectState;
-import com.botwithus.bot.api.ui.ScriptUI;
 import com.botwithus.bot.cli.Connection;
+import com.botwithus.bot.cli.gui.inspector.ScriptCode;
 import com.botwithus.bot.cli.gui.runners.CrashText;
 import com.botwithus.bot.cli.gui.runners.RunnerReading;
 import com.botwithus.bot.cli.gui.runners.RunnerStatus;
 import com.botwithus.bot.core.runtime.ScriptRunner;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-
 import java.time.Duration;
 import java.time.Instant;
-import java.util.List;
 
 /**
  * Reads one runner, and its client, into what the page shows: the facts its
@@ -23,7 +18,6 @@ import java.util.List;
  */
 final class RunnerDetails {
 
-    private static final Logger log = LoggerFactory.getLogger(RunnerDetails.class);
     private static final String SEP = " · ";
 
     private RunnerDetails() {}
@@ -79,23 +73,11 @@ final class RunnerDetails {
 
     /** How many settings fields {@code script} declares; script code, so a throw reads as none. */
     static int settingsCount(BotScript script) {
-        try {
-            List<ConfigField> fields = script.getConfigFields();
-            return fields != null ? fields.size() : 0;
-        } catch (RuntimeException e) {
-            log.debug("getConfigFields() threw for {}: {}", script.getClass().getName(), e.toString());
-            return 0;
-        }
+        return ScriptCode.fields(script::getConfigFields, script.getClass().getName()).size();
     }
 
     /** Whether {@code script} draws its own UI; script code, so a throw reads as no. */
     static boolean hasUi(BotScript script) {
-        try {
-            ScriptUI ui = script.getUI();
-            return ui != null;
-        } catch (RuntimeException e) {
-            log.debug("getUI() threw for {}: {}", script.getClass().getName(), e.toString());
-            return false;
-        }
+        return ScriptCode.ui(script::getUI, script.getClass().getName()) != null;
     }
 }

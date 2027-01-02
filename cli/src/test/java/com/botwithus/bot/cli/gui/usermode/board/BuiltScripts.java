@@ -29,11 +29,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
  * where a named module cannot read it. Java resolves such JARs together, so with several
  * in the folder a load finds every script once per JAR.</p>
  */
-final class BuiltScripts {
+public final class BuiltScripts {
 
-    static final String AUTHOR = "Ada";
-    static final String VERSION = "2.5";
-    static final String DESCRIPTION = "Does things";
+    public static final String AUTHOR = "Ada";
+    public static final String VERSION = "2.5";
+    public static final String DESCRIPTION = "Does things";
 
     private static final String CLASS_NAME = "Script";
     private static final String CLASS_PATH = System.getProperty("java.class.path");
@@ -64,24 +64,24 @@ final class BuiltScripts {
      * @param scripts the folder the host loads JARs from
      * @param work    where the sources and classes go
      */
-    BuiltScripts(Path scripts, Path work) {
+    public BuiltScripts(Path scripts, Path work) {
         this.scripts = scripts;
         this.work = work;
     }
 
     /** Puts a script in the folder that this host can read in full. */
-    void put(String name) throws IOException {
+    public void put(String name) throws IOException {
         putWith(name, "");
     }
 
     /** As {@link #put}, with a category that only a later API has. */
-    void putWithLaterCategory(String name) throws IOException {
+    public void putWithLaterCategory(String name) throws IOException {
         String later = withApiType("api", "ScriptCategory", "public enum ScriptCategory { UNCATEGORIZED, LATER }");
         jar(name, compiled(name, manifest(name, "LATER"), "", later));
     }
 
     /** As {@link #put}, whose settings and UI call what only a later API has, so asking for either fails to link. */
-    void putWithLaterSettingsAndUi(String name) throws IOException {
+    public void putWithLaterSettingsAndUi(String name) throws IOException {
         String later = withApiType("api.config", "ConfigField",
                 "public interface ConfigField { static ConfigField later() { return null; } }")
                 + File.pathSeparator + withApiType("api.ui", "LaterUi",
@@ -93,18 +93,18 @@ final class BuiltScripts {
     }
 
     /** As {@link #put}, with {@code members} in the body of its class. */
-    void putWith(String name, String members) throws IOException {
+    public void putWith(String name, String members) throws IOException {
         jar(name, compiled(name, manifest(name, "MINING"), members, CLASS_PATH));
     }
 
     /** As {@link #put}, with an author that is a number, which the host's manifest does not allow. */
-    void putWithUnreadableAuthor(String name) throws IOException {
+    public void putWithUnreadableAuthor(String name) throws IOException {
         String other = withApiType("api", "ScriptManifest",
                 RUNTIME + "public @interface ScriptManifest { String name(); int author(); }");
         jar(name, compiled(name, "@ScriptManifest(name = \"" + name + "\", author = 7)", "", other));
     }
 
-    void remove(String name) throws IOException {
+    public void remove(String name) throws IOException {
         Files.delete(jarOf(name));
     }
 
@@ -131,7 +131,7 @@ final class BuiltScripts {
     }
 
     /** The full name of the class of the script called {@code name}. */
-    static String classNameOf(String name) {
+    public static String classNameOf(String name) {
         return packageOf(name) + "." + CLASS_NAME;
     }
 

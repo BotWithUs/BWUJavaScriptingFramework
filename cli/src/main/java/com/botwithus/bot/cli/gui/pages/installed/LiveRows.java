@@ -4,6 +4,7 @@ import com.botwithus.bot.api.BotScript;
 import com.botwithus.bot.api.ScriptCategory;
 import com.botwithus.bot.api.ScriptManifest;
 import com.botwithus.bot.cli.Connection;
+import com.botwithus.bot.cli.gui.usermode.board.ScriptInfo;
 import com.botwithus.bot.core.runtime.JarLoadOutcome;
 import com.botwithus.bot.core.runtime.ScriptLoadResult;
 import com.botwithus.bot.core.runtime.ScriptRunner;
@@ -187,13 +188,11 @@ final class LiveRows {
         return text != null ? text : "";
     }
 
+    /** What {@code script} says about itself; a detail this host cannot read costs this script's details only. */
     private static ScriptIdentity identityOf(String name, BotScript script) {
-        ScriptManifest m = script.getClass().getAnnotation(ScriptManifest.class);
-        if (m == null) {
-            return new ScriptIdentity(name, "", "", "", ScriptCategory.UNCATEGORIZED,
-                    RunnerDetails.settingsCount(script), RunnerDetails.hasUi(script));
-        }
-        return new ScriptIdentity(name, m.version(), m.description(), m.author(), m.category(),
+        ScriptInfo info = ScriptInfo.of(script.getClass().getAnnotation(ScriptManifest.class), name,
                 RunnerDetails.settingsCount(script), RunnerDetails.hasUi(script));
+        return new ScriptIdentity(info.name(), info.version(), info.description(), info.author(), info.category(),
+                info.settingsCount(), info.hasCustomUi());
     }
 }
