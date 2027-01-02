@@ -35,6 +35,8 @@ final class StartScriptDialog {
     private static final float WIDTH_EM = 41.33f;
     private static final float HEIGHT_EM = 40f;
     private static final float ROW_EM = 2.933f;
+    /** How many rows the list keeps when the window has no room for it and the tallest "What happens". */
+    private static final float ROWS_KEPT = 3f;
     private static final float TILE_EM = 1.733f;
     private static final float LINE = 1.4f;
     /** How far down an empty list its message sits, as a fraction of the list. */
@@ -108,8 +110,11 @@ final class StartScriptDialog {
         boolean isStartKey = keys(visible.size());
         float headerH = header(shown, x, y, width, isFirst);
         float footerH = w.m().u(3) * 2f + w.m().controlHeight();
-        float planH = tallestPlan(shown, snapshot, catalog, width);
-        float listH = height - headerH - footerH - planH;
+        float room = height - headerH - footerH;
+        float ownH = plan.map(p -> planHeight(PlanLines.of(p), width)).orElse(0f);
+        float tallestH = tallestPlan(shown, snapshot, catalog, width);
+        float planH = Math.max(ownH, Math.min(tallestH, room - w.fs() * ROW_EM * ROWS_KEPT));
+        float listH = room - planH;
         Optional<ScriptEntry> doubled = doubleClicked(list(catalog.isEmpty(), visible, x, y + headerH, width, listH));
         plan.ifPresent(p -> planBlock(p, x, y + height - footerH - planH, width, planH));
         highlight.drawn(visible);
@@ -255,8 +260,8 @@ final class StartScriptDialog {
 
     /**
      * The height "What happens" needs for whichever installed script needs the most.
-     * It always has that much, so that highlighting a script with a click does not
-     * move the list before the second click of a double click.
+     * It has that much whenever the window has the room, so that highlighting a script
+     * with a click does not move the list before the second click of a double click.
      */
     private float tallestPlan(ClientGroup shown, GroupsSnapshot snapshot, List<ScriptEntry> catalog, float width) {
         return catalog.stream()
