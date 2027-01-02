@@ -20,6 +20,12 @@ final class InstalledState {
     /** The detail pane's two tabs. */
     enum DetailTab { CLIENTS, ABOUT }
 
+    /**
+     * How long an armed stop's confirm stays disabled: Windows' default
+     * double-click time, which is longer than Dear ImGui's own.
+     */
+    private static final float CONFIRM_WAIT_SECONDS = 0.5f;
+
     private final InstalledModel model;
     private final Consumer<PageId> navigate;
     private final Consumer<String> storeShower;
@@ -29,6 +35,7 @@ final class InstalledState {
     private String selectedKey;
     private DetailTab tab = DetailTab.CLIENTS;
     private String armedStopKey;
+    private float confirmWaitLeft;
     private String startOnKey;
     private boolean isStartOnPending;
 
@@ -90,9 +97,34 @@ final class InstalledState {
         return key.equals(armedStopKey);
     }
 
-    /** The first click on Stop everywhere asks; the second, on the confirm button, stops. */
+    /**
+     * The first click on Stop everywhere asks; a later one, on the confirm
+     * button, stops. The confirm appears where that first click was, so it takes
+     * no press until {@link #canConfirmStop}.
+     */
     void armStop(String key) {
         armedStopKey = key;
+        confirmWaitLeft = CONFIRM_WAIT_SECONDS;
+    }
+
+    /**
+     * Counts down to the confirm. Call once a frame, before anything is drawn.
+     * A press that comes too early starts the wait again. It is judged by the
+     * time before this frame: a press made during a slow frame is only seen
+     * together with that frame's whole duration.
+     *
+     * @param isPressed a mouse press began this frame
+     */
+    void passFrame(float seconds, boolean isPressed) {
+        if (canConfirmStop()) {
+            return;
+        }
+        confirmWaitLeft = isPressed ? CONFIRM_WAIT_SECONDS : confirmWaitLeft - seconds;
+    }
+
+    /** Whether the armed stop's confirm takes a press yet, rather than the rest of a double-click. */
+    boolean canConfirmStop() {
+        return confirmWaitLeft <= 0f;
     }
 
     void disarmStop() {

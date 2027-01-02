@@ -15,6 +15,7 @@ import imgui.ImDrawList;
 import imgui.ImGui;
 import imgui.flag.ImGuiChildFlags;
 import imgui.flag.ImGuiCol;
+import imgui.flag.ImGuiMouseButton;
 import imgui.flag.ImGuiStyleVar;
 
 import java.nio.file.Path;
@@ -115,6 +116,7 @@ public final class InstalledPage implements Page {
 
     @Override
     public void render() {
+        state.passFrame(ImGui.getIO().getDeltaTime(), ImGui.isMouseClicked(ImGuiMouseButton.Left));
         pushPageStyle();
         InstalledView view = model.view();
         float x = ImGui.getWindowPosX();

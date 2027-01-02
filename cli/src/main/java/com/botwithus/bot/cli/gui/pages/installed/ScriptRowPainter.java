@@ -266,7 +266,7 @@ final class ScriptRowPainter {
         float bh = w.m().controlSmallHeight();
         String label = confirmLabel(s);
         ImGui.setCursorScreenPos(confirmLeft(s, c), by);
-        if (w.ui().button(id + ":confirm", Icons.STOP, label, Tone.STOP, true, bh)) {
+        if (w.ui().button(id + ":confirm", Icons.STOP, label, Tone.STOP, state.canConfirmStop(), bh)) {
             state.confirmStop(s.key());
         }
         ImGui.setCursorScreenPos(c.actions() + c.actionsW() - bh, by);
